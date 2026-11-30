@@ -23,6 +23,24 @@ const child = spawn(executable, [`--remote-debugging-port=${port}`], {
 })
 let processError
 child.on("error", (error) => { processError = error })
+let closed = false
+const processClosed = new Promise((done) => child.once("close", () => {
+	closed = true
+	done()
+}))
+async function waitForExit(timeout) {
+	const controller = new AbortController()
+	try {
+		await Promise.race([
+			processClosed,
+			delay(timeout, undefined, { signal: controller.signal }).then(() => {
+				throw new Error("packaged Electron did not finish shutdown")
+			}),
+		])
+	} finally {
+		controller.abort()
+	}
+}
 let browser
 try {
 	for (let attempt = 0; attempt < 120; attempt++) {
@@ -35,7 +53,8 @@ try {
 		}
 	}
 	assert.ok(browser, "packaged Electron did not start with its normal sandbox")
-	const page = browser.contexts()[0].pages()[0]
+	const context = browser.contexts()[0]
+	const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 30000 })
 	await waitForDesktopReady(page, "http://127.0.0.1:47831")
 	assert.equal(await page.evaluate(() => typeof require), "undefined")
 	await page.locator("#btnPauseResume").click()
@@ -46,6 +65,7 @@ try {
 		try {
 			await fetch("http://127.0.0.1:47831", { signal: AbortSignal.timeout(1000) })
 		} catch {
+			await waitForExit(15000)
 			console.log("PASS: final v1 package startup, controls, isolation, and server shutdown")
 			process.exitCode = 0
 			break
@@ -55,6 +75,9 @@ try {
 	}
 } finally {
 	await browser?.close().catch(() => {})
-	if (child.exitCode === null) child.kill()
-	await rm(home, { recursive: true, force: true })
+	if (!closed) {
+		child.kill()
+		await waitForExit(10000)
+	}
+	await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 }

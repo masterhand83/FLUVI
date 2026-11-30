@@ -10,7 +10,6 @@ import re
 import shutil
 import subprocess
 import tomllib
-from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -109,15 +108,25 @@ class GitHub:
         return json.loads(body) if body else None
 
     def find(self, tag):
-        try:
-            return self.request("GET", f"{self.base}/releases/tags/{quote(tag, safe='')}")
-        except HTTPError as error:
-            if error.code != 404:
-                raise
-            return None
+        # The tag endpoint finds published releases. Authenticated listing also
+        # includes drafts, including drafts left by an interrupted upload.
+        matches = []
+        page = 1
+        while True:
+            batch = self.request("GET", f"{self.base}/releases?per_page=100&page={page}")
+            matches.extend(release for release in batch if release["tag_name"] == tag)
+            if len(batch) < 100:
+                break
+            page += 1
+        if len(matches) > 1:
+            raise ValueError("Multiple releases match this tag; review them before rerunning")
+        return matches[0] if matches else None
 
     def create(self, data):
         return self.request("POST", f"{self.base}/releases", data)
+
+    def get(self, release_id):
+        return self.request("GET", f"{self.base}/releases/{release_id}")
 
     def list_assets(self, release):
         assets = []
@@ -164,8 +173,8 @@ def publish(output, tag, commit, *, event=None, github=None):
                 raise ValueError(f"Invalid checksum: {name}")
     github = github or GitHub()
 
-    def draft():
-        release = github.find(tag)
+    def draft(release_id=None):
+        release = github.find(tag) if release_id is None else github.get(release_id)
         if release is not None and (not release["draft"] or release["tag_name"] != tag):
             raise ValueError("Refusing to change a public or mismatched release")
         return release
@@ -185,11 +194,11 @@ def publish(output, tag, commit, *, event=None, github=None):
         raise ValueError("Draft has unexpected assets; review them before rerunning")
     # Do not PATCH the release: this retains all maintainer-written notes.
     for asset in assets:
-        if draft() is None:
+        if draft(release["id"]) is None:
             raise ValueError("Draft disappeared")
         github.delete_asset(asset)
     for path in sorted(files.values()):
-        current = draft()
+        current = draft(release["id"])
         if current is None:
             raise ValueError("Draft disappeared")
         github.upload(current, path)

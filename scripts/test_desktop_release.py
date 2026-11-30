@@ -1,12 +1,17 @@
 """Release-output contract tests. Expected names are independent spec examples."""
 
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
-from desktop_release import assemble, publish, validate_tag
+from desktop_release import GitHub, assemble, publish, validate_tag
 
 
 COMMIT = "a" * 40
@@ -154,6 +159,26 @@ class ReleaseOutputs(unittest.TestCase):
             publish(output, "desktop-2026.11.30", COMMIT, event="push", github=github)
         self.assertEqual(github.assets, previous)
 
+    def test_rest_api_drafts_are_discoverable_when_tag_endpoint_returns_404(self):
+        output = self.assemble()
+        api = GitHubRestService()
+        api.other_releases = [{"id": index + 2, "tag_name": f"old-{index}", "draft": False}
+                              for index in range(100)]
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "test/project", "GH_TOKEN": "test"}):
+            with patch("desktop_release.urlopen", api.urlopen):
+                publish(output, "desktop-2026.11.30", COMMIT, event="push", github=GitHub())
+                self.assertTrue(api.release["draft"])
+                self.assertEqual(len(api.assets), 13)
+                api.release["body"] = "Keep my notes"
+                publish(output, "desktop-2026.11.30", COMMIT, event="push", github=GitHub())
+                self.assertEqual(len(api.assets), 13)
+                self.assertEqual(api.release["body"], "Keep my notes")
+                api.release["draft"] = False
+                previous = dict(api.assets)
+                with self.assertRaisesRegex(ValueError, "public"):
+                    publish(output, "desktop-2026.11.30", COMMIT, event="push", github=GitHub())
+                self.assertEqual(api.assets, previous)
+
 
 class GitHubReleaseService:
     """In-memory external service: inspect release state and downloaded asset bytes."""
@@ -166,8 +191,14 @@ class GitHubReleaseService:
     def find(self, tag):
         return self.release
 
+    def get(self, release_id):
+        if self.release and self.release["id"] == release_id:
+            return self.release
+        return None
+
     def create(self, data):
-        self.release = dict(data, id=1, upload_url="unused")
+        self.release = dict(data, id=1, upload_url=(
+            "https://uploads.github.com/repos/test/project/releases/1/assets{?name,label}"))
         return self.release
 
     def list_assets(self, release):
@@ -183,6 +214,45 @@ class GitHubReleaseService:
         if path.name in self.assets:
             raise ValueError("Duplicate asset")
         self.assets[path.name] = path.read_bytes()
+
+
+class GitHubRestService(GitHubReleaseService):
+    """External HTTP contract: tag lookup is for published releases, not drafts."""
+
+    def __init__(self):
+        super().__init__()
+        self.other_releases = []
+
+    def urlopen(self, request, **_kwargs):
+        url = urlsplit(request.full_url)
+        path = url.path
+        method = request.get_method()
+        if method == "GET" and "/releases/tags/" in path:
+            if self.release is None or self.release["draft"]:
+                raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+            result = self.release
+        elif method == "GET" and path.endswith("/releases"):
+            releases = self.other_releases + ([self.release] if self.release else [])
+            page = int(parse_qs(url.query)["page"][0])
+            result = releases[(page - 1) * 100:page * 100]
+        elif method == "GET" and path.endswith("/releases/1"):
+            result = self.get(1)
+        elif method == "POST" and path.endswith("/releases"):
+            result = self.create(json.loads(request.data))
+        elif method == "GET" and path.endswith("/assets"):
+            result = self.list_assets(self.release)
+        elif method == "DELETE" and "/releases/assets/" in path:
+            self.delete_asset({"id": path.rsplit("/", 1)[1]})
+            result = None
+        elif method == "POST" and path.endswith("/assets"):
+            name = parse_qs(url.query)["name"][0]
+            if name in self.assets:
+                raise HTTPError(request.full_url, 422, "Duplicate asset", {}, None)
+            self.assets[name] = request.data
+            result = {"name": name}
+        else:
+            raise AssertionError(f"Unexpected external API request: {method} {request.full_url}")
+        return io.BytesIO(json.dumps(result).encode() if result is not None else b"")
 
 
 if __name__ == "__main__":
