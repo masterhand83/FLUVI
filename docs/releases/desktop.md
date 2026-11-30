@@ -54,6 +54,11 @@ uses `--publish never`. Actions are pinned to commit revisions for checkout,
 tool setup, caching, and artifact transfer. Review upstream changes before
 updating these pins.
 
+Git keeps the generated locale resources and the byte-checked vendored i18next
+file as LF through `.gitattributes`, including on Windows. Do not regenerate
+catalogs in CI to hide a failed freshness check. The desktop tests use a
+Windows-style Git checkout to check this contract and still reject stale files.
+
 Local native packaging after `cargo build --release --locked -p ca-app`:
 
 ```sh

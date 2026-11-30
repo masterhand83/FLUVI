@@ -1,0 +1,6 @@
+# Generated resources must match the LF bytes emitted by build-locales.mjs.
+/apps/v1/src/locales/catalogs.js text eol=lf
+/apps/v1/src/python/analizador-mensajes.json text eol=lf
+
+# The locale tests compare this vendored file with the npm package byte-for-byte.
+/apps/v1/src/libs/i18next/i18next.min.js text eol=lf
