@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "synthwave-84", "name": "Synthwave '84", "base": "dark",
+  "colors": {
+    "background": "#262335", "surface": "#2A2139", "input": "#211B2D",
+    "text": "#F8F8F2", "muted": "#C4ACD1", "border": "#614879",
+    "widget": "#3B2D50", "hover": "#503864", "active": "#65447C",
+    "accent": "#FF7EDB", "selection": "#6A3D77", "selection-text": "#FFFFFF",
+    "warning": "#FEDE5D", "error": "#FE4450"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "obsidian", "name": "Obsidian", "base": "dark",
+  "colors": {
+    "background": "#1E1E1E", "surface": "#262626", "input": "#161616",
+    "text": "#DCDCDC", "muted": "#ADADAD", "border": "#505050",
+    "widget": "#333333", "hover": "#44404F", "active": "#554A69",
+    "accent": "#B49AF3", "selection": "#4C3E67", "selection-text": "#FFFFFF",
+    "warning": "#E0B66B", "error": "#F08080"
+  }
+}

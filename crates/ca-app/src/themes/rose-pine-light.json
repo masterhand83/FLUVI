@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "rose-pine-light", "name": "Rosé Pine Light", "base": "light",
+  "colors": {
+    "background": "#FAF4ED", "surface": "#FFFAF3", "input": "#FFFCF8",
+    "text": "#575279", "muted": "#797593", "border": "#C9BFC5",
+    "widget": "#F2E9E1", "hover": "#E8DDD6", "active": "#DCD0CD",
+    "accent": "#286983", "selection": "#DFDAD9", "selection-text": "#575279",
+    "warning": "#8A5A20", "error": "#B4637A"
+  }
+}

@@ -40,11 +40,23 @@ fn bundled_themes_have_the_expected_palettes() {
         [
             "default",
             "monokai",
+            "monokai-light",
             "gruvbox",
+            "gruvbox-light",
             "retro",
+            "retro-light",
             "nord",
+            "nord-light",
             "dracula",
-            "rose-pine"
+            "dracula-light",
+            "rose-pine",
+            "rose-pine-light",
+            "synthwave-84",
+            "synthwave-84-light",
+            "paper",
+            "paper-dark",
+            "obsidian",
+            "obsidian-light"
         ]
     );
     for (id, background, text) in [
@@ -54,6 +66,9 @@ fn bundled_themes_have_the_expected_palettes() {
         ("nord", [46, 52, 64], [236, 239, 244]),
         ("dracula", [40, 42, 54], [248, 248, 242]),
         ("rose-pine", [25, 23, 36], [224, 222, 244]),
+        ("synthwave-84", [38, 35, 53], [248, 248, 242]),
+        ("paper-dark", [41, 38, 32], [240, 230, 210]),
+        ("obsidian", [30, 30, 30], [220, 220, 220]),
     ] {
         let visuals = themes
             .iter()
@@ -67,6 +82,55 @@ fn bundled_themes_have_the_expected_palettes() {
             visuals.widgets.hovered.fg_stroke.color.to_array()[..3],
             text
         );
+    }
+}
+
+#[test]
+fn light_variants_have_readable_palettes_and_round_trip_independently_of_default_mode() {
+    let themes = themes::builtins();
+    for (id, background, text) in [
+        ("monokai-light", [250, 250, 245], [56, 56, 48]),
+        ("gruvbox-light", [251, 241, 199], [60, 56, 54]),
+        ("retro-light", [237, 245, 232], [22, 69, 35]),
+        ("nord-light", [236, 239, 244], [46, 52, 64]),
+        ("dracula-light", [245, 243, 250], [40, 42, 54]),
+        ("rose-pine-light", [250, 244, 237], [87, 82, 121]),
+        ("synthwave-84-light", [250, 240, 252], [57, 38, 79]),
+        ("paper", [245, 241, 232], [56, 52, 45]),
+        ("obsidian-light", [250, 250, 250], [36, 36, 36]),
+    ] {
+        let theme = themes.iter().find(|theme| theme.id == id).unwrap();
+        let visuals = theme.visuals(true);
+        assert!(!visuals.dark_mode, "{id}");
+        assert_eq!(visuals.panel_fill.to_array()[..3], background, "{id}");
+        assert_eq!(visuals.text_color().to_array()[..3], text, "{id}");
+        assert_eq!(visuals, theme.visuals(false));
+        let exported = Theme::parse(&theme.export_bytes(true).unwrap()).unwrap();
+        assert_eq!(visuals, exported.visuals(true));
+    }
+    // Check WCAG normal-text contrast for each built-in panel and input.
+    fn luminance(color: egui::Color32) -> f32 {
+        let [r, g, b, _] = color.to_array();
+        let linear = |c: u8| {
+            let c = c as f32 / 255.;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    for theme in &themes {
+        for mode in [false, true] {
+            let v = theme.visuals(mode);
+            let text = luminance(v.text_color());
+            for bg in [v.panel_fill, v.window_fill, v.text_edit_bg_color()] {
+                let bg = luminance(bg);
+                let contrast = (text.max(bg) + 0.05) / (text.min(bg) + 0.05);
+                assert!(contrast >= 4.5, "{}: {contrast}", theme.id);
+            }
+        }
     }
 }
 
@@ -109,7 +173,7 @@ fn imported_theme_is_self_contained_and_survives_restart() {
     let theme = Theme::parse(CUSTOM).unwrap();
     themes::install(&theme, &plugin_dir, &themes::builtins()).unwrap();
     let mut shell = Shell::load(Some(path.clone()));
-    assert_eq!(shell.themes().len(), 8);
+    assert_eq!(shell.themes().len(), 20);
     let mut prefs = shell.preferences().clone();
     prefs.theme = "my-theme".into();
     shell.set_preferences(prefs).unwrap();
@@ -145,7 +209,7 @@ fn invalid_and_duplicate_plugins_do_not_replace_builtins() {
     .unwrap();
     let (themes, warning) = themes::load_directory(&directory);
     assert!(warning);
-    assert_eq!(themes.len(), 7);
+    assert_eq!(themes.len(), 19);
     for (key, value) in [
         ("version", serde_json::json!(2)),
         ("id", serde_json::json!("../escape")),

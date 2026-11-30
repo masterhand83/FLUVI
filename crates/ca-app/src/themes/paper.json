@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "paper", "name": "Paper", "base": "light",
+  "colors": {
+    "background": "#F5F1E8", "surface": "#FFFCF5", "input": "#FFFFFF",
+    "text": "#38342D", "muted": "#6D6558", "border": "#BEB4A2",
+    "widget": "#E9E2D5", "hover": "#DCD2C0", "active": "#CEC0A8",
+    "accent": "#80583D", "selection": "#DDCCAC", "selection-text": "#38342D",
+    "warning": "#815A00", "error": "#AD3434"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "synthwave-84-light", "name": "Synthwave '84 Light", "base": "light",
+  "colors": {
+    "background": "#FAF0FC", "surface": "#F2E4F7", "input": "#FFFAFF",
+    "text": "#39264F", "muted": "#70577D", "border": "#C5A4D4",
+    "widget": "#EAD6F0", "hover": "#DCC0E7", "active": "#CCA8DC",
+    "accent": "#AA227D", "selection": "#EFBDDE", "selection-text": "#39264F",
+    "warning": "#805600", "error": "#B92346"
+  }
+}

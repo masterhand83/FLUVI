@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "obsidian-light", "name": "Obsidian Light", "base": "light",
+  "colors": {
+    "background": "#FAFAFA", "surface": "#F2F2F2", "input": "#FFFFFF",
+    "text": "#242424", "muted": "#626262", "border": "#BBBBBB",
+    "widget": "#E7E7E7", "hover": "#DDD6E9", "active": "#CEC2E1",
+    "accent": "#7050A0", "selection": "#D9C9EF", "selection-text": "#242424",
+    "warning": "#805B13", "error": "#B33040"
+  }
+}

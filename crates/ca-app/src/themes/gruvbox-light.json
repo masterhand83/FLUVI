@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "gruvbox-light", "name": "Gruvbox Light", "base": "light",
+  "colors": {
+    "background": "#FBF1C7", "surface": "#F2E5BC", "input": "#F9F5D7",
+    "text": "#3C3836", "muted": "#665C54", "border": "#BDAE93",
+    "widget": "#EBDBB2", "hover": "#D5C4A1", "active": "#BDAE93",
+    "accent": "#076678", "selection": "#D5C4A1", "selection-text": "#282828",
+    "warning": "#8F3F00", "error": "#9D0006"
+  }
+}

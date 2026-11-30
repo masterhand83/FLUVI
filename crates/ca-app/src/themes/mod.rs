@@ -174,11 +174,23 @@ pub fn builtins() -> Vec<Theme> {
     [
         include_str!("default.json"),
         include_str!("monokai.json"),
+        include_str!("monokai-light.json"),
         include_str!("gruvbox.json"),
+        include_str!("gruvbox-light.json"),
         include_str!("retro.json"),
+        include_str!("retro-light.json"),
         include_str!("nord.json"),
+        include_str!("nord-light.json"),
         include_str!("dracula.json"),
+        include_str!("dracula-light.json"),
         include_str!("rose-pine.json"),
+        include_str!("rose-pine-light.json"),
+        include_str!("synthwave-84.json"),
+        include_str!("synthwave-84-light.json"),
+        include_str!("paper.json"),
+        include_str!("paper-dark.json"),
+        include_str!("obsidian.json"),
+        include_str!("obsidian-light.json"),
     ]
     .into_iter()
     .map(|json| Theme::parse(json.as_bytes()).expect("valid bundled theme"))

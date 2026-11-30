@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "retro-light", "name": "Retro Light", "base": "light",
+  "colors": {
+    "background": "#EDF5E8", "surface": "#E1EED9", "input": "#F8FFF2",
+    "text": "#164523", "muted": "#47664A", "border": "#91AD8B",
+    "widget": "#CEE0C5", "hover": "#BBD4B0", "active": "#A4C498",
+    "accent": "#006B27", "selection": "#BBD4B0", "selection-text": "#10341A",
+    "warning": "#775800", "error": "#AB2838"
+  }
+}

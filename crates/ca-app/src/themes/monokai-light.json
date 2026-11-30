@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "monokai-light", "name": "Monokai Light", "base": "light",
+  "colors": {
+    "background": "#FAFAF5", "surface": "#F1F1E8", "input": "#FFFFFF",
+    "text": "#383830", "muted": "#666650", "border": "#B8B8A5",
+    "widget": "#E6E6D9", "hover": "#DADAC7", "active": "#CECEB5",
+    "accent": "#9A326B", "selection": "#E8CDE0", "selection-text": "#383830",
+    "warning": "#855C00", "error": "#B52B48"
+  }
+}

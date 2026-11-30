@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "nord-light", "name": "Nord Light", "base": "light",
+  "colors": {
+    "background": "#ECEFF4", "surface": "#E5E9F0", "input": "#F8FAFD",
+    "text": "#2E3440", "muted": "#4C566A", "border": "#A4AEBE",
+    "widget": "#D8DEE9", "hover": "#C7D0DF", "active": "#B5C2D5",
+    "accent": "#376A84", "selection": "#B5CDE0", "selection-text": "#2E3440",
+    "warning": "#815E17", "error": "#A33B48"
+  }
+}

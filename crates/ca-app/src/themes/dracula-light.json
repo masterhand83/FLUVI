@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "dracula-light", "name": "Dracula Light", "base": "light",
+  "colors": {
+    "background": "#F5F3FA", "surface": "#EDE9F5", "input": "#FFFFFF",
+    "text": "#282A36", "muted": "#59536E", "border": "#B8ADC9",
+    "widget": "#E1DAEE", "hover": "#D3C7E8", "active": "#C2B1DF",
+    "accent": "#7445AD", "selection": "#DAC6F2", "selection-text": "#282A36",
+    "warning": "#805B00", "error": "#B52F43"
+  }
+}

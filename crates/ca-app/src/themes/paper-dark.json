@@ -1,0 +1,10 @@
+{
+  "version": 1, "id": "paper-dark", "name": "Paper Dark", "base": "dark",
+  "colors": {
+    "background": "#292620", "surface": "#343027", "input": "#211F1A",
+    "text": "#F0E6D2", "muted": "#C3B69D", "border": "#6F6351",
+    "widget": "#454034", "hover": "#57503F", "active": "#6B604B",
+    "accent": "#D9B88A", "selection": "#6A573C", "selection-text": "#FFF8E8",
+    "warning": "#E8BB67", "error": "#F18C7E"
+  }
+}
