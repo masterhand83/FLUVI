@@ -1,4 +1,6 @@
 {
+  "settings.app": "Configuración de la aplicación",
+  "fonts.uiDefault": "Oxanium (incluida)",
   "fonts.title": "Fuentes",
   "fonts.ui": "Fuente de la interfaz",
   "fonts.labels": "Fuente de las etiquetas del mapa",

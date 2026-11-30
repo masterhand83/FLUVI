@@ -44,6 +44,7 @@ fn shell_frame(
     events: Vec<eframe::egui::Event>,
 ) -> eframe::egui::FullOutput {
     use eframe::egui;
+    ctx.style_mut(|style| style.animation_time = 0.);
     ctx.run(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -95,11 +96,49 @@ fn click_label(ctx: &eframe::egui::Context, shell: &mut ca_app::shell::Shell, la
 fn advanced_settings_has_graphics_controls_that_save_the_selected_quality() {
     let path = std::env::temp_dir().join(format!("fluvi-graphics-ui-{}.json", std::process::id()));
     let mut shell = ca_app::shell::Shell::load(Some(path.clone()));
+    let mut prefs = shell.preferences().clone();
+    prefs.panels_open = [false, false, false, false, false, false, true];
+    shell.set_preferences(prefs).unwrap();
     let ctx = eframe::egui::Context::default();
+    shell_frame(&ctx, &mut shell, vec![]);
+    let sidebar = shell_frame(&ctx, &mut shell, vec![]);
+    assert!(!sidebar.shapes.iter().any(|s| matches!(
+        &s.shape, eframe::egui::Shape::Text(t)
+        if ["Tema", "Fuentes", "Fuente de la interfaz"].contains(&t.galley.text())
+    )));
+    let text_rect = |label: &str| {
+        sidebar
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                eframe::egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let gap = text_rect("Configuración").top() - text_rect("Personalización").bottom();
+    assert!((0.0..30.0).contains(&gap), "unused section space: {gap}");
     click_label(&ctx, &mut shell, "Configuración avanzada");
     let frame = shell_frame(&ctx, &mut shell, vec![]);
     for label in [
+        "Configuración de la aplicación",
+        "Fuentes",
+        "Fuente de la interfaz",
+        "Oxanium (incluida)",
         "Gráficos",
+    ] {
+        assert!(
+            frame.shapes.iter().any(
+                |s| matches!(&s.shape, eframe::egui::Shape::Text(t) if t.galley.job.text == label)
+            ),
+            "{label}"
+        );
+    }
+    click_label(&ctx, &mut shell, "Configuración de la aplicación");
+    let frame = shell_frame(&ctx, &mut shell, vec![]);
+    for label in [
         "Calidad de exportación",
         "Rendimiento",
         "Equilibrio",
@@ -118,6 +157,25 @@ fn advanced_settings_has_graphics_controls_that_save_the_selected_quality() {
     assert_eq!(
         Preferences::load(&path).0.export_quality,
         ExportQuality::Quality
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn app_settings_theme_picker_applies_and_saves_a_light_variant() {
+    let path = std::env::temp_dir().join(format!("fluvi-theme-picker-{}.json", std::process::id()));
+    let mut shell = ca_app::shell::Shell::load(Some(path.clone()));
+    let ctx = eframe::egui::Context::default();
+    click_label(&ctx, &mut shell, "Configuración avanzada");
+    click_label(&ctx, &mut shell, "Default");
+    click_label(&ctx, &mut shell, "Monokai Light");
+    shell_frame(&ctx, &mut shell, vec![]);
+    assert_eq!(shell.preferences().theme, "monokai-light");
+    assert_eq!(Preferences::load(&path).0.theme, "monokai-light");
+    assert!(!ctx.style().visuals.dark_mode);
+    assert_eq!(
+        ctx.style().visuals.panel_fill,
+        eframe::egui::Color32::from_rgb(250, 250, 245)
     );
     std::fs::remove_file(path).unwrap();
 }

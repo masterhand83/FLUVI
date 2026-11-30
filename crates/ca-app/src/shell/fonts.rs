@@ -84,6 +84,24 @@ fn default_definitions() -> egui::FontDefinitions {
         egui::FontFamily::Name(LABEL_FAMILY.into()),
         definitions.families[&egui::FontFamily::Proportional].clone(),
     );
+    definitions.font_data.insert(
+        "Oxanium".into(),
+        Arc::new(
+            egui::FontData::from_static(include_bytes!("../../assets/fonts/Oxanium.ttf")).tweak(
+                egui::FontTweak {
+                    // Center cap-height ink in the line box, including Oxanium's
+                    // extra line gap: (1250 / 2 - (790 - 690 / 2)) / 1000.
+                    y_offset_factor: 0.18,
+                    ..Default::default()
+                },
+            ),
+        ),
+    );
+    definitions
+        .families
+        .get_mut(&egui::FontFamily::Proportional)
+        .unwrap()
+        .insert(0, "Oxanium".into());
     definitions
 }
 
@@ -230,7 +248,10 @@ impl Shell {
 
     pub(super) fn font_ui(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences) {
         ui.strong(self.tr("fonts.title", &[]));
-        let default = self.tr("fonts.default", &[]);
+        let defaults = [
+            self.tr("fonts.uiDefault", &[]),
+            self.tr("fonts.default", &[]),
+        ];
         let search_hint = self.tr("fonts.search", &[]);
         let labels = [self.tr("fonts.ui", &[]), self.tr("fonts.labels", &[])];
         if self.fonts.system.is_none() {
@@ -240,6 +261,7 @@ impl Shell {
             .into_iter()
             .enumerate()
         {
+            let default = &defaults[slot];
             ui.label(&labels[slot]);
             egui::ComboBox::from_id_salt(("system-font", slot))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -254,7 +276,7 @@ impl Shell {
                             .hint_text(&search_hint),
                     );
                     if ui
-                        .selectable_value(selected, String::new(), &default)
+                        .selectable_value(selected, String::new(), default)
                         .clicked()
                     {
                         ui.close();
@@ -292,6 +314,84 @@ mod tests {
     }
 
     #[test]
+    fn bundled_oxanium_is_the_initial_ui_font_with_spanish_glyphs() {
+        use ab_glyph::Font;
+        let definitions = default_definitions();
+        assert_eq!(
+            definitions.families[&egui::FontFamily::Proportional][0],
+            "Oxanium"
+        );
+        let data = &definitions.font_data["Oxanium"];
+        let font = ab_glyph::FontRef::try_from_slice(&data.font).unwrap();
+        for c in "Oxanium ÁÉÍÓÚáéíóúñÑü¿¡".chars() {
+            assert_ne!(font.glyph_id(c), ab_glyph::GlyphId(0), "missing {c}");
+        }
+        let defaults = egui::FontDefinitions::default();
+        assert_eq!(
+            definitions.families[&egui::FontFamily::Name(LABEL_FAMILY.into())],
+            defaults.families[&egui::FontFamily::Proportional]
+        );
+    }
+
+    #[test]
+    fn oxanium_button_ink_is_vertically_centered() {
+        for scale in [1., 1.5, 2.] {
+            for size in [12., 16., 22.] {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(scale);
+                Fonts::default().apply(&ctx);
+                let mut buttons = vec![];
+                let mut output = None;
+                for _ in 0..2 {
+                    buttons.clear();
+                    output = Some(ctx.run(Default::default(), |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.style_mut().override_font_id =
+                                Some(egui::FontId::proportional(size));
+                            buttons.push(("SAVE", ui.button("SAVE").rect));
+                            buttons.push(("Cancel", ui.small_button("Cancel").rect));
+                            buttons.push((
+                                "Apply",
+                                crate::icons::button(ui, crate::icons::Icon::Settings, "Apply")
+                                    .rect,
+                            ));
+                            buttons.push((
+                                "SETTINGS",
+                                crate::icons::section_button(
+                                    ui,
+                                    crate::icons::Icon::Settings,
+                                    true,
+                                    "SETTINGS".into(),
+                                )
+                                .rect,
+                            ));
+                        });
+                    }));
+                }
+                let output = output.unwrap();
+                for (label, button) in buttons {
+                    let ink = output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == label => {
+                                Some(t.visual_bounding_rect())
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    let offset = ink.center().y - button.center().y;
+                    let tolerance = if label == "Apply" { 2.5 } else { 1. };
+                    assert!(
+                        offset.abs() <= tolerance,
+                        "{label}, size {size}, scale {scale}: ink offset {offset}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ui_and_map_fonts_are_independent_and_keep_bundled_fallbacks() {
         let system = fixture();
         for slot in [0, 1] {
@@ -301,15 +401,17 @@ mod tests {
             assert!(failed.is_empty());
             let ui = &fonts.families[&egui::FontFamily::Proportional];
             let labels = &fonts.families[&egui::FontFamily::Name(LABEL_FAMILY.into())];
-            let defaults = egui::FontDefinitions::default();
+            let defaults = default_definitions();
             let fallback = &defaults.families[&egui::FontFamily::Proportional];
-            let (chosen, unchanged) = if slot == 0 {
-                (ui, labels)
+            let label_fallback = &defaults.families[&egui::FontFamily::Name(LABEL_FAMILY.into())];
+            if slot == 0 {
+                assert_eq!(&ui[1..], fallback);
+                assert_eq!(labels, label_fallback);
             } else {
-                (labels, ui)
-            };
-            assert_eq!(&chosen[1..], fallback);
-            assert_eq!(unchanged, fallback);
+                assert_eq!(&labels[1..], label_fallback);
+                assert_eq!(ui, fallback);
+            }
+            let chosen = if slot == 0 { ui } else { labels };
             assert_eq!(
                 fonts.font_data[&chosen[0]].font,
                 defaults.font_data["Hack"].font
@@ -391,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn customization_lists_system_fonts_and_saves_the_selected_ui_font() {
+    fn app_settings_lists_system_fonts_and_saves_the_selected_ui_font() {
         fn text(output: &egui::FullOutput, expected: &str) -> egui::Rect {
             output
                 .shapes
@@ -418,7 +520,10 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| shell.sidebar(ctx),
+                |ctx| {
+                    shell.sidebar(ctx);
+                    shell.overlays(ctx);
+                },
             )
         }
         fn click(shell: &mut Shell, ctx: &egui::Context, point: egui::Pos2) {
@@ -448,6 +553,7 @@ mod tests {
         .save(&path)
         .unwrap();
         let mut shell = Shell::load(Some(path.clone()));
+        shell.advanced_settings = true;
         shell.fonts = Fonts {
             system: Some(Arc::new(fixture())),
             requested: Some([String::new(), String::new()]),
@@ -458,7 +564,11 @@ mod tests {
         let output = frame(&mut shell, &ctx, vec![]);
         text(&output, "UI font");
         text(&output, "Map label font");
-        click(&mut shell, &ctx, text(&output, "Bundled default").center());
+        click(
+            &mut shell,
+            &ctx,
+            text(&output, "Oxanium (bundled)").center(),
+        );
         let output = frame(&mut shell, &ctx, vec![]);
         click(
             &mut shell,

@@ -51,8 +51,11 @@ preview. It does not change the main simulation map.
 
 ## UI themes
 
-Customization → Theme selects Default, Monokai, Gruvbox, Retro, Nord, Dracula,
-or Rosé Pine. Selection saves immediately and applies before frame widgets.
+Advanced settings → App settings → Theme selects Default, Monokai, Gruvbox,
+Retro, Nord, Dracula, Rosé Pine, Synthwave '84, Paper, or Obsidian.
+Each palette has light and dark choices in the list (Paper starts light and
+has a Paper Dark entry; Default uses its light/dark switch).
+Selection saves immediately and applies before frame widgets.
 Themes affect UI panels, dialogs, controls, and chart surfaces, not simulation
 colors, map backgrounds, or exported images. The old light/dark switch applies
 only to Default. Older preferences without `theme` keep their light/dark choice.
@@ -102,9 +105,12 @@ Theme files contain data only and cannot execute code.
 
 ## System fonts
 
-Customization → Fonts has separate searchable selectors for the UI and map
+Advanced settings → App settings → Fonts has separate searchable selectors for the UI and map
 labels. Each selector lists installed system font families. An empty preference
-selects Bundled default. Choices apply without a restart and are saved in native
+selects the bundled default: Oxanium for UI text, egui's original fonts for map
+labels. Oxanium and its SIL Open Font License are bundled under
+`crates/ca-app/assets/fonts/`, with no runtime download or system installation.
+Choices apply without a restart and are saved in native
 preferences, not map JSON or theme files. The label choice affects street and
 building names; the UI choice affects proportional interface text. Code examples
 retain the bundled monospace font.

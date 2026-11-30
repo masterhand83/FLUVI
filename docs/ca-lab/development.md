@@ -26,7 +26,9 @@ The native [app shell](app-shell.md) owns localization and saved UI preferences.
 Apply the saved theme before drawing the first widget of each frame. Charts
 use the current UI visuals. The theme stays in the native preferences file,
 not the map file.
-Customization selects portable JSON UI themes. Built-ins and custom files use
+Advanced settings → App settings selects portable JSON UI themes and UI/map fonts.
+Oxanium is the bundled initial UI font; saved font choices remain unchanged.
+Customization retains map-only appearance controls. Built-ins and custom files use
 the same schema. See [app-shell.md](app-shell.md#ui-themes) for import, export,
 the plugin directory, and color roles. Theme code stays in `ca-app::themes`;
 native exchange jobs stay in `shell::themes`, outside simulation/render state.

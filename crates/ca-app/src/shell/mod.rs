@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn customization_dropdown_switches_and_saves_the_ui_theme() {
+    fn app_settings_dropdown_switches_and_saves_the_ui_theme() {
         let path =
             std::env::temp_dir().join(format!("fluvi-theme-dropdown-{}.json", std::process::id()));
         Preferences {
@@ -252,10 +252,18 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         frame(&mut shell, &ctx, vec![]);
         let output = frame(&mut shell, &ctx, vec![]);
+        assert!(text_rect(&output, "Theme").is_none());
+        click(
+            &mut shell,
+            &ctx,
+            text_rect(&output, "Advanced settings").unwrap(),
+        );
+        let output = frame(&mut shell, &ctx, vec![]);
         assert!(text_rect(&output, "Theme").is_some());
         click(&mut shell, &ctx, text_rect(&output, "Default").unwrap());
         let output = frame(&mut shell, &ctx, vec![]);
         click(&mut shell, &ctx, text_rect(&output, "Nord").unwrap());
+        frame(&mut shell, &ctx, vec![]);
         assert_eq!(shell.preferences().theme, "nord");
         assert_eq!(
             ctx.style().visuals.panel_fill,

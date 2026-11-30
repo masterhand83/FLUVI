@@ -1,4 +1,6 @@
 {
+  "settings.app": "App settings",
+  "fonts.uiDefault": "Oxanium (bundled)",
   "fonts.title": "Fonts",
   "fonts.ui": "UI font",
   "fonts.labels": "Map label font",

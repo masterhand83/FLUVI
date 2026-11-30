@@ -39,8 +39,8 @@ impl Shell {
                         "customization",
                     ];
                     egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .max_height((ui.available_height() - 260.0).max(60.0))
+                        .auto_shrink([false, true])
+                        .max_height((ui.available_height() - 125.0).max(60.0))
                         .show(ui, |ui| {
                             for (index, section) in sections.iter().enumerate() {
                                 let title = self.tr(&format!("sidebar.heading.{section}"), &[]);
@@ -76,12 +76,6 @@ impl Shell {
                                     }
                                 }
                                 if prefs.panels_open[index] {
-                                    if *section == "customization" {
-                                        self.theme_ui(ui, &mut prefs);
-                                        ui.separator();
-                                        self.font_ui(ui, &mut prefs);
-                                        ui.separator();
-                                    }
                                     section_ui(section, ui, self);
                                 }
                                 ui.separator();
@@ -89,30 +83,12 @@ impl Shell {
                         });
                     ui.separator();
                     icons::heading(ui, Icon::Settings, self.tr("sidebar.heading.settings", &[]));
-                    egui::ComboBox::from_label(self.tr("settings.language.label", &[]))
-                        .selected_text(match prefs.language {
-                            Language::Spanish => "Español",
-                            Language::English => "English",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut prefs.language, Language::Spanish, "Español");
-                            ui.selectable_value(&mut prefs.language, Language::English, "English");
-                        });
-                    ui.small(self.tr("settings.language.description", &[]));
                     icons::checkbox(
                         ui,
                         Icon::CellDetection,
                         &mut prefs.cell_detection,
                         self.tr("settings.cellDetection.label", &[]),
                     );
-                    ui.add_enabled_ui(prefs.theme == "default", |ui| {
-                        icons::checkbox(
-                            ui,
-                            Icon::DarkMode,
-                            &mut prefs.dark_mode,
-                            self.tr("settings.darkMode.dark", &[]),
-                        );
-                    });
                     if ui.button(self.tr("graphics.advanced", &[])).clicked() {
                         self.advanced_settings = true;
                     }
@@ -200,18 +176,54 @@ impl Shell {
             let modal = egui::Modal::new("advanced-settings".into()).show(ctx, |ui| {
                 ui.set_width(420.);
                 ui.heading(self.tr("graphics.advanced", &[]));
-                egui::CollapsingHeader::new(self.tr("graphics.section", &[]))
-                    .default_open(true)
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 140.).max(100.))
                     .show(ui, |ui| {
-                        ui.strong(self.tr("graphics.exportQuality", &[]));
-                        for quality in crate::graphics::ExportQuality::ALL {
-                            ui.radio_value(
-                                &mut prefs.export_quality,
-                                quality,
-                                self.tr(quality.key(), &[]),
-                            );
-                        }
-                        ui.small(self.tr("graphics.description", &[]));
+                        egui::CollapsingHeader::new(self.tr("settings.app", &[]))
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                egui::ComboBox::from_label(self.tr("settings.language.label", &[]))
+                                    .selected_text(match prefs.language {
+                                        Language::Spanish => "Español",
+                                        Language::English => "English",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut prefs.language,
+                                            Language::Spanish,
+                                            "Español",
+                                        );
+                                        ui.selectable_value(
+                                            &mut prefs.language,
+                                            Language::English,
+                                            "English",
+                                        );
+                                    });
+                                self.theme_ui(ui, &mut prefs);
+                                ui.add_enabled_ui(prefs.theme == "default", |ui| {
+                                    icons::checkbox(
+                                        ui,
+                                        Icon::DarkMode,
+                                        &mut prefs.dark_mode,
+                                        self.tr("settings.darkMode.dark", &[]),
+                                    );
+                                });
+                                ui.separator();
+                                self.font_ui(ui, &mut prefs);
+                            });
+                        egui::CollapsingHeader::new(self.tr("graphics.section", &[]))
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.strong(self.tr("graphics.exportQuality", &[]));
+                                for quality in crate::graphics::ExportQuality::ALL {
+                                    ui.radio_value(
+                                        &mut prefs.export_quality,
+                                        quality,
+                                        self.tr(quality.key(), &[]),
+                                    );
+                                }
+                                ui.small(self.tr("graphics.description", &[]));
+                            });
                     });
                 close = ui.button(self.tr("common.close", &[])).clicked();
             });
