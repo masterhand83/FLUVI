@@ -14,7 +14,7 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: FLUVI-${version}-windows-x64-portable.${ext}
+  artifactName: FLUVI-v1-${version}-windows-x64-portable.${ext}
 portable:
   requestExecutionLevel: user
 linux:
@@ -24,10 +24,10 @@ linux:
   category: Education
   syncDesktopName: true
   maintainer: FLUVI contributors
-  artifactName: FLUVI-${version}-linux-x64.${ext}
+  artifactName: FLUVI-v1-${version}-linux-x64.${ext}
 mac:
   target:
     - dmg
     - zip
   category: public.app-category.education
-  artifactName: FLUVI-${version}-macos-${arch}.${ext}
+  artifactName: FLUVI-v1-${version}-macos-${arch}.${ext}

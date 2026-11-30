@@ -29,7 +29,7 @@ export async function packageRelease(target) {
 	const args = releaseArguments(target)
 	await stagePayload()
 	const cli = fileURLToPath(new URL("../node_modules/electron-builder/cli.js", import.meta.url))
-	const result = spawnSync(process.execPath, [cli, ...args], {
+	const result = spawnSync(process.execPath, [cli, ...args, "--publish", "never"], {
 		cwd: fileURLToPath(new URL("../", import.meta.url)),
 		stdio: "inherit",
 	})

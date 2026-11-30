@@ -4,11 +4,14 @@ Maintainers can distribute the unchanged FLUVI v1 application as a Windows x64 p
 
 ## What users receive
 
+For the shared v1/v2 tag workflow, draft controls, checksum checks, and recovery,
+see [Desktop release procedure](../releases/desktop.md).
+
 The desktop release is a fallback when the hosted FLUVI page is unavailable. It loads the application's HTML, scripts, styles, map and local assets from the package, not from the hosted site. Internet access is still allowed and required for the external CDN resources below. This protects against loss of the hosted FLUVI page, not loss of those CDN services.
 
 The following portable-executable instructions apply to Windows. See the Linux and macOS sections below for their formats, launch steps, and profile locations. All platforms retain the existing internet requirements and isolated desktop preferences.
 
-- Run `FLUVI-1.0.0-windows-x64-portable.exe` from a writable local folder. You may use spaces or non-ASCII characters in the path. Keep personal maps outside the executable's temporary files.
+- Run `FLUVI-v1-1.0.0-windows-x64-portable.exe` from a writable local folder. You may use spaces or non-ASCII characters in the path. Keep personal maps outside the executable's temporary files.
 - Allow time for extraction on first launch. “Single executable” describes the download: Electron-builder's portable launcher extracts runtime files under the user's temporary directory, and Chromium writes a profile under `%APPDATA%\FLUVI Desktop`.
 - Choose a destination in the native **Save As** dialog for each export. You initially see your Windows Downloads folder; you may select another folder. Import maps and images with the existing application file pickers.
 - Keep internet access available. You still request the web application's existing CDN resources, including PixiJS, JSZip, Pyodide and its scientific Python packages. You cannot assume offline rendering, ZIP export, or Python analysis will work, even if they worked on a previous run.
@@ -29,7 +32,7 @@ pnpm install --frozen-lockfile
 pnpm --filter @fluvi/desktop test
 pnpm --filter v1 exec vitest run tests/static-build.spec.mjs
 pnpm --filter @fluvi/desktop package:win
-Get-FileHash apps/desktop/dist/release/FLUVI-1.0.0-windows-x64-portable.exe -Algorithm SHA256
+Get-FileHash apps/desktop/dist/release/FLUVI-v1-1.0.0-windows-x64-portable.exe -Algorithm SHA256
 ```
 
 You may need organization-approved access to npm and GitHub release downloads for Electron and electron-builder's packaging tools. The package has no native application dependencies to compile; the pinned builder downloads its own packaging utilities. If your account cannot extract those tools, fix the build-host permissions with your administrator rather than disabling antivirus or requiring end users to run FLUVI as administrator.
@@ -46,13 +49,13 @@ Use an **Ubuntu x64 build host** with Node.js 24 LTS, pnpm 11, an internet conne
 pnpm install --frozen-lockfile
 pnpm --filter @fluvi/desktop test
 pnpm --filter @fluvi/desktop package:linux
-sha256sum apps/desktop/dist/release/FLUVI-1.0.0-linux-x64.AppImage apps/desktop/dist/release/FLUVI-1.0.0-linux-x64.deb
+sha256sum apps/desktop/dist/release/FLUVI-v1-1.0.0-linux-x64.AppImage apps/desktop/dist/release/FLUVI-v1-1.0.0-linux-x64.deb
 ```
 
 Maintainers get an AppImage and a `.deb` under `apps/desktop/dist/release/`. Users can choose:
 
-1. **AppImage:** download the single file, mark it executable (`chmod +x FLUVI-1.0.0-linux-x64.AppImage`), and run it from a writable local directory. AppImage mounting needs compatible FUSE libraries; Ubuntu 24.04 provides the FUSE 2 compatibility library as `libfuse2t64`. Ask an administrator to install the appropriate package if mounting fails. The AppImage is a single-file distribution, but still writes a browser profile and may extract runtime files.
-2. **Debian package:** open the `.deb` with Ubuntu's software installer, or use `sudo apt install ./FLUVI-1.0.0-linux-x64.deb`. Installing the system package needs administrator approval; running FLUVI afterwards uses a standard account and the desktop launcher.
+1. **AppImage:** download the single file, mark it executable (`chmod +x FLUVI-v1-1.0.0-linux-x64.AppImage`), and run it from a writable local directory. AppImage mounting needs compatible FUSE libraries; Ubuntu 24.04 provides the FUSE 2 compatibility library as `libfuse2t64`. Ask an administrator to install the appropriate package if mounting fails. The AppImage is a single-file distribution, but still writes a browser profile and may extract runtime files.
+2. **Debian package:** open the `.deb` with Ubuntu's software installer, or use `sudo apt install ./FLUVI-v1-1.0.0-linux-x64.deb`. Installing the system package needs administrator approval; running FLUVI afterwards uses a standard account and the desktop launcher.
 
 Users retain preferences under `$XDG_CONFIG_HOME/FLUVI Desktop`, or `~/.config/FLUVI Desktop` when `XDG_CONFIG_HOME` is unset. Exports use a native Save As dialog, initially in the user's Downloads directory. The loopback origin and internet requirements are the same as Windows.
 
@@ -66,7 +69,7 @@ Use a **macOS build host** with native Node.js 24 LTS, pnpm 11, and an internet 
 pnpm install --frozen-lockfile
 pnpm --filter @fluvi/desktop test
 pnpm --filter @fluvi/desktop package:mac
-shasum -a 256 apps/desktop/dist/release/FLUVI-1.0.0-macos-*.dmg apps/desktop/dist/release/FLUVI-1.0.0-macos-*.zip
+shasum -a 256 apps/desktop/dist/release/FLUVI-v1-1.0.0-macos-*.dmg apps/desktop/dist/release/FLUVI-v1-1.0.0-macos-*.zip
 ```
 
 Maintainers get architecture-labelled DMG and ZIP files under `apps/desktop/dist/release/`. Users open the DMG and drag FLUVI into Applications (or a writable per-user Applications folder), then launch it. ZIP users extract `FLUVI.app` before opening it. Unlike the Windows portable EXE, the macOS download contains an application bundle rather than a single executable file.

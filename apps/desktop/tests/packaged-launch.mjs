@@ -1,0 +1,60 @@
+// Release check: start the real package outside the checkout, with its normal sandbox.
+// CDP is test-only. Unlike Playwright's Electron launcher, no --no-sandbox is added.
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { mkdtemp, rm } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { chromium } from "playwright-core"
+import { waitForDesktopReady } from "./helpers/desktop-ready.mjs"
+
+const executable = resolve(process.argv[2])
+const home = await mkdtemp(join(tmpdir(), "fluvi-release-"))
+const socket = createServer()
+await new Promise((done) => socket.listen(0, "127.0.0.1", done))
+const port = socket.address().port
+await new Promise((done) => socket.close(done))
+const child = spawn(executable, [`--remote-debugging-port=${port}`], {
+	cwd: home,
+	env: { ...process.env, XDG_CONFIG_HOME: home, APPDATA: home, LOCALAPPDATA: home },
+	stdio: "inherit",
+})
+let processError
+child.on("error", (error) => { processError = error })
+let browser
+try {
+	for (let attempt = 0; attempt < 120; attempt++) {
+		if (processError) throw processError
+		try {
+			browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1000 })
+			break
+		} catch {
+			await delay(500)
+		}
+	}
+	assert.ok(browser, "packaged Electron did not start with its normal sandbox")
+	const page = browser.contexts()[0].pages()[0]
+	await waitForDesktopReady(page, "http://127.0.0.1:47831")
+	assert.equal(await page.evaluate(() => typeof require), "undefined")
+	await page.locator("#btnPauseResume").click()
+	assert.equal(await page.locator("#btnPaso").isEnabled(), true)
+	await page.locator("#btnPaso").click()
+	await page.close()
+	for (let attempt = 0; attempt < 40; attempt++) {
+		try {
+			await fetch("http://127.0.0.1:47831", { signal: AbortSignal.timeout(1000) })
+		} catch {
+			console.log("PASS: final v1 package startup, controls, isolation, and server shutdown")
+			process.exitCode = 0
+			break
+		}
+		await delay(250)
+		if (attempt === 39) throw new Error("packaged app left its loopback server running")
+	}
+} finally {
+	await browser?.close().catch(() => {})
+	if (child.exitCode === null) child.kill()
+	await rm(home, { recursive: true, force: true })
+}
