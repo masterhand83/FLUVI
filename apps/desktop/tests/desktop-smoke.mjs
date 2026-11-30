@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { _electron as electron } from "playwright-core"
 import electronPath from "electron"
 import { DESKTOP_PORT } from "../server.mjs"
+import { waitForDesktopReady } from "./helpers/desktop-ready.mjs"
 
 if (process.platform !== "linux") {
 	throw new Error("This isolated development smoke uses XDG_CONFIG_HOME on Linux; use Windows acceptance for the portable artifact.")
@@ -24,18 +25,20 @@ async function launch() {
 
 try {
 	desktop = await launch()
+	const profile = await desktop.evaluate(({ app }) => app.getPath("userData"))
 	let page = await desktop.firstWindow()
-	await page.waitForURL(`${origin}/`)
+	await waitForDesktopReady(page, origin)
 	assert.equal(await page.evaluate(() => typeof require), "undefined")
 	assert.equal(await page.evaluate(() => window.open("https://example.com/") === null), true)
-	await page.locator("#loadingScreen").waitFor({ state: "hidden", timeout: 60000 })
 	await page.locator("#btnPauseResume").click()
 	assert.equal(await page.locator("#btnPaso").isEnabled(), true)
 	await page.locator("#btnPaso").click()
 	await page.locator("#languagePreference").selectOption("en")
+	assert.equal(await page.evaluate(() => localStorage.getItem("fluvi.interfaceLanguage")), "en", "language saved before reload")
 	await page.reload()
-	await page.locator("#languagePreference").waitFor()
+	await waitForDesktopReady(page, origin)
 	assert.equal(await page.locator("#languagePreference").inputValue(), "en")
+	assert.equal(await page.evaluate(() => window.fluviI18n.activeLanguage), "en", "language applied after reload")
 	// The page may fetch CDN scripts but cannot navigate to remote content.
 	await page.evaluate(() => {
 		const link = document.createElement("a")
@@ -47,9 +50,11 @@ try {
 	desktop = undefined
 	await assert.rejects(fetch(origin))
 	desktop = await launch()
+	assert.equal(await desktop.evaluate(({ app }) => app.getPath("userData")), profile, "stable profile path across AppImage mounts")
 	page = await desktop.firstWindow()
-	await page.locator("#loadingScreen").waitFor({ state: "hidden", timeout: 60000 })
+	await waitForDesktopReady(page, origin)
 	assert.equal(await page.locator("#languagePreference").inputValue(), "en")
+	assert.equal(await page.evaluate(() => localStorage.getItem("fluvi.interfaceLanguage")), "en", "language stored after restart")
 	await Promise.all([desktop.waitForEvent("close"), page.close()])
 	desktop = undefined
 	await assert.rejects(fetch(origin))

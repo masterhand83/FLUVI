@@ -2345,9 +2345,61 @@ async function restaurarEdificios(edificios) {
 }
 
 function guardarSimulacion() {
-    // Obtener nombre de la simulación
-    const nombreSimulacion = prompt(tr('mapConstructor.savePromptTitle'),
-        simulacionActual.nombre || tr('mapConstructor.defaultSimulationName'));
+    const nombreActual = simulacionActual.nombre || tr('mapConstructor.defaultSimulationName');
+    let nombreSimulacion;
+    try {
+        nombreSimulacion = prompt(tr('mapConstructor.savePromptTitle'), nombreActual);
+    } catch {
+        // Electron does not implement window.prompt. Keep the browser path,
+        // but use a local dialog when the host cannot show a native prompt.
+        mostrarNombreSimulacion(nombreActual);
+        return;
+    }
+    guardarSimulacionConNombre(nombreSimulacion);
+}
+
+function mostrarNombreSimulacion(nombreActual) {
+    const existente = document.getElementById('saveSimulationDialog');
+    if (existente) {
+        existente.querySelector('input').focus();
+        return;
+    }
+    const dialogo = document.createElement('dialog');
+    dialogo.id = 'saveSimulationDialog';
+    dialogo.className = 'p-0 border-0 rounded shadow';
+    dialogo.style.width = 'min(440px, 90vw)';
+    dialogo.setAttribute('aria-labelledby', 'saveSimulationTitle');
+    dialogo.innerHTML = `
+        <form method="dialog" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="saveSimulationTitle"></h5>
+            </div>
+            <div class="modal-body">
+                <input id="saveSimulationName" class="form-control" required
+                    aria-labelledby="saveSimulationTitle" autocomplete="off">
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" value="cancel"></button>
+                <button class="btn btn-primary" value="save"></button>
+            </div>
+        </form>`;
+    dialogo.querySelector('h5').textContent = tr('mapConstructor.savePromptTitle');
+    dialogo.querySelector('[value="cancel"]').textContent = tr('common.cancel');
+    dialogo.querySelector('[value="cancel"]').addEventListener('click', () => dialogo.close('cancel'));
+    dialogo.querySelector('[value="save"]').textContent = tr('mapConstructor.saveSimulation');
+    const input = dialogo.querySelector('input');
+    input.value = nombreActual;
+    dialogo.addEventListener('close', () => {
+        dialogo.remove();
+        if (dialogo.returnValue === 'save') guardarSimulacionConNombre(input.value);
+    }, { once: true });
+    document.body.appendChild(dialogo);
+    dialogo.showModal();
+    input.focus();
+    input.select();
+}
+
+function guardarSimulacionConNombre(nombreSimulacion) {
     if (!nombreSimulacion) return;
 
     simulacionActual.nombre = nombreSimulacion;

@@ -4,6 +4,8 @@ Maintainers can distribute the unchanged FLUVI v1 application as a Windows x64 p
 
 ## What users receive
 
+The desktop release is a fallback when the hosted FLUVI page is unavailable. It loads the application's HTML, scripts, styles, map and local assets from the package, not from the hosted site. Internet access is still allowed and required for the external CDN resources below. This protects against loss of the hosted FLUVI page, not loss of those CDN services.
+
 The following portable-executable instructions apply to Windows. See the Linux and macOS sections below for their formats, launch steps, and profile locations. All platforms retain the existing internet requirements and isolated desktop preferences.
 
 - Run `FLUVI-1.0.0-windows-x64-portable.exe` from a writable local folder. You may use spaces or non-ASCII characters in the path. Keep personal maps outside the executable's temporary files.
@@ -79,6 +81,9 @@ The build uses electron-builder's normal signing discovery when maintainers supp
 pnpm --filter @fluvi/desktop dev
 pnpm --filter @fluvi/desktop test
 pnpm --filter @fluvi/desktop test:smoke
+pnpm --filter @fluvi/desktop test:site-independent
+pnpm --filter @fluvi/desktop test:save
+pnpm --filter @fluvi/desktop test:startup
 ```
 
 Close any running FLUVI instance before using the fixed-port tests or development smoke. You can develop the wrapper on a graphical Linux host. The opt-in smoke command isolates its profile with `XDG_CONFIG_HOME`, launches Electron twice, and checks visible pause/step controls, language persistence, renderer isolation, blocked popups/remote navigation, and server shutdown after closing the last window. Playwright launches this test process with its own automation/debugging flags (including `--no-sandbox`); maintainers must not copy those flags into the release launcher. The release wrapper still requests a sandboxed renderer. Native file dialogs, real exports, and Windows portable extraction remain manual artifact-acceptance checks.
@@ -89,9 +94,16 @@ For a **Linux unpacked packaging diagnostic**, you may stage and package an unpa
 pnpm --filter @fluvi/desktop payload
 pnpm --filter @fluvi/desktop exec electron-builder --linux --dir --x64
 pnpm --filter @fluvi/desktop exec node tests/desktop-smoke.mjs /absolute/path/to/apps/desktop/dist/release/linux-unpacked/FLUVI
+pnpm --filter @fluvi/desktop exec node tests/site-independent.mjs /absolute/path/to/apps/desktop/dist/release/linux-unpacked/FLUVI
 ```
 
 You must not interpret this unpacked diagnostic as validation of AppImage mounting, Debian installation, Windows packaging, or macOS bundles. You can run the server/content tests without a graphical session. Those tests use temporary payload directories and check HTTP responses, MIME types, fixed-origin conflicts, traversal/junction rejection, and packaging resource integrity.
+
+The site-independence check uses an isolated Linux profile and a cache-free reload with every remote host blocked except `cdn.jsdelivr.net` and `cdnjs.cloudflare.com`. It verifies bundled startup, map import/save data, manual simulation steps, metrics, PNG generation, real JSZip and real network-backed Python analysis. It does not test native save dialogs or the complete metrics export button. Allow several minutes for scientific Python downloads. Its network restriction is test-only; releases still allow normal CDN requests and user-linked images.
+
+The save check clicks the actual Save Simulation button without mocking `window.prompt`. Electron does not support that API, so v1 opens a translated in-app name dialog instead. The check covers cancelling the dialog and downloading valid map JSON. It sets the download destination through Electron's test process, so the native Save As dialog still requires manual acceptance. To check a built package, run `node tests/save-simulation.mjs /absolute/path/to/FLUVI` from `apps/desktop/`.
+
+The startup check holds the document and a CDN script at controlled network boundaries. It verifies that tests wait for page initialization before reading the language selector. A missing loading-screen element in Electron's initial blank window is not a completed startup. The selector's static Spanish value can appear before DOM initialization even when the saved preference and active language are English. The smoke command includes this regression check.
 
 ## Maintenance boundary
 
@@ -112,6 +124,8 @@ Use the **actual portable EXE**, copied alone to a clean standard-user Windows x
 3. Import a local reference image and an image building. Save/reopen the map and check the artwork. Exchange the map JSON with the web version and verify both directions of compatibility.
 4. Export a map screenshot, metrics CSV/JSON, and the complete metrics ZIP. Choose destinations in the native dialogs, inspect the files, unzip the archive, and check representative images. Cancel a save dialog and confirm you can still use FLUVI.
 5. With network access, open the Python analyzer, load a metrics file and run the analysis. Inspect the resulting charts/downloads. Disconnect the network on a fresh profile and record the expected CDN-dependent limitations without promising offline support.
+
+Repeat the launch, simulation, map import/save, exports and online Python analysis checks with access to the hosted FLUVI site blocked, while retaining CDN access. Record which hosted domains were blocked. Start with a fresh desktop profile to avoid cached resources hiding a dependency. A failure of the hosted page must not prevent these workflows.
 
 ### Persistence, isolation and shutdown
 
