@@ -9,18 +9,67 @@ fn rules_match_evaluated_v1_fixture() {
         fixture.lines().next(),
         Some("upstream,center,downstream,result")
     );
+    let mut expected = [[[None; 8]; 8]; 8];
     let mut count = 0;
     for line in fixture.lines().skip(1) {
         let values: Vec<u8> = line.split(',').map(|v| v.parse().unwrap()).collect();
-        assert_eq!(
-            rule(values[0], values[1], values[2]),
-            Some(values[3]),
-            "{line}"
-        );
+        let entry =
+            &mut expected[usize::from(values[0])][usize::from(values[1])][usize::from(values[2])];
+        assert!(entry.replace(values[3]).is_none(), "duplicate: {line}");
         count += 1;
     }
     assert!(count > 400);
-    assert_eq!(rule(7, 0, 0), None);
+    for upstream in 0..8 {
+        for center in 0..8 {
+            for downstream in 0..8 {
+                assert_eq!(
+                    rule(upstream, center, downstream),
+                    expected[usize::from(upstream)][usize::from(center)][usize::from(downstream)],
+                    "neighborhood: {upstream},{center},{downstream}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_rejects_invalid_values_in_each_position() {
+    for value in 8..=u8::MAX {
+        assert_eq!(rule(value, 0, 0), None);
+        assert_eq!(rule(0, value, 0), None);
+        assert_eq!(rule(0, 0, value), None);
+    }
+}
+
+#[test]
+fn ordinary_cell_transitions_preserve_v1_meaning_in_both_directions() {
+    // Hand-written travel-relative neighborhoods, independent of the generated table.
+    for (neighborhood, expected) in [
+        ([4, 0, 0], 4), // An upstream vehicle enters an empty cell.
+        ([0, 4, 0], 0), // A vehicle leaves for an empty downstream cell.
+        ([2, 4, 3], 4), // An occupied cell keeps its own class when blocked.
+        ([0, 4, 7], 4), // An obstruction blocks movement.
+        ([0, 7, 0], 7), // Obstructions stay in place.
+        ([7, 0, 0], 0), // Missing rule: retain an empty center.
+        ([7, 2, 3], 2), // Missing rule: retain an occupied center.
+        ([7, 0, 7], 0), // An explicit zero result is not a missing rule.
+    ] {
+        for direction in [LaneDirection::Forward, LaneDirection::Reverse] {
+            let mut cells = neighborhood.to_vec();
+            if direction == LaneDirection::Reverse {
+                cells.reverse();
+            }
+            let mut config = CalleConfig::new(1, 3, CalleType::Conexion);
+            config.lane_directions = vec![Some(direction)];
+            let mut street = Calle::new(config, cells).unwrap();
+            street.update();
+            assert_eq!(
+                street.cells()[1],
+                expected,
+                "{neighborhood:?} {direction:?}"
+            );
+        }
+    }
 }
 
 #[test]
