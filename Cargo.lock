@@ -324,7 +324,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "ca-analysis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "polars-core",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "ca-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "ca-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -377,11 +377,11 @@ dependencies = [
 
 [[package]]
 name = "ca-dev"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ca-gpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "ca-core",
