@@ -848,6 +848,42 @@ Focused checks: `cargo test -p ca-core --test disruptions`,
 `cargo test -p ca-app --bin ca-app disruption_commands`, and
 `cargo test -p ca-gpu --test traffic scenario_`.
 
+### Accidental mode
+
+Scenarios → Accidental mode starts off. Its probability starts at 0.1% **per
+road car per tick**, not per map. Duration starts at 60 simulation seconds and
+accepts positive multiples of two seconds. Invalid input keeps the last valid
+setting. All six road vehicle classes are eligible, including stopped cars,
+new arrivals, and parking exits; parked occupancy is excluded.
+
+`ca-core::accidents::AccidentSettings` validates the shared settings.
+`TrafficModel` owns a separate seeded accident random stream and retained
+per-cell lifetime storage. After street updates, existing blocks lose one
+remaining tick and expired blocks disappear; new accident selection then turns
+eligible cars into standard lane blocks without decrementing their new timers.
+A two-second accident blocks the next movement step and expires before rain.
+Rain can fill the newly empty cell on that step. Metrics no longer count the
+car after conversion. No shader category or accident-specific metric is added.
+
+Pause stops expiry; manual steps advance it. Turning the mode off stops new
+accidents but keeps expiry running. Duration changes affect only new accidents.
+Clear Vehicles keeps accident blocks. Manual removal, Clear Disruptions, bulk
+disruption replacement, scenario loading, and map replacement cancel the affected
+timers. Scenario-time reset removes accident blocks but keeps ordinary blockers.
+Resizing retains lifetime ownership with the existing physical/angular mapping.
+Toggles and scenario-time resets do not reseed accidents.
+
+Scenario JSON adds `modoAccidental` with `activa`, percentage `probabilidad`,
+and integer `duracionSegundos`. Capture excludes live accident blocks and timers,
+while retaining ordinary disruptions. Older scenarios use the default accident
+settings. Loading restores all three settings; map replacement restores defaults.
+Accident settings are scenario configuration, not map-file configuration.
+The controls use the existing ordered render edit queue without pausing traffic.
+
+Focused checks: `cargo test -p ca-core --test accidents --test scenario_json`,
+`cargo test -p ca-app --test scenarios --test scenario_library`, and
+`cargo test -p ca-app --bin ca-app accident`.
+
 ### Scenario library and JSON exchange
 
 Scenarios → Scenario Library saves the current render-owned marks and rain

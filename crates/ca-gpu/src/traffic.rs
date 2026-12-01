@@ -323,6 +323,10 @@ impl TrafficScene {
         self.document.model_mut().set_rain(active, probability)
     }
 
+    pub fn set_accidents(&mut self, settings: ca_core::accidents::AccidentSettings) {
+        self.document.model_mut().set_accidents(settings);
+    }
+
     pub fn capture_scenario(
         &self,
         name: &str,

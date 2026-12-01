@@ -102,3 +102,76 @@ fn controls_have_session_defaults_emit_one_shot_actions_and_confirm_clear() {
     assert!(!controls.raining());
     assert_eq!(controls.flood_percent, 10);
 }
+
+#[test]
+fn accidental_mode_defaults_off_and_emits_validated_toggle_settings() {
+    let ctx = egui::Context::default();
+    let mut controls = ScenarioControls::default();
+    assert_eq!(
+        controls.accidents,
+        ca_core::accidents::AccidentSettings::new(false, 0.001, 60).unwrap()
+    );
+    frame(&mut controls, &ctx, vec![]);
+    let output = frame(&mut controls, &ctx, vec![]).0;
+    assert_eq!(
+        click(&mut controls, &ctx, text(&output, "Modo accidental")),
+        Some(ScenarioCommand::Accidents(
+            ca_core::accidents::AccidentSettings::new(true, 0.001, 60).unwrap()
+        ))
+    );
+}
+
+fn replace_input(
+    controls: &mut ScenarioControls,
+    ctx: &egui::Context,
+    current: &str,
+    replacement: &str,
+) -> Option<ScenarioCommand> {
+    let output = frame(controls, ctx, vec![]).0;
+    click(controls, ctx, text(&output, current));
+    frame(
+        controls,
+        ctx,
+        vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    command: true,
+                    ..Default::default()
+                },
+            },
+            Event::Text(replacement.into()),
+        ],
+    )
+    .1
+}
+
+#[test]
+fn accident_inputs_apply_fractional_values_and_keep_last_valid_settings_on_invalid_edits() {
+    let ctx = egui::Context::default();
+    let mut controls = ScenarioControls::default();
+    frame(&mut controls, &ctx, vec![]);
+    assert_eq!(
+        replace_input(&mut controls, &ctx, "0.1", "0.25"),
+        Some(ScenarioCommand::Accidents(
+            ca_core::accidents::AccidentSettings::new(false, 0.0025, 60).unwrap()
+        ))
+    );
+    for (before, invalid) in [("0.25", "NaN"), ("NaN", "101"), ("101", "-1")] {
+        assert_eq!(replace_input(&mut controls, &ctx, before, invalid), None);
+        assert_eq!(controls.accidents.probability(), 0.0025);
+    }
+    replace_input(&mut controls, &ctx, "-1", "0.25");
+    assert_eq!(replace_input(&mut controls, &ctx, "60", "3"), None);
+    assert_eq!(controls.accidents.duration_seconds(), 60);
+    assert_eq!(
+        replace_input(&mut controls, &ctx, "3", "4"),
+        Some(ScenarioCommand::Accidents(
+            ca_core::accidents::AccidentSettings::new(false, 0.0025, 4).unwrap()
+        ))
+    );
+}

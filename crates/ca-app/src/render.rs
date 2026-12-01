@@ -49,6 +49,7 @@ pub enum Edit {
     LoadScenario(Box<ca_core::scenario_json::Scenario>),
     Scenario(ca_core::disruptions::ScenarioAction),
     Rain(bool, f64),
+    Accidents(ca_core::accidents::AccidentSettings),
     Parking(usize, Option<Box<ca_core::parking::ParkingConfig>>),
     Building(ca_core::buildings::BuildingEdit),
     ScenarioTime(ca_core::virtual_time::Clock),
@@ -350,6 +351,10 @@ impl Resources {
                     self.scene
                         .set_rain(active, probability)
                         .expect("validated rain probability");
+                    false
+                }
+                Edit::Accidents(settings) => {
+                    self.scene.set_accidents(settings);
                     false
                 }
                 Edit::Scenario(action) => {
@@ -1690,6 +1695,87 @@ mod tests {
         );
         assert_eq!(resources.progress.population, 1);
         assert_eq!(resources.progress.generation, 0);
+    }
+
+    #[test]
+    fn accident_commands_apply_while_paused_and_manual_steps_own_expiry() {
+        use ca_core::{accidents::AccidentSettings, map_json::MapDocument};
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let document =
+            MapDocument::parse(r#"{"calles":[{"nombre":"A","tipo":"conexion","tamano":5}]}"#)
+                .unwrap();
+        let scene = TrafficScene::from_document(&document);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let display = TrafficDisplay::new(&device, &scene, format);
+        let (commands, requests) = command_channel();
+        let (events, _) = bounded(2);
+        let mut resources = Resources::new(scene, display, events, requests, format);
+        let mut state = Paint {
+            playing: false,
+            rate: 0.1,
+            step_ticket: 0,
+            generation_override: None,
+            excluded_street: None,
+            vehicle_style: Default::default(),
+            view: WorldView {
+                origin: [0.; 2],
+                span: [20.; 2],
+            },
+        };
+        assert!(commands.send(state, None));
+        assert!(commands.edit(Edit::Accidents(
+            AccidentSettings::new(true, 1.0, 4).unwrap()
+        )));
+        assert!(commands.edit(Edit::Toggle(CellRef {
+            street: 0,
+            lane: 0,
+            index: 0
+        })));
+        resources.prepare(&device, &queue);
+        assert_eq!(resources.scene.cells()[0] & 255, 1);
+        assert_eq!(resources.progress.generation, 0);
+        state.step_ticket = 1;
+        assert!(commands.send(state, None));
+        resources.prepare(&device, &queue);
+        assert_eq!(resources.scene.cells()[1], 7 | (1 << 8)); // Standard lane block.
+        assert_eq!(resources.progress.population, 0);
+        for _ in 0..3 {
+            resources.prepare(&device, &queue);
+            assert_eq!(resources.scene.cells()[1] & 255, 7);
+            assert_eq!(resources.progress.generation, 1);
+        }
+        assert!(commands.send(
+            Paint {
+                playing: true,
+                ..state
+            },
+            None
+        ));
+        assert!(commands.edit(Edit::Accidents(
+            AccidentSettings::new(false, 0.25, 2).unwrap()
+        )));
+        assert!(commands.edit(Edit::CaptureScenario("Accident".into(), "a".into())));
+        resources.prepare(&device, &queue);
+        let ScenarioResult::Captured(Ok(saved)) = commands.scenario_results().next().unwrap()
+        else {
+            panic!("capture failed")
+        };
+        assert_eq!(
+            saved.accidents(),
+            AccidentSettings::new(false, 0.25, 2).unwrap()
+        );
+        state.step_ticket = 2;
+        assert!(commands.send(state, None));
+        resources.prepare(&device, &queue);
+        assert_eq!(resources.scene.cells()[1] & 255, 7);
+        state.step_ticket = 3;
+        assert!(commands.send(state, None));
+        resources.prepare(&device, &queue);
+        assert_eq!(resources.scene.cells()[1] & 255, 0);
+        assert_eq!(resources.progress.generation, 3);
     }
 
     #[test]

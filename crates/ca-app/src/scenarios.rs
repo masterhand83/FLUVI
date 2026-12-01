@@ -1,5 +1,6 @@
 //! Session-only scenario controls. Cell changes use the ordered render queue.
 use crate::shell::Shell;
+use ca_core::accidents::AccidentSettings;
 use ca_core::disruptions::{Disruption, ScenarioAction};
 use eframe::egui;
 
@@ -8,6 +9,7 @@ pub enum ScenarioCommand {
     Library,
     Mode(Option<Disruption>),
     Rain(bool, f64),
+    Accidents(AccidentSettings),
     Action(ScenarioAction),
 }
 
@@ -17,6 +19,9 @@ pub struct ScenarioControls {
     pub rain_active: bool,
     pub rain_probability: f64,
     pub flood_percent: u8,
+    pub accidents: AccidentSettings,
+    accident_probability: String,
+    accident_duration: String,
     confirm_clear: bool,
 }
 
@@ -28,6 +33,9 @@ impl Default for ScenarioControls {
             rain_active: false,
             rain_probability: 0.1,
             flood_percent: 10,
+            accidents: AccidentSettings::default(),
+            accident_probability: "0.1".into(),
+            accident_duration: "60".into(),
             confirm_clear: false,
         }
     }
@@ -38,11 +46,75 @@ impl ScenarioControls {
         self.active_name = Some(scenario.name().to_owned());
         self.rain_active = false;
         self.rain_probability = scenario.probability();
+        self.set_accidents(scenario.accidents());
         self.mode = None;
     }
 
     pub fn raining(&self) -> bool {
         self.rain_active || self.mode == Some(Disruption::Flood)
+    }
+
+    pub fn set_accidents(&mut self, settings: AccidentSettings) {
+        self.accidents = settings;
+        self.accident_probability = (settings.probability() * 100.0).to_string();
+        self.accident_duration = settings.duration_seconds().to_string();
+    }
+
+    fn accident_controls(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
+        let previous = self.accidents;
+        ui.group(|ui| {
+            let mut enabled = self.accidents.enabled();
+            if ui
+                .checkbox(&mut enabled, shell.tr("scenarios.accidentalMode", &[]))
+                .changed()
+            {
+                self.accidents = AccidentSettings::new(
+                    enabled,
+                    self.accidents.probability(),
+                    self.accidents.duration_seconds(),
+                )
+                .expect("valid settings");
+            }
+            let probability_changed = ui
+                .horizontal(|ui| {
+                    ui.label(shell.tr("scenarios.accidentProbability", &[]));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.accident_probability)
+                            .desired_width(60.0),
+                    )
+                    .changed()
+                })
+                .inner;
+            let duration_changed = ui
+                .horizontal(|ui| {
+                    ui.label(shell.tr("scenarios.accidentDuration", &[]));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.accident_duration).desired_width(60.0),
+                    )
+                    .changed()
+                })
+                .inner;
+            let candidate = self
+                .accident_probability
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .zip(self.accident_duration.trim().parse::<u32>().ok())
+                .and_then(|(percent, seconds)| {
+                    AccidentSettings::new(self.accidents.enabled(), percent / 100.0, seconds).ok()
+                });
+            if let Some(settings) = candidate {
+                if probability_changed || duration_changed {
+                    self.accidents = settings;
+                }
+            } else {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    shell.tr("scenarios.accidentInvalid", &[]),
+                );
+            }
+        });
+        (self.accidents != previous).then_some(ScenarioCommand::Accidents(self.accidents))
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
@@ -119,6 +191,9 @@ impl ScenarioControls {
                 self.rain_active,
                 self.rain_probability,
             ));
+        }
+        if let Some(accidents) = self.accident_controls(ui, shell) {
+            command = Some(accidents);
         }
         ui.add(
             egui::Slider::new(&mut self.flood_percent, 1..=100)

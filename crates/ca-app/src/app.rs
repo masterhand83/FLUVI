@@ -264,7 +264,9 @@ impl App {
         }
         if !matches!(
             command,
-            ScenarioCommand::Rain(..) | ScenarioCommand::Mode(None)
+            ScenarioCommand::Rain(..)
+                | ScenarioCommand::Accidents(..)
+                | ScenarioCommand::Mode(None)
         ) {
             if self
                 .session
@@ -298,6 +300,7 @@ impl App {
             ScenarioCommand::Rain(active, probability) => {
                 self.commands.edit(Edit::Rain(active, probability))
             }
+            ScenarioCommand::Accidents(settings) => self.commands.edit(Edit::Accidents(settings)),
             ScenarioCommand::Action(action) => self.commands.edit(Edit::Scenario(action)),
         };
         if !accepted {
@@ -696,6 +699,7 @@ impl App {
             self.scenarios.mode,
             self.scenarios.rain_active,
             self.scenarios.rain_probability,
+            self.scenarios.accidents,
         );
         let action = ControlPanel {
             labels: &mut self.labels,
@@ -817,7 +821,9 @@ impl App {
                         self.scenarios.mode,
                         self.scenarios.rain_active,
                         self.scenarios.rain_probability,
+                        self.scenarios.accidents,
                     ) = scenario_settings;
+                    self.scenarios.set_accidents(scenario_settings.3);
                 }
             }
             Some(PanelAction::UploadBuildingImage) => {
