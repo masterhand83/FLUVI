@@ -54,34 +54,43 @@ impl Shell {
                                 {
                                     prefs.panels_open[index] = !prefs.panels_open[index];
                                 }
-                                if prefs.panels_open[index] && index == 0 {
-                                    ui.label(self.tr("about.projectDescription", &[]));
-                                    if icons::button(
-                                        ui,
-                                        Icon::Information,
-                                        self.tr("about.aboutButton", &[]),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.help = Some(false);
-                                    }
-                                    if icons::button(
-                                        ui,
-                                        Icon::Guide,
-                                        self.tr("about.guideButton", &[]),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.help = Some(true);
-                                    }
-                                }
                                 if prefs.panels_open[index] {
-                                    section_ui(section, ui, self);
+                                    let mut body = egui::Frame::new()
+                                        .inner_margin(egui::Margin::symmetric(12, 12))
+                                        .begin(ui);
+                                    {
+                                        let ui = &mut body.content_ui;
+                                        ui.spacing_mut().item_spacing.y = 8.;
+                                        if index == 0 {
+                                            ui.label(self.tr("about.projectDescription", &[]));
+                                            if icons::button(
+                                                ui,
+                                                Icon::Information,
+                                                self.tr("about.aboutButton", &[]),
+                                            )
+                                            .clicked()
+                                            {
+                                                self.help = Some(false);
+                                            }
+                                            if icons::button(
+                                                ui,
+                                                Icon::Guide,
+                                                self.tr("about.guideButton", &[]),
+                                            )
+                                            .clicked()
+                                            {
+                                                self.help = Some(true);
+                                            }
+                                        }
+                                        section_ui(section, ui, self);
+                                    }
+                                    if body.content_ui.min_rect().height() > 0. {
+                                        body.end(ui);
+                                    }
                                 }
-                                ui.separator();
                             }
                         });
-                    ui.separator();
+                    ui.add(egui::Separator::default().spacing(2.));
                     icons::heading(ui, Icon::Settings, self.tr("sidebar.heading.settings", &[]));
                     icons::checkbox(
                         ui,

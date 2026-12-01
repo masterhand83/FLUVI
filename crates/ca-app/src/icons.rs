@@ -140,10 +140,56 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, text: impl Into<egui::WidgetText>) 
 
 pub fn section_button(ui: &mut egui::Ui, icon: Icon, open: bool, text: String) -> egui::Response {
     let arrow = if open { Icon::Collapse } else { Icon::Expand };
-    ui.add(
-        egui::Button::new((arrow.image(ui.ctx()), icon.image(ui.ctx()), text))
-            .image_tint_follows_text_color(true),
-    )
+    ui.scope(|ui| {
+        let accent = ui.visuals().hyperlink_color;
+        // Keep the default dark accent bright for links, but mute large headers.
+        let accent = if ui.visuals().dark_mode && accent == egui::Visuals::dark().hyperlink_color {
+            egui::Color32::from_rgb(53, 80, 110)
+        } else {
+            accent
+        };
+        // Pale custom-theme accents need dark text; blue headers use white.
+        let foreground = if accent.intensity() > 0.6 {
+            egui::Color32::BLACK
+        } else {
+            egui::Color32::WHITE
+        };
+        let visuals = ui.visuals_mut();
+        for (widget, fill) in [
+            (&mut visuals.widgets.inactive, accent),
+            (
+                &mut visuals.widgets.hovered,
+                accent.lerp_to_gamma(egui::Color32::WHITE, 0.08),
+            ),
+            (
+                &mut visuals.widgets.active,
+                accent.lerp_to_gamma(egui::Color32::BLACK, 0.08),
+            ),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.fg_stroke.color = foreground;
+            widget.bg_stroke = egui::Stroke::NONE;
+        }
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1_f32, foreground);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1_f32, foreground);
+        ui.spacing_mut().button_padding = egui::vec2(12., 10.);
+        ui.add_sized(
+            [ui.available_width(), 44.],
+            egui::Button::new((
+                arrow.image(ui.ctx()),
+                icon.image(ui.ctx()),
+                egui::RichText::new(text)
+                    .font(crate::shell::section_font(ui.ctx()))
+                    .color(foreground),
+                egui::Atom::grow(),
+            ))
+            .corner_radius(0)
+            .image_tint_follows_text_color(true)
+            .wrap(),
+        )
+    })
+    .inner
 }
 
 pub fn heading(ui: &mut egui::Ui, icon: Icon, text: String) {

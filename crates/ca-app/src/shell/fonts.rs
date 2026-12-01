@@ -8,6 +8,7 @@ use std::sync::{
 };
 
 const LABEL_FAMILY: &str = "fluvi-map-labels";
+const SECTION_FAMILY: &str = "fluvi-section-titles";
 const CONTEXT_KEY: &str = "fluvi-font-revision";
 
 struct SystemFonts {
@@ -29,9 +30,10 @@ impl SystemFonts {
         Self { database, names }
     }
 
-    fn read(&self, name: &str) -> Option<egui::FontData> {
+    fn read(&self, name: &str, weight: u16) -> Option<egui::FontData> {
         let id = self.database.query(&fontdb::Query {
             families: &[fontdb::Family::Name(name)],
+            weight: fontdb::Weight(weight),
             ..Default::default()
         })?;
         self.database.with_face_data(id, |bytes, index| {
@@ -57,7 +59,7 @@ fn definitions(
         if name.is_empty() {
             continue;
         }
-        if let Some(data) = system.read(name) {
+        if let Some(data) = system.read(name, if slot == 0 { 500 } else { 400 }) {
             let key = format!("fluvi-selected-{slot}");
             definitions.font_data.insert(key.clone(), Arc::new(data));
             let family = if slot == 0 {
@@ -70,6 +72,17 @@ fn definitions(
                 .get_mut(&family)
                 .unwrap()
                 .insert(0, key);
+            if slot == 0
+                && let Some(data) = system.read(name, 600)
+            {
+                let key = "fluvi-selected-section";
+                definitions.font_data.insert(key.into(), Arc::new(data));
+                definitions
+                    .families
+                    .get_mut(&egui::FontFamily::Name(SECTION_FAMILY.into()))
+                    .unwrap()
+                    .insert(0, key.into());
+            }
         } else {
             failed.push(name.clone());
         }
@@ -87,14 +100,13 @@ fn default_definitions() -> egui::FontDefinitions {
     definitions.font_data.insert(
         "Oxanium".into(),
         Arc::new(
-            egui::FontData::from_static(include_bytes!("../../assets/fonts/Oxanium.ttf")).tweak(
-                egui::FontTweak {
+            egui::FontData::from_static(include_bytes!("../../assets/fonts/Oxanium-Medium.ttf"))
+                .tweak(egui::FontTweak {
                     // Center cap-height ink in the line box, including Oxanium's
                     // extra line gap: (1250 / 2 - (790 - 690 / 2)) / 1000.
                     y_offset_factor: 0.18,
                     ..Default::default()
-                },
-            ),
+                }),
         ),
     );
     definitions
@@ -102,6 +114,21 @@ fn default_definitions() -> egui::FontDefinitions {
         .get_mut(&egui::FontFamily::Proportional)
         .unwrap()
         .insert(0, "Oxanium".into());
+    definitions.font_data.insert(
+        "Oxanium-SemiBold".into(),
+        Arc::new(
+            egui::FontData::from_static(include_bytes!("../../assets/fonts/Oxanium-SemiBold.ttf"))
+                .tweak(egui::FontTweak {
+                    y_offset_factor: 0.18,
+                    ..Default::default()
+                }),
+        ),
+    );
+    let mut sections = definitions.families[&egui::FontFamily::Proportional].clone();
+    sections.insert(0, "Oxanium-SemiBold".into());
+    definitions
+        .families
+        .insert(egui::FontFamily::Name(SECTION_FAMILY.into()), sections);
     definitions
 }
 
@@ -235,6 +262,20 @@ pub fn label_font(ctx: &egui::Context, size: f32) -> egui::FontId {
     )
 }
 
+/// Section titles use the selected UI family's heavier face when available.
+pub fn section_font(ctx: &egui::Context) -> egui::FontId {
+    let family = egui::FontFamily::Name(SECTION_FAMILY.into());
+    let registered = ctx.fonts_mut(|fonts| fonts.definitions().families.contains_key(&family));
+    egui::FontId::new(
+        16.,
+        if registered {
+            family
+        } else {
+            egui::FontFamily::Proportional
+        },
+    )
+}
+
 impl Shell {
     pub fn update_fonts(&mut self, ctx: &egui::Context) {
         for name in self.fonts.update(ctx, &self.preferences) {
@@ -331,6 +372,20 @@ mod tests {
             definitions.families[&egui::FontFamily::Name(LABEL_FAMILY.into())],
             defaults.families[&egui::FontFamily::Proportional]
         );
+    }
+
+    #[test]
+    fn bundled_ui_uses_medium_weight_and_section_titles_use_semibold() {
+        let definitions = default_definitions();
+        for (family, weight) in [
+            (egui::FontFamily::Proportional, 500),
+            (egui::FontFamily::Name(SECTION_FAMILY.into()), 600),
+        ] {
+            let name = &definitions.families[&family][0];
+            let mut database = fontdb::Database::new();
+            database.load_font_data(definitions.font_data[name].font.to_vec());
+            assert_eq!(database.faces().next().unwrap().weight.0, weight);
+        }
     }
 
     #[test]

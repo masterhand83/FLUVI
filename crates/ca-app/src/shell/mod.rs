@@ -5,7 +5,7 @@ mod preferences;
 mod themes;
 mod ui;
 
-pub use fonts::label_font;
+pub use fonts::{label_font, section_font};
 pub use i18n::{Language, Translator};
 pub use preferences::Preferences;
 pub use preferences::config_path;
