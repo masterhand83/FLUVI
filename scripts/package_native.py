@@ -118,7 +118,9 @@ def package_native(executable, output, target, version, licenses):
                 bundle.add(payload, arcname=name)
         else:
             archive = output / f"{name}.zip"
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            # Copied Cargo licenses can predate ZIP's supported date range.
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED,
+                                 strict_timestamps=False) as bundle:
                 for path in sorted(payload.rglob("*")):
                     if path.is_file():
                         bundle.write(path, path.relative_to(root))

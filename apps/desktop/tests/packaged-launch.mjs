@@ -57,6 +57,11 @@ try {
 	const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 30000 })
 	await waitForDesktopReady(page, "http://127.0.0.1:47831")
 	assert.equal(await page.evaluate(() => typeof require), "undefined")
+	// Small runner displays use an overlay sidebar. Close it as a user would;
+	// keep normal pointer checks on the transport controls below.
+	if (!await page.locator("#sidebar").evaluate((sidebar) => sidebar.classList.contains("hidden"))) {
+		await page.locator("#sidebarToggle").click()
+	}
 	await page.locator("#btnPauseResume").click()
 	assert.equal(await page.locator("#btnPaso").isEnabled(), true)
 	await page.locator("#btnPaso").click()

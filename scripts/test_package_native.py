@@ -43,6 +43,9 @@ class NativePackages(unittest.TestCase):
         header[60:64] = (128).to_bytes(4, "little")
         header[128:134] = b"PE\x00\x00\x64\x86"
         executable.write_bytes(header)
+        # Cargo registry license files can retain epoch timestamps after copy2.
+        os.utime(executable, (0, 0))
+        os.utime(self.licenses / "LICENSE", (0, 0))
         archive = package_native(executable, self.root / "out", "windows-x64", "0.1.0", self.licenses)
         self.assertEqual(archive.name, "FLUVI-v2-0.1.0-windows-x64.zip")
         with zipfile.ZipFile(archive) as source:
@@ -51,6 +54,9 @@ class NativePackages(unittest.TestCase):
             self.assertEqual(names, {f"{prefix}/ca-app.exe", f"{prefix}/fluvi.png",
                                      f"{prefix}/licenses/LICENSE"})
             self.assertEqual(source.read(f"{prefix}/ca-app.exe"), executable.read_bytes())
+            self.assertEqual(source.read(f"{prefix}/licenses/LICENSE"), b"test license")
+            for name in (f"{prefix}/ca-app.exe", f"{prefix}/licenses/LICENSE"):
+                self.assertEqual(source.getinfo(name).date_time, (1980, 1, 1, 0, 0, 0))
 
     def test_wrong_executable_architecture_is_rejected(self):
         executable = self.root / "ca-app"

@@ -132,7 +132,7 @@ Do not publish a draft while the workflow runs: the API has no atomic
 ## Runtime requirements
 
 - **Ubuntu v2:** Ubuntu 24.04 x64, glibc 2.39 or later; install
-  `libfontconfig1 libx11-6 libxcursor1 libxrandr2 libxi6 libxkbcommon0
+  `libfontconfig1 libx11-6 libxcursor1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0
   libwayland-client0 libegl1 libvulkan1` plus a working graphics driver.
   Native file dialogs need `xdg-desktop-portal` and a desktop portal backend,
   such as `xdg-desktop-portal-gtk`. Plot exports use system fonts. The archive is
