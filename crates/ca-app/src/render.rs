@@ -97,9 +97,15 @@ struct MetricExportRequest {
     viewport: Option<(WorldView, [u32; 2])>,
 }
 
+struct RoadControls {
+    appearance: ca_gpu::RoadAppearance,
+    pixels: [u32; 2],
+    preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
+}
+
 pub struct Commands {
-    roads: Sender<(ca_gpu::RoadAppearance, [u32; 2])>,
-    stale_roads: Receiver<(ca_gpu::RoadAppearance, [u32; 2])>,
+    roads: Sender<RoadControls>,
+    stale_roads: Receiver<RoadControls>,
     metric_exports: Sender<MetricExportRequest>,
     captures: Sender<Sender<ca_app::capture::Snapshot>>,
     heatmap_request: Sender<()>,
@@ -117,7 +123,7 @@ pub struct Commands {
 }
 
 pub struct Requests {
-    roads: Receiver<(ca_gpu::RoadAppearance, [u32; 2])>,
+    roads: Receiver<RoadControls>,
     metric_exports: Receiver<MetricExportRequest>,
     captures: Receiver<Sender<ca_app::capture::Snapshot>>,
     heatmap_request: Receiver<()>,
@@ -184,8 +190,17 @@ pub fn command_channel() -> (Commands, Requests) {
 }
 
 impl Commands {
-    pub fn roads(&self, appearance: ca_gpu::RoadAppearance, pixels: [u32; 2]) {
-        if let Err(TrySendError::Full(value)) = self.roads.try_send((appearance, pixels)) {
+    pub fn roads(
+        &self,
+        appearance: ca_gpu::RoadAppearance,
+        pixels: [u32; 2],
+        preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
+    ) {
+        if let Err(TrySendError::Full(value)) = self.roads.try_send(RoadControls {
+            appearance,
+            pixels,
+            preview,
+        }) {
             let _ = self.stale_roads.try_recv();
             let _ = self.roads.try_send(value);
         }
@@ -253,6 +268,8 @@ impl Commands {
 }
 
 pub struct Resources {
+    road_preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
+    road_error: Option<&'static str>,
     road_appearance: ca_gpu::RoadAppearance,
     road_pixels: [u32; 2],
     metric_delivery: ca_app::metrics::Delivery,
@@ -280,6 +297,8 @@ impl Resources {
         let population = scene.population();
         let span = scene.extent().map(|v| v as f32);
         Self {
+            road_preview: None,
+            road_error: None,
             road_appearance: Default::default(),
             road_pixels: [1100, 850],
             metric_delivery: Default::default(),
@@ -316,9 +335,10 @@ impl Resources {
             self.request = request;
         }
         let request = self.request;
-        if let Ok((appearance, pixels)) = self.requests.roads.try_recv() {
-            self.road_appearance = appearance;
-            self.road_pixels = pixels;
+        if let Ok(roads) = self.requests.roads.try_recv() {
+            self.road_appearance = roads.appearance;
+            self.road_pixels = roads.pixels;
+            self.road_preview = roads.preview;
         }
         if let Ok(scene) = self.requests.replacement.try_recv() {
             // All old edits are obsolete. UI and render reset in this same frame.
@@ -478,7 +498,8 @@ impl Resources {
         }
         let published = (!request.playing || scenario_edited) && self.scene.publish_edits();
         self.display.set_view(queue, request.view);
-        self.display.update_roads(
+        self.display.set_road_preview(self.road_preview.clone());
+        let road_result = self.display.update_roads(
             device,
             queue,
             &self.scene,
@@ -486,6 +507,12 @@ impl Resources {
             request.view,
             self.road_pixels,
         );
+        if let Err(error) = road_result
+            && self.road_error != Some(error)
+        {
+            tracing::warn!(%error, "road display update rejected");
+        }
+        self.road_error = road_result.err();
         // Complete Export freezes the last completed tick, not the next batch.
         // Standalone metric exports retain their existing post-tick boundary.
         let export_after_tick = match self.requests.metric_exports.try_recv() {
@@ -641,6 +668,63 @@ impl CallbackTrait for PaintCallback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn road_appearance_reaches_native_and_export_snapshots_without_advancing_traffic() {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let document = ca_core::map_json::MapDocument::parse(
+            r#"{"calles":[
+            {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+        )
+        .unwrap();
+        let scene = TrafficScene::from_document(&document);
+        let shift = scene.shift();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let display = TrafficDisplay::new(&device, &scene, format);
+        let (commands, requests) = command_channel();
+        let (events, _) = bounded(2);
+        let mut resources = Resources::new(scene, display, events, requests, format);
+        let view = WorldView {
+            origin: shift.map(|v| v - 1.),
+            span: [12., 4.],
+        };
+        for playing in [false, true] {
+            let appearance = ca_gpu::RoadAppearance {
+                surface: [190, 30, 40],
+                edges: [30, 190, 40],
+                dividers: [30, 40, 190],
+                resolution: ca_gpu::RoadResolution::Quality,
+            };
+            commands.roads(appearance, [1200, 400], None);
+            assert!(commands.send(
+                Paint {
+                    playing,
+                    view,
+                    ..resources.request
+                },
+                None
+            ));
+            let (tx, rx) = bounded(1);
+            assert!(commands.capture(tx));
+            let (export_tx, export_rx) = bounded(1);
+            assert!(commands.export_metrics(export_tx, Some((view, [1200, 400]))));
+            resources.prepare(&device, &queue);
+            let snapshot = rx.try_recv().unwrap();
+            assert_eq!(snapshot.road_appearance, appearance);
+            assert_eq!(snapshot.document.to_json(), document.to_json());
+            let export = export_rx.try_recv().unwrap();
+            assert_eq!(export.viewport.unwrap().road_appearance, appearance);
+            assert_eq!(resources.request.playing, playing);
+            assert_eq!(resources.progress.generation, 0);
+            let image = ca_app::capture::capture_viewport(snapshot, view, [1200, 400]).unwrap();
+            assert_eq!(&image.rgba[(150 * 1200 + 550) * 4..][..3], &[190, 30, 40]);
+            assert_eq!(&image.rgba[(100 * 1200 + 550) * 4..][..3], &[30, 190, 40]);
+            assert_eq!(&image.rgba[(200 * 1200 + 550) * 4..][..3], &[30, 40, 190]);
+        }
+    }
 
     #[test]
     fn complete_export_snapshot_keeps_history_map_and_viewport_after_later_ticks() {

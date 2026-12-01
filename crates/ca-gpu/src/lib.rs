@@ -9,7 +9,7 @@ mod capture;
 mod roads;
 mod traffic;
 pub use capture::{Capture, CaptureImage, CapturePlan, CapturedImage};
-pub use roads::{RoadAppearance, RoadResolution};
+pub use roads::{RoadAppearance, RoadPreview, RoadResolution};
 pub use traffic::{TrafficDisplay, TrafficLane, TrafficScene, VehicleStyle};
 
 #[repr(C)]

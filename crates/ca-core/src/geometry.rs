@@ -25,12 +25,20 @@ impl<'a> RoadPath<'a> {
         placement: &'a StreetPlacement,
         centers: &'a [Vec<[f32; 2]>],
         axes: &'a [Vec<[f32; 2]>],
-    ) -> Self {
-        Self {
+    ) -> Option<Self> {
+        let length = centers.first()?.len();
+        if length == 0
+            || centers.len() != axes.len()
+            || centers.iter().any(|lane| lane.len() != length)
+            || axes.iter().any(|lane| lane.len() != length)
+        {
+            return None;
+        }
+        Some(Self {
             placement,
             centers,
             axes,
-        }
+        })
     }
 
     pub fn boundary(&self, fraction: f32, lane: f32) -> [f32; 2] {
@@ -45,7 +53,7 @@ impl<'a> RoadPath<'a> {
         }
         let lanes = self.centers.len();
         if let Some(curve) = &self.placement.bezier {
-            let (center, axis) = curve.centerline(f64::from(t));
+            let (center, axis) = curve.display_centerline(f64::from(t));
             let lateral = lane - lanes as f32 * 0.5;
             return [center[0] - axis[1] * lateral, center[1] + axis[0] * lateral];
         }

@@ -67,7 +67,7 @@ impl Capture {
         }
         let mut display =
             crate::TrafficDisplay::new(device, scene, wgpu::TextureFormat::Rgba8Unorm);
-        display.update_roads(device, queue, scene, appearance, plan.view, plan.pixels);
+        display.update_roads(device, queue, scene, appearance, plan.view, plan.pixels)?;
         let background = scene
             .document()
             .map_background()

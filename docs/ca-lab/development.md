@@ -43,6 +43,36 @@ preferences use `sky`; New Map also uses `sky`.
 Focused checks: `cargo test -p ca-core --test map_background` and
 `cargo test -p ca-app --test theme --test control_panel --test metrics --test capture`.
 
+### Road appearance
+
+Customization has global road edge, surface, and lane-divider color controls.
+Advanced settings → Graphics has a separate Road resolution control:
+Performance (1 output pixel curve error), Balanced (default, 0.5 pixels), and
+Quality (0.25 pixels). These settings are session-only. New/Open retain them;
+restart restores surface `#161A21`, edges `#8C9AA8`, dividers `#E6E6E6`, and
+Balanced. Map JSON and native preference files do not store road appearance.
+
+`ca-core::geometry::RoadPath` supplies display-only lane boundaries from existing
+street geometry. It does not change cells, lane widths, or hit areas.
+`Calle::lane_divider_dashed` reads the configured probability and adjacent travel
+directions: opposing lanes are always solid, same-direction lanes are solid at
+zero and dashed at every positive probability.
+
+`ca-gpu::roads` retains continuous road ribbons, with antialiased boundaries and
+arc-distance dashes. Camera scale buckets, geometry revisions, and road resolution
+invalidate meshes; colors only update a uniform. Replaced GPU buffers are dropped.
+Sampling and vertex storage are bounded by the existing device buffer limit.
+Rejected cache keys retain the previous mesh without allocating or retrying on
+unchanged frames. Geometry-handle and Bézier previews use a separate retained
+road ribbon through the same shader; editor outlines remain a UI overlay.
+The view/control channel publishes appearance while paused without a traffic tick.
+Whole-map PNG and Complete Export viewport snapshots freeze the same appearance;
+captures use their own output pixel dimensions for road quality.
+
+Focused checks: `cargo test -p ca-core --test road_path --test lane_dividers`,
+`cargo test -p ca-gpu --test road_appearance --test traffic --test capture`, and
+`cargo test -p ca-app --test graphics --test control_panel --test capture`.
+
 ### Camera and cell interaction
 
 `ca-core::camera::Camera` owns the world/local-screen transform, cursor-anchored

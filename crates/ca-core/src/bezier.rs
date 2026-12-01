@@ -675,6 +675,32 @@ impl BezierCurve {
         )
     }
 
+    /// Continuous display tangent. Physical cells keep their legacy sampled axes.
+    pub fn display_centerline(&self, fraction: f64) -> ([f32; 2], [f32; 2]) {
+        let target = fraction.clamp(0., 1.) * self.length();
+        let index = self
+            .samples
+            .partition_point(|p| p.distance < target)
+            .min(self.samples.len() - 1);
+        let a = self.samples[index.saturating_sub(1)];
+        let b = self.samples[index];
+        let ratio = if b.distance == a.distance {
+            0.
+        } else {
+            ((target - a.distance) / (b.distance - a.distance)).clamp(0., 1.)
+        };
+        let start_angle = display_angle(&self.samples, index.saturating_sub(1));
+        let end_angle = display_angle(&self.samples, index);
+        let delta = (end_angle - start_angle + std::f64::consts::PI)
+            .rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        let angle = start_angle + ratio * delta;
+        (
+            mix(a.point, b.point, ratio).map(|v| v as f32),
+            [angle.cos() as f32, angle.sin() as f32],
+        )
+    }
+
     pub fn cell(&self, lane: usize, lanes: usize, index: usize) -> ([f32; 2], [f32; 2]) {
         let p = at_distance(&self.samples, index as f64 + 0.5);
         let offset = lane as f64 - (lanes - 1) as f64 / 2.0;
@@ -686,6 +712,26 @@ impl BezierCurve {
             [p.angle.cos() as f32, p.angle.sin() as f32],
         )
     }
+}
+
+/// Adjacent polynomial sections can retain two samples at one arc distance.
+/// Use one display tangent on both sides without changing the physical cache.
+fn display_angle(samples: &[Sample], index: usize) -> f64 {
+    let distance = samples[index].distance;
+    let mut first = index;
+    let mut last = index + 1;
+    while first > 0 && samples[first - 1].distance == distance {
+        first -= 1;
+    }
+    while last < samples.len() && samples[last].distance == distance {
+        last += 1;
+    }
+    let mut axis = [0.; 2];
+    for sample in &samples[first..last] {
+        axis[0] += sample.angle.cos();
+        axis[1] += sample.angle.sin();
+    }
+    axis[1].atan2(axis[0])
 }
 
 fn orient(a: Point, b: Point, c: Point) -> f64 {

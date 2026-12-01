@@ -1,6 +1,6 @@
 # Spec: Road Appearance — V2 Rust
 
-Status: approved for implementation (2026-12-01).
+Status: implemented; native verification passed (2026-12-01).
 
 ## Approved product decisions — 2026-12-01
 
@@ -179,5 +179,11 @@ All four questions are resolved by the approved product decisions above.
 
 The intent, capability boundaries, native test boundary, and product decisions
 above are approved. This revision targets the v2 Rust application.
+
+Implementation is complete. Workspace checks, strict Clippy, tooling tests, all
+437 Rust tests, and the real-window smoke test passed. One existing ignored
+benchmark remains skipped. The 1,200-frame campus comparison retained 60.1 render
+FPS at Balanced, above the approved 30 FPS minimum. See
+`docs/ca-lab/campus-performance.md` for the measurement and visual fixtures.
 
 No issue tracker or project triage configuration was supplied. This local draft is not published, and no issue label was applied. Run `/setup-matt-pocock-skills` before publication. The published issue must use the `ready-for-agent` label.

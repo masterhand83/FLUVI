@@ -95,11 +95,12 @@ impl GeometryHandles {
             })
     }
 
-    fn preview_geometry(&self, drag: &Drag, change: &StreetChange) -> CellGeometry {
+    fn preview_geometry(&self, drag: &Drag, change: &StreetChange) -> ca_gpu::RoadPreview {
         let street = &self.streets[drag.street];
-        let mut geometry = match change {
+        let mut placement = street.placement.clone();
+        let mut translation = [0.; 2];
+        let geometry = match change {
             StreetChange::Angle(angle) => {
-                let mut placement = street.placement.clone();
                 if let Some(curve) = &placement.bezier {
                     placement.bezier = Some(
                         curve
@@ -121,32 +122,20 @@ impl GeometryHandles {
                 angle,
                 length,
             } => {
-                let mut placement = street.placement.clone();
                 placement.origin = *origin;
                 placement.angle_degrees = *angle;
                 placement.cells(street.config.carriles, *length)
             }
             StreetChange::Origin(origin) => {
                 let source = drag.geometry.as_ref().expect("body drag geometry");
+                translation =
+                    std::array::from_fn(|i| (origin[i] - street.placement.origin[i]) as f32);
                 CellGeometry {
-                    centers: source
-                        .centers
-                        .iter()
-                        .map(|lane| {
-                            lane.iter()
-                                .map(|p| {
-                                    std::array::from_fn(|i| {
-                                        p[i] + (origin[i] - street.placement.origin[i]) as f32
-                                    })
-                                })
-                                .collect()
-                        })
-                        .collect(),
+                    centers: source.centers.clone(),
                     axes: source.axes.clone(),
                 }
             }
             StreetChange::Radius(radius) => {
-                let mut placement = street.placement.clone();
                 let ring = placement.roundabout.as_mut().expect("radial handle");
                 ring.inner_radius = *radius;
                 let length = ring.cells();
@@ -154,12 +143,12 @@ impl GeometryHandles {
             }
             _ => unreachable!("direct geometry edit"),
         };
-        for center in geometry.centers.iter_mut().flatten() {
-            for (value, shift) in center.iter_mut().zip(self.shift) {
-                *value += shift;
-            }
+        ca_gpu::RoadPreview {
+            street: drag.street,
+            placement,
+            geometry,
+            translation,
         }
-        geometry
     }
 
     fn endpoints(street: &Street) -> Option<[[f64; 2]; 2]> {
@@ -397,12 +386,12 @@ impl GeometryHandles {
                     .is_none_or(|p| !p.matches_view(ui, rect, camera))
             {
                 self.preview = Some(Arc::new(GeometryPreview::new(
-                    drag.street,
                     self.preview_geometry(drag, change),
                     None,
                     ui,
                     rect,
                     camera,
+                    self.shift,
                 )));
             }
             if pointer.primary_released() {

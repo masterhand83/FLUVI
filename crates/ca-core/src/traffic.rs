@@ -153,6 +153,15 @@ impl Calle {
         &self.config
     }
 
+    /// Physical internal boundary: opposing lanes take priority over configured
+    /// lane changes. Obstacle-response probabilities do not affect road artwork.
+    pub fn lane_divider_dashed(&self, boundary: usize) -> Option<bool> {
+        (boundary > 0 && boundary < self.config.carriles).then(|| {
+            self.lane_direction(boundary - 1) == self.lane_direction(boundary)
+                && self.config.lane_change_probability > 0.
+        })
+    }
+
     /// Preserve physical lane/cell addresses, including waiting cells.
     pub(crate) fn resize(&mut self, lanes: usize, length: usize) {
         let mut config = self.config.clone();

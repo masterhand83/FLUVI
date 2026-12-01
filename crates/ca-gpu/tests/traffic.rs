@@ -610,17 +610,19 @@ fn curved_roads_retain_v1_cell_centers_and_geometry_edits_preserve_live_traffic(
     assert!(map.set_vertex_offset(0, 1, 0.0));
     assert!(scene.set_vertex_offset(0, 1, 0.0));
     display.upload_street(&queue, &scene, 0);
-    display.update_roads(
-        &device,
-        &queue,
-        &scene,
-        Default::default(),
-        WorldView {
-            origin: [shift[0] - 2.0, shift[1] - 5.0],
-            span: [36.0, 14.0],
-        },
-        [1152, 448],
-    );
+    display
+        .update_roads(
+            &device,
+            &queue,
+            &scene,
+            Default::default(),
+            WorldView {
+                origin: [shift[0] - 2.0, shift[1] - 5.0],
+                span: [36.0, 14.0],
+            },
+            [1152, 448],
+        )
+        .unwrap();
     assert_eq!(traffic_values(&scene), [0, 0, 1]);
     assert_eq!(
         scene.shift(),

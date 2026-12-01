@@ -580,6 +580,9 @@ impl TrafficScene {
 
 pub struct TrafficDisplay {
     roads: crate::roads::RoadDisplay,
+    preview_roads: crate::roads::RoadDisplay,
+    road_preview: Option<std::sync::Arc<crate::RoadPreview>>,
+    road_preview_ready: bool,
     state: wgpu::Buffer,
     view: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -593,6 +596,17 @@ pub struct TrafficDisplay {
 }
 
 impl TrafficDisplay {
+    pub fn set_road_preview(&mut self, preview: Option<std::sync::Arc<crate::RoadPreview>>) {
+        let same = match (&self.road_preview, &preview) {
+            (Some(old), Some(new)) => std::sync::Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.road_preview_ready = false;
+        }
+        self.road_preview = preview;
+    }
     pub fn update_roads(
         &mut self,
         device: &wgpu::Device,
@@ -601,9 +615,25 @@ impl TrafficDisplay {
         appearance: crate::RoadAppearance,
         view: WorldView,
         pixels: [u32; 2],
-    ) {
-        self.roads
-            .update(device, Some(queue), scene, appearance, view, pixels);
+    ) -> Result<(), &'static str> {
+        let frame = crate::roads::RoadFrame {
+            appearance,
+            view,
+            pixels,
+        };
+        self.road_preview_ready = false;
+        self.roads.update(device, Some(queue), scene, frame, None)?;
+        if self.road_preview.is_some() {
+            self.preview_roads.update(
+                device,
+                Some(queue),
+                scene,
+                frame,
+                self.road_preview.as_ref(),
+            )?;
+            self.road_preview_ready = true;
+        }
+        Ok(())
     }
     pub fn new(device: &wgpu::Device, scene: &TrafficScene, format: wgpu::TextureFormat) -> Self {
         let state = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -725,16 +755,19 @@ impl TrafficDisplay {
         let pipeline = create_pipeline(false);
         let heat_pipeline = create_pipeline(true);
         let mut roads = crate::roads::RoadDisplay::new(device, &dims, format);
-        roads.update(
+        let _ = roads.update(
             device,
             None,
             scene,
-            Default::default(),
-            WorldView {
-                origin: [0.; 2],
-                span: scene.extent().map(|n| n as f32),
+            crate::roads::RoadFrame {
+                appearance: Default::default(),
+                view: WorldView {
+                    origin: [0.; 2],
+                    span: scene.extent().map(|n| n as f32),
+                },
+                pixels: scene.extent().map(|n| n.saturating_mul(40)),
             },
-            scene.extent().map(|n| n.saturating_mul(40)),
+            None,
         );
         Self {
             background: crate::background::BackgroundDisplay::new(
@@ -757,6 +790,9 @@ impl TrafficDisplay {
                 format,
             ),
             roads,
+            preview_roads: crate::roads::RoadDisplay::new(device, &dims, format),
+            road_preview: None,
+            road_preview_ready: false,
             state,
             view: dims,
             group,
@@ -815,7 +851,17 @@ impl TrafficDisplay {
         street: Option<usize>,
         style: VehicleStyle,
     ) {
+        let preview = self
+            .road_preview
+            .as_ref()
+            .filter(|_| self.road_preview_ready);
+        let street = preview.map(|p| p.street).or_else(|| {
+            street.filter(|s| self.road_preview.as_ref().is_none_or(|p| p.street != *s))
+        });
         self.roads.paint(pass, street);
+        if preview.is_some() {
+            self.preview_roads.paint(pass, None);
+        }
         pass.set_pipeline(match style {
             VehicleStyle::Classes => &self.pipeline,
             VehicleStyle::Heat => &self.heat_pipeline,

@@ -81,34 +81,34 @@ fn vehicle_colour(value: u32) -> vec3<f32> {
 }
 // Colourless top-view silhouettes, tinted from a creation-time ID.
 // Box tests only: no textures, extra geometry, or per-pixel random numbers.
-fn vehicle_pixel(uv: vec2<f32>, appearance: u32, tint: vec3<f32>, reverse: bool, road: vec3<f32>) -> vec3<f32> {
+fn vehicle_pixel(uv: vec2<f32>, appearance: u32, tint: vec3<f32>, reverse: bool) -> vec4<f32> {
     let x = select(uv.x, 1.0-uv.x, reverse);
     let y = abs(uv.y-0.5);
     if appearance <= 6u {
         // Four tyres sit outside the tapered body. The front faces +X.
         if y > 0.23 && y < 0.33 && (abs(x-0.27)<0.075 || abs(x-0.73)<0.075) {
-            return vec3<f32>(0.035);
+            return vec4<f32>(vec3<f32>(0.035), 1);
         }
         if x < 0.09 || x > 0.91 || y > 0.28 || (x > 0.81 && y > 0.23) {
-            return road;
+            return vec4<f32>(0);
         }
         if x > 0.32 && x < 0.65 && y < 0.21 {
-            if x < 0.39 || x > 0.57 { return vec3<f32>(0.12,0.18,0.22); }
-            return tint * 0.75;
+            if x < 0.39 || x > 0.57 { return vec4<f32>(0.12,0.18,0.22,1); }
+            return vec4<f32>(tint * 0.75,1);
         }
-        if x > 0.84 && y > 0.13 { return vec3<f32>(0.95); }
-        return tint;
+        if x > 0.84 && y > 0.13 { return vec4<f32>(vec3<f32>(0.95),1); }
+        return vec4<f32>(tint,1);
     }
     // Narrow motorcycle: two tyres, tank, saddle, and front handlebars.
     if (abs(x-0.19)<0.13 || abs(x-0.81)<0.13) && y < 0.065 {
-        return vec3<f32>(0.035);
+        return vec4<f32>(vec3<f32>(0.035),1);
     }
-    if x > 0.67 && x < 0.73 && y < 0.24 { return vec3<f32>(0.65); }
+    if x > 0.67 && x < 0.73 && y < 0.24 { return vec4<f32>(vec3<f32>(0.65),1); }
     if x > 0.29 && x < 0.70 && y < 0.125 {
-        if x < 0.46 { return vec3<f32>(0.09); }
-        return tint;
+        if x < 0.46 { return vec4<f32>(vec3<f32>(0.09),1); }
+        return vec4<f32>(tint,1);
     }
-    return road;
+    return vec4<f32>(0);
 }
 // Procedural obstacle textures stay sharp at every map zoom.
 // Mark IDs match Disruption's stable repr(u8), packed above the cell value.
@@ -174,8 +174,9 @@ fn fs_main(in: Vertex) -> @location(0) vec4<f32> {
         return vec4<f32>(colour, 1);
     }
     if value >= 1u && value <= 6u {
-        colour = vehicle_pixel(in.uv, in.appearance, in.heat_colour, tile.direction != 1u, colour);
-        if all(colour == vec3<f32>(0.085,0.10,0.13)) { discard; }
+        let vehicle = vehicle_pixel(in.uv, in.appearance, in.heat_colour, tile.direction != 1u);
+        if vehicle.a == 0.0 { discard; }
+        colour = vehicle.rgb;
     } else if value!=0u && x>0.1 && x<0.9 && y>0.16 && y<0.84 {
         colour = vehicle_colour(value);
         if value==7u {

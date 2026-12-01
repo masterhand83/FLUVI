@@ -1,10 +1,10 @@
 //! Curve-point selection and drag preview. Commit only on release, through StreetEdit.
 use crate::preview::GeometryPreview;
 use ca_core::{
-    bezier::{BezierChange, BezierCurve, CurvePoint},
+    bezier::{BezierChange, CurvePoint},
     camera::Camera,
     geometry::CellGeometry,
-    map_json::MapDocument,
+    map_json::{MapDocument, StreetPlacement},
     streets::{StreetChange, StreetEdit, StreetError},
 };
 use eframe::egui;
@@ -12,13 +12,14 @@ use std::sync::Arc;
 
 fn curve_preview(
     street: usize,
-    curve: &BezierCurve,
+    placement: StreetPlacement,
     lanes: usize,
     shift: [f32; 2],
     ui: &egui::Ui,
     rect: egui::Rect,
     camera: &Camera,
 ) -> GeometryPreview {
+    let curve = placement.bezier.as_ref().expect("curve preview");
     let error = curve.validate(lanes).err();
     let length = curve.cell_count().clamp(1, 2500);
     let mut geometry = CellGeometry {
@@ -28,11 +29,23 @@ fn curve_preview(
     for lane in 0..lanes {
         for index in 0..length {
             let (center, axis) = curve.cell(lane, lanes, index);
-            geometry.centers[lane][index] = std::array::from_fn(|i| center[i] + shift[i]);
+            geometry.centers[lane][index] = center;
             geometry.axes[lane][index] = axis;
         }
     }
-    GeometryPreview::new(street, geometry, error, ui, rect, camera)
+    GeometryPreview::new(
+        ca_gpu::RoadPreview {
+            street,
+            placement,
+            geometry,
+            translation: [0.; 2],
+        },
+        error,
+        ui,
+        rect,
+        camera,
+        shift,
+    )
 }
 
 struct Drag {
@@ -59,7 +72,7 @@ pub(crate) struct CurveEditor {
     handles: Vec<Handle>,
     guides: Vec<Guide>,
     selected: Option<(usize, CurvePoint)>,
-    curves: Vec<Option<(BezierCurve, usize)>>,
+    curves: Vec<Option<(StreetPlacement, usize)>>,
     drag: Option<Drag>,
     preview: Option<Arc<GeometryPreview>>,
     shift: [f32; 2],
@@ -83,7 +96,7 @@ impl CurveEditor {
             .layout()
             .iter()
             .zip(document.model().streets())
-            .map(|(p, s)| p.bezier.clone().map(|curve| (curve, s.config().carriles)))
+            .map(|(p, s)| p.bezier.as_ref().map(|_| (p.clone(), s.config().carriles)))
             .collect();
         self.handles.clear();
         self.guides.clear();
@@ -235,12 +248,16 @@ impl CurveEditor {
                 {
                     drag.position = position;
                     let world = std::array::from_fn(|i| (position[i] - self.shift[i]) as f64);
-                    let (curve, lanes) = self.curves[drag.street].as_ref().expect("curve handle");
+                    let (placement, lanes) =
+                        self.curves[drag.street].as_ref().expect("curve handle");
+                    let curve = placement.bezier.as_ref().expect("curve handle");
                     match curve.changed(&BezierChange::Move(drag.point, world)) {
                         Ok(candidate) => {
+                            let mut placement = placement.clone();
+                            placement.bezier = Some(candidate);
                             let preview = curve_preview(
                                 drag.street,
-                                &candidate,
+                                placement,
                                 *lanes,
                                 self.shift,
                                 ui,

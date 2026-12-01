@@ -3,6 +3,7 @@ use ca_core::{camera::Camera, geometry::CellGeometry, streets::StreetError};
 use eframe::egui;
 
 pub struct GeometryPreview {
+    pub road: std::sync::Arc<ca_gpu::RoadPreview>,
     pub street: usize,
     pub geometry: CellGeometry,
     pub error: Option<StreetError>,
@@ -12,13 +13,27 @@ pub struct GeometryPreview {
 
 impl GeometryPreview {
     pub(crate) fn new(
-        street: usize,
-        geometry: CellGeometry,
+        road: ca_gpu::RoadPreview,
         error: Option<StreetError>,
         ui: &egui::Ui,
         rect: egui::Rect,
         camera: &Camera,
+        shift: [f32; 2],
     ) -> Self {
+        let street = road.street;
+        let geometry = CellGeometry {
+            centers: road
+                .geometry
+                .centers
+                .iter()
+                .map(|lane| {
+                    lane.iter()
+                        .map(|p| std::array::from_fn(|i| p[i] + shift[i] + road.translation[i]))
+                        .collect()
+                })
+                .collect(),
+            axes: road.geometry.axes.clone(),
+        };
         let screen = |p| {
             let p = camera.world_to_screen(p);
             rect.min + egui::vec2(p[0], p[1])
@@ -29,23 +44,26 @@ impl GeometryPreview {
             egui::Color32::YELLOW
         };
         let mut shapes = Vec::new();
-        for (centers, axes) in geometry.centers.iter().zip(&geometry.axes) {
-            for (&center, &axis) in centers.iter().zip(axes) {
-                let corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|[x, y]| {
-                    screen([
-                        center[0] + axis[0] * x - axis[1] * y,
-                        center[1] + axis[1] * x + axis[0] * y,
-                    ])
-                });
-                shapes.push(egui::epaint::ClippedShape {
-                    clip_rect: rect,
-                    shape: egui::Shape::convex_polygon(
-                        corners.to_vec(),
-                        egui::Color32::from_rgb(22, 26, 33),
-                        egui::Stroke::new(1.0_f32, color),
-                    ),
-                });
-            }
+        let path = ca_core::geometry::RoadPath::new(
+            &road.placement,
+            &road.geometry.centers,
+            &road.geometry.axes,
+        )
+        .expect("preview geometry");
+        for boundary in [0., geometry.centers.len() as f32] {
+            let steps = geometry.centers[0].len() * 4;
+            let points = (0..=steps)
+                .map(|index| {
+                    let point = path.boundary(index as f32 / steps as f32, boundary);
+                    screen(std::array::from_fn(|i| {
+                        point[i] + shift[i] + road.translation[i]
+                    }))
+                })
+                .collect();
+            shapes.push(egui::epaint::ClippedShape {
+                clip_rect: rect,
+                shape: egui::Shape::line(points, egui::Stroke::new(1.0_f32, color)),
+            });
         }
         let mut mesh = egui::Mesh::default();
         for primitive in ui.ctx().tessellate(shapes, ui.ctx().pixels_per_point()) {
@@ -54,6 +72,7 @@ impl GeometryPreview {
             }
         }
         Self {
+            road: std::sync::Arc::new(road),
             street,
             geometry,
             error,

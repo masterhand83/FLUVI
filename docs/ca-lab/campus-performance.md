@@ -37,6 +37,40 @@ initial suboptimal presentation warning. The app completed the run without
 a wgpu validation error. This measurement covers the fitted startup view,
 not every zoom level or street-edit workload.
 
+## Road appearance comparison
+
+Recorded on 2026-12-01 with the same command:
+
+```sh
+cargo run -p ca-app -- --smoke-frames 1200
+```
+
+Both runs used the campus startup scene, a 1100 × 850 logical-pixel window,
+the development profile, AMD Radeon Graphics (RADV RENOIR), Mesa 25.2.8,
+Vulkan, and `Bgra8Unorm`. The updated run used Balanced road resolution and
+the default road colors.
+
+| Road renderer | Frames | Completed ticks | Vehicles at exit | Last-window render FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Before (commit `7c99597`) | 1,200 | 199 | 432 | 60.1 |
+| Continuous ribbons, Balanced | 1,200 | 199 | 432 | 60.1 |
+
+The updated run passes the existing 30 render FPS minimum. These are the final
+completed one-second windows, not frame-time percentiles or a guarantee for
+every map and zoom. No GPU test or other app benchmark ran concurrently.
+Both runs reported the same optional validation-layer and initial suboptimal
+presentation warnings, with no app error.
+
+`cargo test -p ca-gpu --test road_appearance` checks circular surface holes,
+curved dash gaps at the approved fitted-zoom scales and all three quality
+levels, split/unsplit Bézier boundaries at high zoom, distinct road color
+regions, paused pattern edits, and buffer release across 60 quality/color edits.
+`FLUVI_ROAD_VIEWS=/tmp/opencode/road-views-after cargo test -p ca-gpu --test road_views`
+writes deterministic PPM review views for straight, legacy, Bézier, and
+roundabout roads. Before views were generated from `7c99597` with the same
+fixtures and capture dimensions. The reviewed comparison shows removal of
+tile gaps and smoother boundaries without moving the lane-direction arrows.
+
 ## Optional vehicle heat mode
 
 Run the GPU timestamp comparison:

@@ -2,6 +2,122 @@ use ca_core::map_json::MapDocument;
 use ca_gpu::{CapturePlan, TrafficScene};
 
 #[test]
+fn live_geometry_preview_uses_road_colors_and_restores_the_original_on_cancel() {
+    use ca_core::camera::WorldView;
+    let document = MapDocument::parse(
+        r#"{"calles":[
+        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+    )
+    .unwrap();
+    let scene = TrafficScene::from_document(&document);
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let mut display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
+    let appearance = ca_gpu::RoadAppearance {
+        surface: [180, 20, 30],
+        edges: [20, 190, 40],
+        dividers: [30, 40, 200],
+        ..Default::default()
+    };
+    let mut placement = document.layout()[0].clone();
+    placement.origin = [0., 4.];
+    let geometry = placement.cells(2, 10);
+    display.set_road_preview(Some(std::sync::Arc::new(ca_gpu::RoadPreview {
+        street: 0,
+        placement,
+        geometry,
+        translation: [0.; 2],
+    })));
+    let original = WorldView {
+        origin: [scene.shift()[0] + 4., scene.shift()[1]],
+        span: [1.; 2],
+    };
+    let sample = |display: &mut ca_gpu::TrafficDisplay, y| {
+        let view = WorldView {
+            origin: [original.origin[0], original.origin[1] + y],
+            ..original
+        };
+        display.set_view(&queue, view);
+        display
+            .update_roads(&device, &queue, &scene, appearance, view, [64; 2])
+            .unwrap();
+        let image = render_live(&device, &queue, display);
+        image[(32 * 64 + 32) * 4..][..3].to_vec()
+    };
+    assert_eq!(
+        sample(&mut display, 0.),
+        [0, 0, 0],
+        "original is replaced, not overdrawn"
+    );
+    assert_eq!(sample(&mut display, 4.), [180, 20, 30]);
+    assert_eq!(sample(&mut display, 3.5), [20, 190, 40]);
+    assert_eq!(sample(&mut display, 4.5), [30, 40, 200]);
+    display.set_road_preview(Some(std::sync::Arc::new(ca_gpu::RoadPreview {
+        street: 0,
+        placement: document.layout()[0].clone(),
+        geometry: ca_core::geometry::CellGeometry {
+            centers: vec![],
+            axes: vec![],
+        },
+        translation: [0.; 2],
+    })));
+    display.set_view(&queue, original);
+    assert!(
+        display
+            .update_roads(&device, &queue, &scene, appearance, original, [64; 2])
+            .is_err()
+    );
+    let fallback = render_live(&device, &queue, &display);
+    assert_eq!(
+        &fallback[(32 * 64 + 32) * 4..][..3],
+        &[180, 20, 30],
+        "rejected preview restores committed road instead of drawing a stale candidate"
+    );
+    display.set_road_preview(None);
+    assert_eq!(sample(&mut display, 0.), [180, 20, 30]);
+    assert_eq!(sample(&mut display, 4.), [0, 0, 0]);
+    assert_eq!(scene.document().to_json(), document.to_json());
+}
+
+#[test]
+fn live_map_paints_each_road_color_after_paused_appearance_updates() {
+    use ca_core::camera::WorldView;
+    let document = MapDocument::parse(
+        r#"{"calles":[
+        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+    )
+    .unwrap();
+    let scene = TrafficScene::from_document(&document);
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let mut display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
+    let appearance = ca_gpu::RoadAppearance {
+        surface: [180, 20, 30],
+        edges: [20, 190, 40],
+        dividers: [30, 40, 200],
+        ..Default::default()
+    };
+    for (y, expected) in [
+        (0.5, [180, 20, 30]),
+        (0., [20, 190, 40]),
+        (1., [30, 40, 200]),
+    ] {
+        let view = WorldView {
+            origin: [scene.shift()[0] + 4., scene.shift()[1] + y - 0.5],
+            span: [1.; 2],
+        };
+        display.set_view(&queue, view);
+        display
+            .update_roads(&device, &queue, &scene, appearance, view, [64; 2])
+            .unwrap();
+        let image = render_live(&device, &queue, &display);
+        assert_eq!(&image[(32 * 64 + 32) * 4..][..3], &expected);
+    }
+}
+
+#[test]
 fn whole_map_includes_rotated_corner_and_roundabout_edge() {
     // Ring center (10,20), inner radius 2, two lanes: outer edge x=14.
     // Rectangle center (-10,0), size 4x2, 90 degrees: x=-11..-9,y=-2..2.

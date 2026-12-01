@@ -3,6 +3,20 @@ use bytemuck::{Pod, Zeroable};
 use ca_core::{camera::WorldView, geometry::RoadPath};
 use wgpu::util::DeviceExt;
 
+/// Display-only candidate. Coordinates remain in unshifted cell units.
+pub struct RoadPreview {
+    pub street: usize,
+    pub placement: ca_core::map_json::StreetPlacement,
+    pub geometry: ca_core::geometry::CellGeometry,
+    pub translation: [f32; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RoadFrame {
+    pub appearance: RoadAppearance,
+    pub view: WorldView,
+    pub pixels: [u32; 2],
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RoadResolution {
     Performance,
@@ -62,6 +76,20 @@ const _: () = assert!(size_of::<Vertex>() == 28);
 struct Colors {
     values: [[f32; 4]; 3],
 }
+impl From<RoadAppearance> for Colors {
+    fn from(appearance: RoadAppearance) -> Self {
+        Self {
+            values: [appearance.surface, appearance.edges, appearance.dividers].map(|rgb| {
+                [
+                    rgb[0] as f32 / 255.,
+                    rgb[1] as f32 / 255.,
+                    rgb[2] as f32 / 255.,
+                    1.,
+                ]
+            }),
+        }
+    }
+}
 const _: () = assert!(size_of::<Colors>() == 48);
 
 pub(crate) struct RoadDisplay {
@@ -71,19 +99,15 @@ pub(crate) struct RoadDisplay {
     vertices: wgpu::Buffer,
     ranges: Vec<std::ops::Range<u32>>,
     key: Option<(u64, RoadResolution, i32)>,
+    rejected: Option<((u64, RoadResolution, i32), &'static str)>,
+    preview: Option<std::sync::Arc<RoadPreview>>,
     appearance: RoadAppearance,
 }
 impl RoadDisplay {
     pub fn new(device: &wgpu::Device, view: &wgpu::Buffer, format: wgpu::TextureFormat) -> Self {
         let colors = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("road appearance colors"),
-            contents: bytemuck::bytes_of(&Colors {
-                values: [
-                    [22. / 255., 26. / 255., 33. / 255., 1.],
-                    [140. / 255., 154. / 255., 168. / 255., 1.],
-                    [230. / 255., 230. / 255., 230. / 255., 1.],
-                ],
-            }),
+            contents: bytemuck::bytes_of(&Colors::from(RoadAppearance::default())),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -166,6 +190,8 @@ impl RoadDisplay {
             }),
             ranges: Vec::new(),
             key: None,
+            rejected: None,
+            preview: None,
             appearance: Default::default(),
         }
     }
@@ -175,22 +201,30 @@ impl RoadDisplay {
         device: &wgpu::Device,
         queue: Option<&wgpu::Queue>,
         scene: &crate::TrafficScene,
-        appearance: RoadAppearance,
-        view: WorldView,
-        pixels: [u32; 2],
-    ) {
-        let colors = Colors {
-            values: [appearance.surface, appearance.edges, appearance.dividers].map(|rgb| {
-                [
-                    rgb[0] as f32 / 255.,
-                    rgb[1] as f32 / 255.,
-                    rgb[2] as f32 / 255.,
-                    1.,
-                ]
-            }),
+        frame: RoadFrame,
+        preview: Option<&std::sync::Arc<RoadPreview>>,
+    ) -> Result<(), &'static str> {
+        let RoadFrame {
+            appearance,
+            view,
+            pixels,
+        } = frame;
+        let same_preview = match (&self.preview, preview) {
+            (None, None) => true,
+            (Some(old), Some(new)) => std::sync::Arc::ptr_eq(old, new),
+            _ => false,
         };
+        if !same_preview {
+            self.key = None;
+            self.rejected = None;
+            self.preview = preview.cloned();
+        }
+        if pixels.contains(&0) || !view.span.into_iter().all(|v| v.is_finite() && v > 0.) {
+            return Err("Invalid road viewport");
+        }
+        let colors = Colors::from(appearance);
         if let Some(queue) = queue
-            && (self.key.is_none() || self.appearance != appearance)
+            && self.appearance != appearance
         {
             queue.write_buffer(&self.colors, 0, bytemuck::bytes_of(&colors));
         }
@@ -201,77 +235,113 @@ impl RoadDisplay {
         let bucket = scale.log2().ceil() as i32;
         let key = (scene.road_revision(), appearance.resolution, bucket);
         if self.key == Some(key) {
-            return;
+            return Ok(());
         }
-        let scale = 2_f32.powi(bucket);
-        let error = appearance.resolution.error_pixels() / scale;
-        let fringe = 1.5 / scale;
-        let snapshot = scene.document().geometry_snapshot();
-        let mut vertices = Vec::new();
-        let mut ranges = Vec::new();
-        for (id, geometry) in snapshot.streets.iter().enumerate() {
-            let start = vertices.len() as u32;
-            let placement = &scene.document().layout()[id];
-            let path = RoadPath::new(placement, &geometry.centers, &snapshot.axes[id]);
-            let lanes = geometry.centers.len() as f32;
-            let mut samples = vec![0.];
-            let segments = if placement.roundabout.is_some() {
-                16
-            } else if placement.bezier.is_some() || placement.curved {
-                geometry.centers[0].len()
-            } else {
-                1
-            };
-            for part in 0..segments {
-                subdivide(
-                    &path,
+        if let Some((rejected, reason)) = self.rejected
+            && rejected == key
+        {
+            return Err(reason);
+        }
+        let result = (|| {
+            let scale = 2_f32.powi(bucket);
+            let error = appearance.resolution.error_pixels() / scale;
+            let fringe = 1.5 / scale;
+            let snapshot = preview
+                .is_none()
+                .then(|| scene.document().geometry_snapshot());
+            let mut vertices = Vec::new();
+            let mut ranges = Vec::new();
+            let limit = (device.limits().max_buffer_size / size_of::<Vertex>() as u64)
+                .min(u32::MAX as u64) as usize;
+            for id in 0..scene.document().layout().len() {
+                if preview.is_some_and(|p| p.street != id) {
+                    continue;
+                }
+                let start = vertices.len() as u32;
+                let (placement, centers, axes) = if let Some(preview) = preview {
+                    (
+                        &preview.placement,
+                        &preview.geometry.centers,
+                        &preview.geometry.axes,
+                    )
+                } else {
+                    let snapshot = snapshot.as_ref().expect("committed geometry");
+                    (
+                        &scene.document().layout()[id],
+                        &snapshot.streets[id].centers,
+                        &snapshot.axes[id],
+                    )
+                };
+                let path =
+                    RoadPath::new(placement, centers, axes).ok_or("Invalid road path geometry")?;
+                let lanes = centers.len() as f32;
+                let mut samples = vec![0.];
+                let segments = if placement.roundabout.is_some() {
+                    16
+                } else if placement.bezier.is_some() || placement.curved {
+                    centers[0].len()
+                } else {
+                    1
+                };
+                let sampler = Sampler {
+                    path: &path,
                     lanes,
-                    part as f32 / segments as f32,
-                    (part + 1) as f32 / segments as f32,
                     error,
-                    0,
-                    &mut samples,
-                );
-            }
-            ribbon(
-                &mut vertices,
-                &path,
-                &samples,
-                lanes * 0.5,
-                lanes * 0.5,
-                fringe,
-                0,
-                false,
-                scene.shift(),
-            );
-            for lane in 0..=lanes as usize {
-                let outer = lane == 0 || lane == lanes as usize;
-                ribbon(
-                    &mut vertices,
-                    &path,
-                    &samples,
-                    lane as f32,
-                    0.04,
+                    limit: limit.saturating_sub(vertices.len()) / (6 * (lanes as usize + 2)),
+                };
+                for part in 0..segments {
+                    sampler.subdivide(
+                        part as f32 / segments as f32,
+                        (part + 1) as f32 / segments as f32,
+                        0,
+                        &mut samples,
+                    )?;
+                }
+                let surface = Ribbon {
+                    lane: lanes * 0.5,
+                    half: lanes * 0.5,
                     fringe,
-                    if outer { 1 } else { 2 },
-                    false,
-                    scene.shift(),
-                );
+                    role: 0,
+                    dashed: false,
+                    shift: std::array::from_fn(|i| {
+                        scene.shift()[i] + preview.map_or(0., |p| p.translation[i])
+                    }),
+                };
+                surface.append(&mut vertices, &path, &samples);
+                for lane in 0..=lanes as usize {
+                    let outer = lane == 0 || lane == lanes as usize;
+                    Ribbon {
+                        lane: lane as f32,
+                        half: 0.04,
+                        fringe,
+                        role: if outer { 1 } else { 2 },
+                        dashed: scene.document().model().streets()[id]
+                            .lane_divider_dashed(lane)
+                            .unwrap_or(false),
+                        shift: surface.shift,
+                    }
+                    .append(&mut vertices, &path, &samples);
+                }
+                ranges.push(start..vertices.len() as u32);
             }
-            ranges.push(start..vertices.len() as u32);
+            self.vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("retained continuous road vertices"),
+                contents: if vertices.is_empty() {
+                    &[0; 28]
+                } else {
+                    bytemuck::cast_slice(&vertices)
+                },
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            self.ranges = ranges;
+            self.key = Some(key);
+            self.rejected = None;
+            Ok(())
+        })();
+        if let Err(reason) = result {
+            self.rejected = Some((key, reason));
         }
-        assert!((vertices.len() * size_of::<Vertex>()) as u64 <= device.limits().max_buffer_size);
-        self.vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("retained continuous road vertices"),
-            contents: if vertices.is_empty() {
-                &[0; 28]
-            } else {
-                bytemuck::cast_slice(&vertices)
-            },
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        self.ranges = ranges;
-        self.key = Some(key);
+        result
     }
 
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>, excluded: Option<usize>) {
@@ -286,70 +356,87 @@ impl RoadDisplay {
     }
 }
 
-fn subdivide(
-    path: &RoadPath<'_>,
+struct Sampler<'a, 'b> {
+    path: &'a RoadPath<'b>,
     lanes: f32,
-    a: f32,
-    b: f32,
     error: f32,
-    depth: u8,
-    out: &mut Vec<f32>,
-) {
-    let mut deviation = 0_f32;
-    for lane in [0., lanes] {
-        let p = path.boundary(a, lane);
-        let q = path.boundary(b, lane);
-        for u in [0.25, 0.5, 0.75] {
-            let r = path.boundary(a + (b - a) * u, lane);
-            deviation = deviation
-                .max((r[0] - (p[0] + (q[0] - p[0]) * u)).hypot(r[1] - (p[1] + (q[1] - p[1]) * u)));
+    limit: usize,
+}
+
+impl Sampler<'_, '_> {
+    fn subdivide(&self, a: f32, b: f32, depth: u8, out: &mut Vec<f32>) -> Result<(), &'static str> {
+        if out.len() > self.limit {
+            return Err("Road mesh exceeds the GPU buffer limit");
         }
-    }
-    if deviation > error && depth < 12 {
-        let mid = (a + b) * 0.5;
-        subdivide(path, lanes, a, mid, error, depth + 1, out);
-        subdivide(path, lanes, mid, b, error, depth + 1, out);
-    } else {
-        out.push(b);
+        let mut deviation = 0_f32;
+        for lane in [0., self.lanes] {
+            let p = self.path.boundary(a, lane);
+            let q = self.path.boundary(b, lane);
+            for u in [0.25, 0.5, 0.75] {
+                let r = self.path.boundary(a + (b - a) * u, lane);
+                deviation = deviation.max(
+                    (r[0] - (p[0] + (q[0] - p[0]) * u)).hypot(r[1] - (p[1] + (q[1] - p[1]) * u)),
+                );
+            }
+        }
+        if deviation > self.error {
+            if depth >= 12 {
+                return Err("Road curve exceeds the sampling limit");
+            }
+            let mid = (a + b) * 0.5;
+            self.subdivide(a, mid, depth + 1, out)?;
+            self.subdivide(mid, b, depth + 1, out)?;
+        } else {
+            out.push(b);
+        }
+        Ok(())
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn ribbon(
-    out: &mut Vec<Vertex>,
-    path: &RoadPath<'_>,
-    samples: &[f32],
+struct Ribbon {
     lane: f32,
     half: f32,
     fringe: f32,
     role: u32,
     dashed: bool,
     shift: [f32; 2],
-) {
-    let mut distance = 0.;
-    for pair in samples.windows(2) {
-        let a = path.boundary(pair[0], lane);
-        let b = path.boundary(pair[1], lane);
-        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let vertex = |end: usize, sign: f32| Vertex {
-            point: {
-                let p = path.boundary(pair[end], lane + sign * (half + fringe));
-                [p[0] + shift[0], p[1] + shift[1]]
-            },
-            across: sign * (half + fringe),
-            half_width: half,
-            distance: distance + if end == 0 { 0. } else { length },
+}
+
+impl Ribbon {
+    fn append(&self, out: &mut Vec<Vertex>, path: &RoadPath<'_>, samples: &[f32]) {
+        let Self {
+            lane,
+            half,
+            fringe,
             role,
-            dashed: u32::from(dashed),
-        };
-        out.extend([
-            vertex(0, -1.),
-            vertex(1, -1.),
-            vertex(0, 1.),
-            vertex(0, 1.),
-            vertex(1, -1.),
-            vertex(1, 1.),
-        ]);
-        distance += length;
+            dashed,
+            shift,
+        } = *self;
+        let mut distance = 0.;
+        for pair in samples.windows(2) {
+            let a = path.boundary(pair[0], lane);
+            let b = path.boundary(pair[1], lane);
+            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let vertex = |end: usize, sign: f32| Vertex {
+                point: {
+                    let p = path.boundary(pair[end], lane + sign * (half + fringe));
+                    [p[0] + shift[0], p[1] + shift[1]]
+                },
+                across: sign * (half + fringe),
+                half_width: half,
+                distance: distance + if end == 0 { 0. } else { length },
+                role,
+                dashed: u32::from(dashed),
+            };
+            out.extend([
+                vertex(0, -1.),
+                vertex(1, -1.),
+                vertex(0, 1.),
+                vertex(0, 1.),
+                vertex(1, -1.),
+                vertex(1, 1.),
+            ]);
+            distance += length;
+        }
     }
 }
