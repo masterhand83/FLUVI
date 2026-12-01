@@ -1,5 +1,6 @@
 //! Portable v1 scenario files. Validate the whole candidate before changing cells.
 use crate::{
+    accidents::AccidentSettings,
     cell_index::CellRef,
     disruptions::{Disruption, ScenarioAction},
     map_json::MapDocument,
@@ -53,6 +54,24 @@ fn mark(value: &Value) -> Result<Disruption, ScenarioError> {
     }
 }
 
+fn accident_settings(value: Option<&Value>) -> Result<AccidentSettings, ScenarioError> {
+    let Some(value) = value else {
+        return Ok(AccidentSettings::default());
+    };
+    let enabled = value["activa"].as_bool().ok_or_else(invalid)?;
+    let probability = value["probabilidad"].as_f64().ok_or_else(invalid)? / 100.0;
+    let duration = value["duracionSegundos"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(invalid)?;
+    AccidentSettings::new(enabled, probability, duration).map_err(|_| invalid())
+}
+
+fn accident_value(settings: AccidentSettings) -> Value {
+    json!({"activa":settings.enabled(), "probabilidad":settings.probability() * 100.0,
+        "duracionSegundos":settings.duration_seconds()})
+}
+
 impl Scenario {
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         Self::from_value(serde_json::from_str(text).map_err(|_| invalid())?)
@@ -79,6 +98,8 @@ impl Scenario {
         }
         let probability = rain_probability(&value["lluviaAleatoria"])?;
         value["lluviaAleatoria"] = json!({"probabilidad": probability * 100.});
+        let accidents = accident_settings(value.get("modoAccidental"))?;
+        value["modoAccidental"] = accident_value(accidents);
         let object = value.as_object_mut().ok_or_else(invalid)?;
         object.remove("language");
         object.remove("idioma");
@@ -94,6 +115,9 @@ impl Scenario {
     }
     pub fn probability(&self) -> f64 {
         rain_probability(&self.0["lluviaAleatoria"]).expect("validated rain")
+    }
+    pub fn accidents(&self) -> AccidentSettings {
+        accident_settings(self.0.get("modoAccidental")).expect("validated accidents")
     }
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(&self.0).expect("scenario JSON")
@@ -195,6 +219,13 @@ impl MapDocument {
         for (street, road) in self.model().streets().iter().enumerate() {
             for lane in 0..road.config().carriles {
                 for index in 0..road.config().tamano {
+                    if self.model().is_accident(CellRef {
+                        street,
+                        lane,
+                        index,
+                    }) {
+                        continue;
+                    }
                     let Some(mark) = self.model().disruption(CellRef {
                         street,
                         lane,
@@ -220,6 +251,7 @@ impl MapDocument {
         Scenario::from_value(json!({"version":"1.0","id":id,"nombre":name.trim(),
             "descripcion":"","callesConfig":roads,"celdasBloqueadas":cells,
             "lluviaAleatoria":{"probabilidad":self.model().rain().1 * 100.},
+            "modoAccidental":accident_value(self.model().accidents()),
             "estadisticas":{"totalBloqueos":counts[0],"totalInundaciones":counts[1],
                 "totalObstaculos":counts[2]}}))
     }
@@ -236,6 +268,7 @@ impl MapDocument {
         self.model_mut()
             .set_rain(false, scenario.probability())
             .expect("validated rain");
+        self.model_mut().set_accidents(scenario.accidents());
         Ok(())
     }
 }

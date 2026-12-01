@@ -50,6 +50,11 @@ impl AccidentSettings {
 }
 
 impl TrafficModel {
+    pub(crate) fn is_accident(&self, cell: crate::cell_index::CellRef) -> bool {
+        let street = &self.streets[cell.street];
+        street.accident_ticks[cell.lane * street.config.tamano + cell.index] > 0
+    }
+
     pub(crate) fn clear_accidents(&mut self) {
         for street in &mut self.streets {
             for i in 0..street.cells.len() {
