@@ -18,7 +18,7 @@ COMMIT = "a" * 40
 PACKAGES = {
     "windows-x64": [
         "FLUVI-v1-1.0.0-windows-x64-portable.exe",
-        "FLUVI-v2-0.1.0-windows-x64.zip",
+        "FLUVI-v2-0.1.0-windows-x64-portable.exe",
     ],
     "linux-x64": [
         "FLUVI-v1-1.0.0-linux-x64.AppImage",

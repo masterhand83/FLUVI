@@ -65,6 +65,18 @@ def package_native(executable, output, target, version, licenses):
         raise ValueError("Invalid package version")
     output.mkdir(parents=True, exist_ok=True)
     name = f"FLUVI-v2-{version}-{target}"
+    if target == "windows-x64":
+        portable = output / f"{name}-portable.exe"
+        shutil.copy2(executable, portable)
+        # PE loaders ignore the overlay. Keep notices in a ZIP overlay readable
+        # with an archive tool, without a launcher or runtime extraction.
+        # Authenticode signing must happen after this append, before checksums.
+        with zipfile.ZipFile(portable, "a", zipfile.ZIP_DEFLATED,
+                             strict_timestamps=False) as bundle:
+            for path in sorted(licenses.rglob("*")):
+                if path.is_file():
+                    bundle.write(path, Path("licenses") / path.relative_to(licenses))
+        return portable
     with tempfile.TemporaryDirectory(prefix="fluvi-package-") as temporary:
         root = Path(temporary)
         payload = root / name
@@ -97,7 +109,7 @@ def package_native(executable, output, target, version, licenses):
         else:
             payload.mkdir()
             resources = payload
-            binary = payload / ("ca-app.exe" if target == "windows-x64" else "ca-app")
+            binary = payload / "ca-app"
             shutil.copy2(ICON, payload / "fluvi.png")
         shutil.copy2(executable, binary)
         binary.chmod(0o755)
@@ -116,14 +128,6 @@ def package_native(executable, output, target, version, licenses):
             archive = output / f"{name}.tar.gz"
             with tarfile.open(archive, "w:gz") as bundle:
                 bundle.add(payload, arcname=name)
-        else:
-            archive = output / f"{name}.zip"
-            # Copied Cargo licenses can predate ZIP's supported date range.
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED,
-                                 strict_timestamps=False) as bundle:
-                for path in sorted(payload.rglob("*")):
-                    if path.is_file():
-                        bundle.write(path, path.relative_to(root))
     return archive
 
 

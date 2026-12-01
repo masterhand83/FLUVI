@@ -28,7 +28,7 @@ branch. The tag identifies the combined release. v1 reads
 
 | Target | Explicit native runner | v1 | v2 |
 | --- | --- | --- | --- |
-| Windows x64 | `windows-2022` | portable EXE | ZIP |
+| Windows x64 | `windows-2022` | portable EXE | portable EXE |
 | Ubuntu 24.04 x64 | `ubuntu-24.04` | AppImage, DEB | TAR.GZ |
 | macOS arm64 | `macos-15` | DMG, ZIP | application bundle in DMG |
 | macOS x64 | `macos-15-intel` | DMG, ZIP | application bundle in DMG |
@@ -41,7 +41,7 @@ macOS packages are separate native builds, not universal binaries.
 
 Every filename starts with `FLUVI-v1-<version>-` or `FLUVI-v2-<version>-`, followed
 by `windows-x64`, `linux-x64`, `macos-arm64`, or `macos-x64`.
-The Windows v1 filename also ends in `-portable.exe`.
+Both Windows filenames end in `-portable.exe`.
 There are **11 user packages**, one `SHA256SUMS`, and one `release.json`.
 Unpacked folders, per-target reports, and builder debug files are not release assets.
 The final job checks the exact package set before it writes the checksum manifest.
@@ -141,8 +141,11 @@ Do not publish a draft while the workflow runs: the API has no atomic
   remain in force. Test the AppImage under stock policy; do not disable AppArmor,
   run as root, or add `--no-sandbox`. DEB installation needs administrator approval.
 - **Windows:** v1 uses Electron's Windows 10-or-later baseline. v2 needs a working
-  graphics driver; record the tested Windows edition/build. Extract the v2 ZIP
-  before running its EXE. Neither app needs user-installed Node.js or Python.
+  graphics driver; record the tested Windows edition/build. Run the v2 portable
+  EXE directly; no installer or extraction is needed. Its license notices are
+  embedded in a ZIP overlay, readable with an archive tool such as 7-Zip.
+  Sign the final EXE only after embedding notices and before computing checksums.
+  Neither app needs user-installed Node.js or Python.
 - **macOS:** native builds use macOS 15 as the initial tested system baseline.
   Use matching arm64 or Intel hardware. Both app generations are unsigned or
   ad-hoc signed and not notarized in this workflow.

@@ -39,7 +39,7 @@ def package_names(target, app_versions):
     v1 = f"FLUVI-v1-{app_versions['v1']}-{target}"
     v2 = f"FLUVI-v2-{app_versions['v2']}-{target}"
     if target == "windows-x64":
-        return [f"{v1}-portable.exe", f"{v2}.zip"]
+        return [f"{v1}-portable.exe", f"{v2}-portable.exe"]
     if target == "linux-x64":
         return [f"{v1}.AppImage", f"{v1}.deb", f"{v2}.tar.gz"]
     if target in ("macos-arm64", "macos-x64"):

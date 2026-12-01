@@ -11,7 +11,6 @@ import subprocess
 import tarfile
 import tempfile
 import time
-import zipfile
 
 from desktop_release import ROOT, package_names, versions
 from package_native import verify_architecture
@@ -74,9 +73,8 @@ def check_packages(target, packages, diagnostics):
                                        packages / names[1]], diagnostics)
             v1 = Path("/opt/FLUVI/FLUVI")
         elif target == "windows-x64":
-            with zipfile.ZipFile(native) as archive:
-                archive.extractall(outside)
-            v2 = outside / native.stem / "ca-app.exe"
+            v2 = outside / native.name
+            shutil.copy2(native, v2)
             v1 = outside / names[0]
             shutil.copy2(packages / names[0], v1)
             verify_architecture(ROOT / "apps/desktop/dist/release/win-unpacked/FLUVI.exe", target)

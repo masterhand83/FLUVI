@@ -11,6 +11,31 @@ import desktop_build
 
 
 class DesktopBuild(unittest.TestCase):
+    def test_windows_checks_launch_the_final_portable_exe_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            packages = root / "packages"
+            packages.mkdir()
+            names = ["FLUVI-v1-1.0.0-windows-x64-portable.exe",
+                     "FLUVI-v2-0.1.0-windows-x64-portable.exe"]
+            for name in names:
+                (packages / name).write_bytes(b"final portable bytes")
+            with patch.object(desktop_build, "versions",
+                              return_value={"v1": "1.0.0", "v2": "0.1.0"}), \
+                    patch.object(desktop_build, "verify_architecture"), \
+                    patch.object(desktop_build, "run_stage") as stages:
+                def check_launch(name, command, diagnostics, *, cwd, timeout):
+                    executable = Path(command[0] if name == "v2-packaged-smoke" else command[-1])
+                    self.assertEqual(executable.parent, cwd)
+                    self.assertNotEqual(cwd, packages)
+                    self.assertEqual(executable.read_bytes(), b"final portable bytes")
+                    if name == "v2-packaged-smoke":
+                        self.assertEqual(command, [cwd / names[1], "--smoke-frames", "180"])
+                stages.side_effect = check_launch
+                desktop_build.check_packages("windows-x64", packages, root / "diagnostics")
+                self.assertEqual([call.args[0] for call in stages.call_args_list],
+                                 ["v2-packaged-smoke", "v1-packaged-smoke"])
+
     def run_build(self, target, *, package_error=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

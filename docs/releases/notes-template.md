@@ -8,7 +8,9 @@ describing macOS downloads as publicly trusted. No signing secrets are used by
 this initial workflow.
 
 - **Windows x64:** Windows 10 or later for v1. Test v2 on the supported Windows
-  edition before publication. Extract the v2 ZIP before running `ca-app.exe`.
+  edition before publication. Both apps use portable EXEs. Run the v2 EXE
+  directly; no installation or extraction is needed. Its license notices are
+  embedded and can be read by opening the EXE with an archive tool such as 7-Zip.
 - **Ubuntu 24.04 x64:** v1 AppImage needs `libfuse2t64` and an approved AppArmor
   policy. The DEB needs administrator approval to install. The v2 TAR.GZ is not
   a self-contained installer. It needs glibc 2.39 or later, fontconfig, X11 or

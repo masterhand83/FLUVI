@@ -36,7 +36,7 @@ class NativePackages(unittest.TestCase):
             self.assertEqual(source.extractfile(f"{prefix}/ca-app").read(), executable.read_bytes())
             self.assertTrue(source.getmember(f"{prefix}/ca-app").mode & 0o111)
 
-    def test_windows_zip_contains_native_exe_not_a_checkout(self):
+    def test_windows_portable_exe_retains_native_code_and_embedded_licenses(self):
         executable = self.root / "ca-app.exe"
         header = bytearray(256)
         header[:2] = b"MZ"
@@ -47,16 +47,15 @@ class NativePackages(unittest.TestCase):
         os.utime(executable, (0, 0))
         os.utime(self.licenses / "LICENSE", (0, 0))
         archive = package_native(executable, self.root / "out", "windows-x64", "0.1.0", self.licenses)
-        self.assertEqual(archive.name, "FLUVI-v2-0.1.0-windows-x64.zip")
+        self.assertEqual(archive.name, "FLUVI-v2-0.1.0-windows-x64-portable.exe")
+        self.assertEqual(list((self.root / "out").iterdir()), [archive])
+        self.assertEqual(archive.read_bytes()[:len(header)], executable.read_bytes())
         with zipfile.ZipFile(archive) as source:
             names = set(source.namelist())
-            prefix = "FLUVI-v2-0.1.0-windows-x64"
-            self.assertEqual(names, {f"{prefix}/ca-app.exe", f"{prefix}/fluvi.png",
-                                     f"{prefix}/licenses/LICENSE"})
-            self.assertEqual(source.read(f"{prefix}/ca-app.exe"), executable.read_bytes())
-            self.assertEqual(source.read(f"{prefix}/licenses/LICENSE"), b"test license")
-            for name in (f"{prefix}/ca-app.exe", f"{prefix}/licenses/LICENSE"):
-                self.assertEqual(source.getinfo(name).date_time, (1980, 1, 1, 0, 0, 0))
+            self.assertEqual(names, {"licenses/LICENSE"})
+            self.assertEqual(source.read("licenses/LICENSE"), b"test license")
+            self.assertEqual(source.getinfo("licenses/LICENSE").date_time,
+                             (1980, 1, 1, 0, 0, 0))
 
     def test_wrong_executable_architecture_is_rejected(self):
         executable = self.root / "ca-app"
