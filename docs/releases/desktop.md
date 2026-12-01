@@ -46,9 +46,11 @@ There are **11 user packages**, one `SHA256SUMS`, and one `release.json`.
 Unpacked folders, per-target reports, and builder debug files are not release assets.
 The final job checks the exact package set before it writes the checksum manifest.
 
-Build tools are Node.js 24, pnpm 11.23.0, Rust 1.99.1, Python 3.12, and
-cargo-nextest 0.9.152. Rust is fixed for this workflow; local
+Build tools are Node.js 24, pnpm 11.23.0, Rust 1.99.1, and Python 3.12.
+Release jobs install the minimal Rust toolchain without Clippy, rustfmt, or
+cargo-nextest. Rust is fixed for this workflow; local
 `rust-toolchain.toml` remains unchanged. Both dependency graphs are locked.
+CI and local Cargo builds use two workers by default through `.cargo/config.toml`.
 The existing pnpm dependency-script policy is unchanged. Electron-builder always
 uses `--publish never`. Actions are pinned to commit revisions for checkout,
 tool setup, caching, and artifact transfer. Review upstream changes before
@@ -81,13 +83,13 @@ Completed files remain in Actions artifacts if a later check or another target
 fails. A failed job cannot enter the release-upload job. The macOS matrix has
 fail-fast disabled. Each build has a three-hour limit.
 
-Checks include the desktop server/payload/release tests, release tooling tests,
-locked workspace type checking, format checks, strict Clippy, and the full nextest
-workspace run. The Ubuntu job also runs `v1 test:full` and the existing desktop
-startup-readiness regression. It uses Xvfb, a D-Bus session, and Mesa software
-graphics where needed. Check the saved adapter logs; a software renderer is not
-physical GPU acceptance. GPU or window startup failure fails the job; it is not
-silently counted as a pass. The ignored GPU timing benchmark is not a release gate.
+Release jobs skip unit and browser suites, release tooling tests, workspace type
+checking, formatting, and Clippy. Run the affected tests separately before a
+release. Tag, source, and version validation remain required, as do the final-package
+checks below. The Ubuntu job uses Xvfb, a D-Bus session, and Mesa software graphics
+for packaged-app launch checks. Check the saved adapter logs; a software renderer
+is not physical GPU acceptance. GPU or window startup failure fails the job; it
+is not silently counted as a pass.
 
 Final-package checks inspect the v1 macOS DMG and ZIP, the v2 archives/bundle,
 and their executable architecture. Windows also checks the packaged x64 Electron

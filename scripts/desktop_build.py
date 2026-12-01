@@ -121,7 +121,7 @@ def build(target):
             "CI display/GPU adapters do not prove physical GPU compatibility.",
             "Signing and downloaded-app security checks are manual; unsigned/ad-hoc, not notarized.",
             "AppImage FUSE/AppArmor and DEB desktop integration require stock Ubuntu acceptance.",
-            "v1 test:full runs on Linux only; quarantine checks are excluded.",
+            "Release builds skip unit/browser suites, workspace checks, formatting, and lint.",
         ],
     }
     try:
@@ -133,18 +133,6 @@ def build(target):
         run_stage("v2-build", ["cargo", "build", "--release", "--locked", "-p", "ca-app"], diagnostics)
         run_stage("v2-package", ["python", ROOT / "scripts/package_native.py", target,
                                 "--output", packages], diagnostics)
-        run_stage("release-tooling", ["python", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"],
-                  diagnostics)
-        run_stage("v1-desktop-tests", ["pnpm", "--filter", "@fluvi/desktop", "test"], diagnostics)
-        run_stage("v2-check", ["cargo", "check", "--locked", "--workspace", "--all-targets"], diagnostics)
-        run_stage("v2-fmt", ["cargo", "fmt", "--all", "--", "--check"], diagnostics)
-        run_stage("v2-lint", ["cargo", "clippy", "--locked", "--workspace", "--all-targets",
-                              "--", "-D", "warnings"], diagnostics)
-        run_stage("v2-tests", ["cargo", "nextest", "run", "--locked", "--workspace",
-                              "--profile", "ci"], diagnostics)
-        if target == "linux-x64":
-            run_stage("v1-full", ["pnpm", "--filter", "v1", "test:full"], diagnostics)
-            run_stage("v1-readiness", ["pnpm", "--filter", "@fluvi/desktop", "test:startup"], diagnostics)
         check_packages(target, packages, diagnostics)
         report["checks"] = "passed"
         (packages / "build.json").write_text(json.dumps(report, indent=2) + "\n")

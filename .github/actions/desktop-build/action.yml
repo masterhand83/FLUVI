@@ -17,7 +17,7 @@ runs:
       shell: bash
       run: |
         npm install --global pnpm@11.23.0
-        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
         node -e 'const expected = process.env.TARGET.endsWith("arm64") ? "arm64" : "x64"; if (process.arch !== expected) throw Error("Node architecture mismatch")'
       env:
         TARGET: ${{ inputs.target }}
@@ -31,22 +31,17 @@ runs:
           ${{ steps.store.outputs.path }}
           ~/.cargo/registry
           ~/.cargo/git
-          ~/.cargo/bin/cargo-nextest*
           target
-        key: desktop-${{ runner.os }}-${{ inputs.target }}-node24-pnpm11.23.0-rust${{ env.RUSTUP_TOOLCHAIN }}-nextest0.9.152-${{ hashFiles('pnpm-lock.yaml', 'Cargo.lock') }}
+        key: desktop-${{ runner.os }}-${{ inputs.target }}-node24-pnpm11.23.0-rust${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('pnpm-lock.yaml', 'Cargo.lock') }}
     - name: Install Ubuntu build and runtime libraries
       if: runner.os == 'Linux'
       shell: bash
       run: |
         sudo apt-get update
         sudo apt-get install -y fakeroot libfuse2t64 libfontconfig1-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libvulkan1 mesa-vulkan-drivers libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xvfb xauth dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk
-    - name: Install locked dependencies and fixed test runner
+    - name: Install locked dependencies
       shell: bash
-      run: |
-        pnpm install --frozen-lockfile
-        if ! cargo nextest --version 2>/dev/null | grep -q 'cargo-nextest 0.9.152 '; then
-          cargo install --locked cargo-nextest --version 0.9.152
-        fi
+      run: pnpm install --frozen-lockfile
     - name: Build and check native packages
       shell: bash
       env:

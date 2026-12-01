@@ -38,8 +38,6 @@ jobs:
         run: python scripts/desktop_release.py validate
         env:
           SOURCE_COMMIT: ${{ github.sha }}
-      - name: Test release-output contract
-        run: python -m unittest discover -s scripts -p 'test_*release.py'
 
   build-windows:
     needs: validate

@@ -9,6 +9,11 @@ Builds run in the background. Each native build job has a three-hour timeout;
 this is a limit, not a measured build time. Set aside time for manual tests on
 each target system before publication.
 
+Release jobs skip test suites, workspace checks, formatting, and lint. Run the
+affected tests before you start a release. The workflow still checks source
+versions, package contents, executable architecture, and packaged-app startup.
+CI and local Cargo builds use two workers by default.
+
 ## 1. Prepare the source commit
 
 1. Review the changes you want to release. Run `git status --short` and leave
