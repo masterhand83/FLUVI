@@ -1227,6 +1227,7 @@ impl MapDocument {
     /// Scenario reset is not map replacement and does not execute a traffic tick.
     pub fn reset_scenario_time(&mut self, clock: crate::virtual_time::Clock) {
         self.model.clear_vehicles();
+        self.model.clear_accidents();
         self.model.reset_parking_occupancy();
         self.time.clock = clock;
     }

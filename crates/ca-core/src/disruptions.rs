@@ -34,6 +34,7 @@ impl TrafficModel {
         let offset = cell.lane * street.config.tamano + cell.index;
         street.cells[offset] = 7;
         street.marks[offset] = Some(mark);
+        street.accident_ticks[offset] = 0;
     }
 
     pub fn set_rain(&mut self, active: bool, probability: f64) -> Result<(), TrafficError> {
@@ -129,6 +130,7 @@ impl TrafficModel {
                 if matches!(action, ScenarioAction::Click(..)) && street.cells[offset] == 7 {
                     street.cells[offset] = 0;
                     street.marks[offset] = None;
+                    street.accident_ticks[offset] = 0;
                     return Ok(1);
                 }
                 if street.cells[offset] != 0 || street.parking_endpoints[offset].is_some() {
@@ -148,6 +150,7 @@ impl TrafficModel {
                         }
                     }
                     street.marks.fill(None);
+                    street.accident_ticks.fill(0);
                 }
                 Ok(count)
             }

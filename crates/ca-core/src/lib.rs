@@ -4,6 +4,7 @@ pub mod bezier;
 pub mod buildings;
 pub mod camera;
 pub mod cell_index;
+pub use traffic::accidents;
 pub use traffic::disruptions;
 pub mod geometry;
 pub mod heatmap;

@@ -247,6 +247,7 @@ fn tick_hooks_follow_v1_order_and_idle_phases_do_not_change_cells() {
             TickPhase::ConnectionTransfers,
             TickPhase::LaneChanges,
             TickPhase::StreetUpdate,
+            TickPhase::Accidents,
             TickPhase::Rain,
             TickPhase::Clock,
             TickPhase::Metrics,

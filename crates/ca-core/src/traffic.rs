@@ -5,6 +5,8 @@ mod evolution;
 mod rules;
 pub use rules::rule;
 
+#[path = "accidents.rs"]
+pub mod accidents;
 #[path = "connections.rs"]
 pub mod connections;
 #[path = "disruptions.rs"]
@@ -72,6 +74,8 @@ pub enum TrafficError {
     Lanes,
     #[error("hourly multiplier must be finite and nonnegative")]
     Multiplier,
+    #[error("accident duration must be a positive multiple of two seconds")]
+    AccidentDuration,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +95,7 @@ pub struct Calle {
     parking_endpoints: Vec<Option<(usize, bool)>>,
     has_parking: bool,
     marks: Vec<Option<disruptions::Disruption>>,
+    accident_ticks: Vec<u32>,
 }
 
 impl Calle {
@@ -130,6 +135,7 @@ impl Calle {
             parking_endpoints: vec![None; size],
             has_parking: false,
             marks: vec![None; size],
+            accident_ticks: vec![0; size],
             appearances: vec![0; size],
             next_appearances: vec![0; size],
             appearance_random: 0x6a09_e667_f3bc_c909,
@@ -167,6 +173,7 @@ impl Calle {
                         resized.cells[new] = self.cells[old];
                         resized.appearances[new] = self.appearances[old];
                         resized.marks[new] = self.marks[old];
+                        resized.accident_ticks[new] = self.accident_ticks[old];
                     }
                     if self.waiting[old] {
                         resized.waiting[new] = true;
@@ -181,6 +188,8 @@ impl Calle {
             resized.appearances[new..new + count]
                 .copy_from_slice(&self.appearances[old..old + count]);
             resized.marks[new..new + count].copy_from_slice(&self.marks[old..old + count]);
+            resized.accident_ticks[new..new + count]
+                .copy_from_slice(&self.accident_ticks[old..old + count]);
             resized.waiting[new..new + count].copy_from_slice(&self.waiting[old..old + count]);
         }
         resized.appearance_random = self.appearance_random;
@@ -372,6 +381,7 @@ pub enum TickPhase {
     ConnectionTransfers,
     LaneChanges,
     StreetUpdate,
+    Accidents,
     Rain,
     Clock,
     Metrics,
@@ -388,6 +398,8 @@ pub struct TrafficModel {
     hourly_multiplier: f64,
     rain: bool,
     rain_probability: f64,
+    accidents: accidents::AccidentSettings,
+    accident_random: u64,
 }
 
 impl TrafficModel {
@@ -478,6 +490,8 @@ impl TrafficModel {
             hourly_multiplier: 1.0,
             rain: false,
             rain_probability: 0.1,
+            accidents: accidents::AccidentSettings::default(),
+            accident_random: seed ^ 0xbb67_ae85_84ca_a73b,
         }
     }
 
@@ -578,6 +592,7 @@ impl TrafficModel {
             7 => {
                 *value = 0;
                 street.marks[cell.lane * street.config.tamano + cell.index] = None;
+                street.accident_ticks[cell.lane * street.config.tamano + cell.index] = 0;
             }
             _ => return false,
         }
@@ -596,6 +611,7 @@ impl TrafficModel {
             TickPhase::ConnectionTransfers,
             TickPhase::LaneChanges,
             TickPhase::StreetUpdate,
+            TickPhase::Accidents,
             TickPhase::Rain,
             TickPhase::Clock,
             TickPhase::Metrics,
@@ -620,6 +636,7 @@ impl TrafficModel {
                         street.change_lanes(&mut self.random_state);
                     }
                 }
+                TickPhase::Accidents => self.apply_accidents(),
                 TickPhase::Rain => self.apply_rain(),
                 _ => {}
             }
