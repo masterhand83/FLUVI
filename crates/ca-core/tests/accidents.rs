@@ -193,3 +193,216 @@ fn rain_can_fill_an_expired_accident_but_not_a_live_one() {
     traffic.tick();
     assert_eq!(traffic.streets()[0].cells(), &[7]);
 }
+
+#[test]
+fn scenario_time_reset_clears_accidents_only_and_continues_the_random_sequence() {
+    use ca_core::{
+        cell_index::CellRef,
+        disruptions::{Disruption, ScenarioAction},
+        map_json::MapDocument,
+        virtual_time::Clock,
+    };
+    let mut map = MapDocument::parse(
+        r#"{"calles":[
+        {"nombre":"A","tipo":"conexion","tamano":1},
+        {"nombre":"B","tipo":"conexion","tamano":1}]}"#,
+    )
+    .unwrap();
+    let car = CellRef {
+        street: 0,
+        lane: 0,
+        index: 0,
+    };
+    let permanent = CellRef { street: 1, ..car };
+    let settings = AccidentSettings::new(true, 0.35, 2).unwrap();
+    map.model_mut().set_accidents(settings);
+    map.model_mut()
+        .disrupt(ScenarioAction::Paint(permanent, Disruption::Tree))
+        .unwrap();
+    map.model_mut().toggle_vehicle(car);
+    map.tick(); // Reference draw 0.31899298986158053 selects the car.
+    assert_eq!(map.model().streets()[0].cells(), &[7]);
+    map.reset_scenario_time(Clock::default());
+    assert_eq!(map.model().streets()[0].cells(), &[0]);
+    assert_eq!(map.model().streets()[1].cells(), &[7]);
+    assert_eq!(map.model().accidents(), settings);
+    map.model_mut().toggle_vehicle(car);
+    map.tick(); // Next reference draw 0.9792020762096335 does not select it.
+    assert_eq!(map.model().streets()[0].cells(), &[1]);
+    map.model_mut().set_accidents(AccidentSettings::default());
+    map.tick(); // Disabled mode must not consume an accident draw.
+    map.model_mut().set_accidents(settings);
+    map.tick(); // Next reference draw 0.2475411799212517 selects the car.
+    assert_eq!(map.model().streets()[0].cells(), &[7]);
+}
+
+#[test]
+fn resizing_and_street_deletion_keep_only_surviving_accident_lifetimes() {
+    use ca_core::{
+        cell_index::CellRef,
+        disruptions::{Disruption, ScenarioAction},
+        map_json::MapDocument,
+        streets::{StreetChange, StreetEdit},
+    };
+    let mut map = MapDocument::parse(
+        r#"{"calles":[
+        {"nombre":"A","tipo":"conexion","tamano":6,"carriles":2},
+        {"nombre":"B","tipo":"conexion","tamano":1}]}"#,
+    )
+    .unwrap();
+    for cell in [
+        CellRef {
+            street: 0,
+            lane: 0,
+            index: 0,
+        },
+        CellRef {
+            street: 0,
+            lane: 1,
+            index: 4,
+        },
+        CellRef {
+            street: 1,
+            lane: 0,
+            index: 0,
+        },
+    ] {
+        map.model_mut().toggle_vehicle(cell);
+    }
+    map.model_mut()
+        .set_accidents(AccidentSettings::new(true, 1.0, 4).unwrap());
+    map.tick();
+    map.model_mut().set_accidents(AccidentSettings::default());
+    for (lanes, length) in [(1, 4), (2, 6)] {
+        map.edit_streets(StreetEdit::Update(
+            0,
+            StreetChange::Dimensions { lanes, length },
+        ))
+        .unwrap();
+    }
+    let replacement = CellRef {
+        street: 0,
+        lane: 1,
+        index: 5,
+    };
+    map.model_mut()
+        .disrupt(ScenarioAction::Paint(replacement, Disruption::Tree))
+        .unwrap();
+    map.tick();
+    assert_eq!(map.model().streets()[0].cells()[1], 7);
+    assert_eq!(map.model().streets()[1].cells()[0], 7);
+    map.tick();
+    assert_eq!(map.model().streets()[0].cells()[1], 0);
+    assert_eq!(map.model().disruption(replacement), Some(Disruption::Tree));
+    assert_eq!(map.model().streets()[1].cells()[0], 0);
+    // Start another accident in B and delete the street before it.
+    map.model_mut().toggle_vehicle(CellRef {
+        street: 1,
+        lane: 0,
+        index: 0,
+    });
+    map.model_mut()
+        .set_accidents(AccidentSettings::new(true, 1.0, 2).unwrap());
+    map.tick();
+    map.model_mut().set_accidents(AccidentSettings::default());
+    map.delete_street(0);
+    map.tick();
+    assert_eq!(map.model().streets()[0].cells(), &[0]);
+}
+
+#[test]
+fn roundabout_resize_keeps_the_accident_at_its_remapped_angle_until_expiry() {
+    use ca_core::{
+        cell_index::CellRef,
+        map_json::MapDocument,
+        streets::{StreetChange, StreetEdit},
+    };
+    let mut map = MapDocument::parse(include_str!("fixtures/roundabout-v1.json")).unwrap();
+    map.model_mut().toggle_vehicle(CellRef {
+        street: 0,
+        lane: 0,
+        index: 2,
+    });
+    map.model_mut()
+        .set_accidents(AccidentSettings::new(true, 1.0, 4).unwrap());
+    map.tick(); // Car moves from sector 2 to sector 3 of 9.
+    assert_eq!(map.model().streets()[0].cells()[3], 7);
+    map.model_mut().set_accidents(AccidentSettings::default());
+    map.edit_streets(StreetEdit::Update(0, StreetChange::Radius(2.0)))
+        .unwrap();
+    assert_eq!(map.model().streets()[0].config().tamano, 16);
+    // Sector 3 of 9 maps to sector 6 of 16 by nearest sector-center angle.
+    assert_eq!(map.model().streets()[0].cells()[6], 7);
+    map.tick();
+    assert_eq!(map.model().streets()[0].cells()[6], 7);
+    map.tick();
+    assert!(map.model().streets()[0].cells().iter().all(|&v| v == 0));
+}
+
+#[test]
+fn generated_and_transferred_cars_are_eligible_on_their_arrival_step() {
+    use ca_core::connections::{Connection, Mapping};
+    let mut config = CalleConfig::new(1, 4, CalleType::Generador);
+    config.generation_probability = 1.0;
+    let mut generated = TrafficModel::new(vec![Calle::new(config, vec![0; 4]).unwrap()], 42);
+    generated.set_accidents(AccidentSettings::new(true, 1.0, 2).unwrap());
+    generated.tick();
+    assert_eq!(generated.streets()[0].cells(), &[0, 7, 0, 0]);
+    let streets = [4, 0]
+        .into_iter()
+        .map(|cell| Calle::new(CalleConfig::new(1, 1, CalleType::Conexion), vec![cell]).unwrap())
+        .collect();
+    let mut transferred = TrafficModel::new(streets, 42);
+    transferred
+        .add_connection(Connection::Lineal(Mapping {
+            source_street: 0,
+            source_lane: 0,
+            source_cell: 0,
+            destination_street: 1,
+            destination_lane: 0,
+            destination_cell: 0,
+        }))
+        .unwrap();
+    transferred.set_accidents(AccidentSettings::new(true, 1.0, 2).unwrap());
+    transferred.tick();
+    assert_eq!(transferred.streets()[0].cells(), &[0]);
+    assert_eq!(transferred.streets()[1].cells(), &[7]);
+}
+
+#[test]
+fn parked_cars_are_excluded_but_parking_exits_can_crash_immediately() {
+    use ca_core::{
+        cell_index::CellRef,
+        parking::{ParkingConfig, ParkingPair},
+    };
+    let mut traffic = model(vec![3, 0, 0, 0, 0, 0, 0, 0]);
+    let mut parking = ParkingConfig {
+        capacity: 2,
+        pairs: vec![ParkingPair {
+            entrance: CellRef {
+                street: 0,
+                lane: 0,
+                index: 1,
+            },
+            exit: CellRef {
+                street: 0,
+                lane: 0,
+                index: 5,
+            },
+        }],
+        entry_probabilities: [1.0; 24],
+        exit_probabilities: [0.0; 24],
+    };
+    traffic.configure_parking(0, Some(parking.clone())).unwrap();
+    traffic.set_accidents(AccidentSettings::new(true, 1.0, 2).unwrap());
+    traffic.tick();
+    assert_eq!(traffic.parking(0).unwrap().occupied(), 1);
+    assert_eq!(traffic.streets()[0].cells(), &[0; 8]);
+    traffic.tick();
+    assert_eq!(traffic.parking(0).unwrap().occupied(), 1);
+    parking.exit_probabilities = [1.0; 24];
+    traffic.configure_parking(0, Some(parking)).unwrap();
+    traffic.tick();
+    assert_eq!(traffic.parking(0).unwrap().occupied(), 0);
+    assert_eq!(traffic.streets()[0].cells(), &[0, 0, 0, 0, 0, 7, 0, 0]);
+}
