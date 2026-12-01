@@ -567,7 +567,7 @@ fn completed_ticks_pack_the_cpu_model_without_changing_physical_indices() {
 }
 
 #[test]
-fn curved_tiles_render_at_v1_centers_and_geometry_edits_preserve_live_traffic() {
+fn curved_roads_retain_v1_cell_centers_and_geometry_edits_preserve_live_traffic() {
     use ca_core::{camera::WorldView, cell_index::CellRef, map_json::MapDocument};
     let mut map = MapDocument::parse(r#"{"calles":[{"nombre":"Curve","tipo":"conexion","tamano":3,"carriles":1,"esCurva":true,"vertices":[{"indiceCelda":0,"anguloOffset":0},{"indiceCelda":2,"anguloOffset":90}]}]}"#).unwrap();
     let mut scene = TrafficScene::from_document(&map);
@@ -582,7 +582,7 @@ fn curved_tiles_render_at_v1_centers_and_geometry_edits_preserve_live_traffic() 
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    let display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
+    let mut display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
     let shift = scene.shift();
     display.set_view(
         &queue,
@@ -604,12 +604,23 @@ fn curved_tiles_render_at_v1_centers_and_geometry_edits_preserve_live_traffic() 
         "old straight footprint is empty"
     );
     assert!(
-        pixel(&bytes, 3.66066, 3.93934)[0] > 15,
-        "45-degree footprint follows its tangent"
+        pixel(&bytes, 3.20208, 3.79792)[0] > 15,
+        "continuous road covers the centerline along its 45-degree tangent"
     );
     assert!(map.set_vertex_offset(0, 1, 0.0));
     assert!(scene.set_vertex_offset(0, 1, 0.0));
     display.upload_street(&queue, &scene, 0);
+    display.update_roads(
+        &device,
+        &queue,
+        &scene,
+        Default::default(),
+        WorldView {
+            origin: [shift[0] - 2.0, shift[1] - 5.0],
+            span: [36.0, 14.0],
+        },
+        [1152, 448],
+    );
     assert_eq!(traffic_values(&scene), [0, 0, 1]);
     assert_eq!(
         scene.shift(),

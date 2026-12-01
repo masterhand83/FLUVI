@@ -32,6 +32,7 @@ impl Drop for CapturePermit {
 }
 
 pub struct Snapshot {
+    pub road_appearance: ca_gpu::RoadAppearance,
     pub document: MapDocument,
     pub shift: [f32; 2],
     pub style: VehicleStyle,
@@ -112,13 +113,14 @@ fn render(
     }
     .ok_or_else(|| "capture.empty".to_owned())?;
     let images = artwork(&snapshot.document, scene.shift())?;
-    Capture::start(
+    Capture::start_with_appearance(
         &snapshot.device,
         &snapshot.queue,
         &scene,
         plan,
         snapshot.style,
         &images,
+        snapshot.road_appearance,
     )?
     .read_on_worker(&snapshot.device)
 }

@@ -98,6 +98,8 @@ struct MetricExportRequest {
 }
 
 pub struct Commands {
+    roads: Sender<(ca_gpu::RoadAppearance, [u32; 2])>,
+    stale_roads: Receiver<(ca_gpu::RoadAppearance, [u32; 2])>,
     metric_exports: Sender<MetricExportRequest>,
     captures: Sender<Sender<ca_app::capture::Snapshot>>,
     heatmap_request: Sender<()>,
@@ -115,6 +117,7 @@ pub struct Commands {
 }
 
 pub struct Requests {
+    roads: Receiver<(ca_gpu::RoadAppearance, [u32; 2])>,
     metric_exports: Receiver<MetricExportRequest>,
     captures: Receiver<Sender<ca_app::capture::Snapshot>>,
     heatmap_request: Receiver<()>,
@@ -130,6 +133,7 @@ pub struct Requests {
 }
 
 pub fn command_channel() -> (Commands, Requests) {
+    let (roads_tx, roads) = bounded(1);
     let (metric_exports_tx, metric_exports) = bounded(1);
     let (captures_tx, captures) = bounded(1);
     let (heatmap_request_tx, heatmap_request) = bounded(1);
@@ -144,6 +148,8 @@ pub fn command_channel() -> (Commands, Requests) {
     let (replacement_tx, replacement) = bounded(1);
     (
         Commands {
+            roads: roads_tx,
+            stale_roads: roads.clone(),
             metric_exports: metric_exports_tx,
             captures: captures_tx,
             heatmap_request: heatmap_request_tx,
@@ -160,6 +166,7 @@ pub fn command_channel() -> (Commands, Requests) {
             replacement: replacement_tx,
         },
         Requests {
+            roads,
             metric_exports,
             captures,
             heatmap_request,
@@ -177,6 +184,12 @@ pub fn command_channel() -> (Commands, Requests) {
 }
 
 impl Commands {
+    pub fn roads(&self, appearance: ca_gpu::RoadAppearance, pixels: [u32; 2]) {
+        if let Err(TrySendError::Full(value)) = self.roads.try_send((appearance, pixels)) {
+            let _ = self.stale_roads.try_recv();
+            let _ = self.roads.try_send(value);
+        }
+    }
     pub fn export_metrics(
         &self,
         sender: Sender<ca_app::metric_exports::Snapshot>,
@@ -240,6 +253,8 @@ impl Commands {
 }
 
 pub struct Resources {
+    road_appearance: ca_gpu::RoadAppearance,
+    road_pixels: [u32; 2],
     metric_delivery: ca_app::metrics::Delivery,
     scene: TrafficScene,
     display: TrafficDisplay,
@@ -265,6 +280,8 @@ impl Resources {
         let population = scene.population();
         let span = scene.extent().map(|v| v as f32);
         Self {
+            road_appearance: Default::default(),
+            road_pixels: [1100, 850],
             metric_delivery: Default::default(),
             scene,
             format,
@@ -299,6 +316,10 @@ impl Resources {
             self.request = request;
         }
         let request = self.request;
+        if let Ok((appearance, pixels)) = self.requests.roads.try_recv() {
+            self.road_appearance = appearance;
+            self.road_pixels = pixels;
+        }
         if let Ok(scene) = self.requests.replacement.try_recv() {
             // All old edits are obsolete. UI and render reset in this same frame.
             while self.requests.edits.try_recv().is_ok() {}
@@ -457,6 +478,14 @@ impl Resources {
         }
         let published = (!request.playing || scenario_edited) && self.scene.publish_edits();
         self.display.set_view(queue, request.view);
+        self.display.update_roads(
+            device,
+            queue,
+            &self.scene,
+            self.road_appearance,
+            request.view,
+            self.road_pixels,
+        );
         // Complete Export freezes the last completed tick, not the next batch.
         // Standalone metric exports retain their existing post-tick boundary.
         let export_after_tick = match self.requests.metric_exports.try_recv() {
@@ -504,6 +533,7 @@ impl Resources {
             // The worker owns all capture allocations and GPU waits. Clone only on
             // a user request; never change the simulation or the display uniform.
             let _ = sender.try_send(ca_app::capture::Snapshot {
+                road_appearance: self.road_appearance,
                 document: self.scene.document().clone(),
                 shift: self.scene.shift(),
                 style: request.vehicle_style,
@@ -563,6 +593,7 @@ impl Resources {
             viewport: export
                 .viewport
                 .map(|(view, pixels)| ca_app::metric_exports::Viewport {
+                    road_appearance: self.road_appearance,
                     view,
                     pixels,
                     shift: self.scene.shift(),

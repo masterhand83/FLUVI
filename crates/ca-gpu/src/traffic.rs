@@ -58,6 +58,7 @@ const _: () = assert!(size_of::<TrafficTile>() == 32);
 const _: () = assert!(std::mem::offset_of!(TrafficTile, lane_and_arrow) == 28);
 
 pub struct TrafficScene {
+    road_revision: u64,
     heatmaps: [std::sync::Arc<ca_core::heatmap::Snapshot>; 2],
     metrics: ca_core::metrics::Metrics,
     lanes: Vec<TrafficLane>,
@@ -78,6 +79,9 @@ pub struct TrafficScene {
 }
 
 impl TrafficScene {
+    pub(crate) fn road_revision(&self) -> u64 {
+        self.road_revision
+    }
     pub fn set_map_background(&mut self, background: ca_core::map_background::MapBackground) {
         self.document.set_map_background(background);
     }
@@ -251,6 +255,7 @@ impl TrafficScene {
             lane_start += street.centers.len();
         }
         let mut scene = Self {
+            road_revision: 0,
             heatmaps: std::array::from_fn(|_| {
                 std::sync::Arc::new(ca_core::heatmap::Snapshot::from_geometry(
                     model.streets(),
@@ -416,6 +421,7 @@ impl TrafficScene {
         scene
             .metrics
             .reconcile(scene.document.model().streets(), deleted);
+        scene.road_revision = self.road_revision.wrapping_add(1);
         *self = scene;
         true
     }
@@ -491,6 +497,7 @@ impl TrafficScene {
             return false;
         }
         self.document.set_vertex_offset(street, vertex, offset);
+        self.road_revision = self.road_revision.wrapping_add(1);
         let centers = &mut self.geometry[street].centers;
         let axes = &mut self.axes[street];
         placement.write_cells(centers, axes);
@@ -572,6 +579,7 @@ impl TrafficScene {
 }
 
 pub struct TrafficDisplay {
+    roads: crate::roads::RoadDisplay,
     state: wgpu::Buffer,
     view: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -585,6 +593,18 @@ pub struct TrafficDisplay {
 }
 
 impl TrafficDisplay {
+    pub fn update_roads(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &TrafficScene,
+        appearance: crate::RoadAppearance,
+        view: WorldView,
+        pixels: [u32; 2],
+    ) {
+        self.roads
+            .update(device, Some(queue), scene, appearance, view, pixels);
+    }
     pub fn new(device: &wgpu::Device, scene: &TrafficScene, format: wgpu::TextureFormat) -> Self {
         let state = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("traffic cell storage"),
@@ -704,6 +724,18 @@ impl TrafficDisplay {
         };
         let pipeline = create_pipeline(false);
         let heat_pipeline = create_pipeline(true);
+        let mut roads = crate::roads::RoadDisplay::new(device, &dims, format);
+        roads.update(
+            device,
+            None,
+            scene,
+            Default::default(),
+            WorldView {
+                origin: [0.; 2],
+                span: scene.extent().map(|n| n as f32),
+            },
+            scene.extent().map(|n| n.saturating_mul(40)),
+        );
         Self {
             background: crate::background::BackgroundDisplay::new(
                 device,
@@ -724,6 +756,7 @@ impl TrafficDisplay {
                 scene.shift,
                 format,
             ),
+            roads,
             state,
             view: dims,
             group,
@@ -782,6 +815,7 @@ impl TrafficDisplay {
         street: Option<usize>,
         style: VehicleStyle,
     ) {
+        self.roads.paint(pass, street);
         pass.set_pipeline(match style {
             VehicleStyle::Classes => &self.pipeline,
             VehicleStyle::Heat => &self.heat_pipeline,

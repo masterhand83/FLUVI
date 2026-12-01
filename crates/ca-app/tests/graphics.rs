@@ -179,3 +179,30 @@ fn app_settings_theme_picker_applies_and_saves_a_light_variant() {
     );
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn road_resolution_is_separate_from_export_quality_and_is_not_saved() {
+    use ca_app::shell::{Language, Shell};
+    use ca_gpu::RoadResolution;
+    let path = std::env::temp_dir().join(format!("fluvi-road-quality-{}.json", std::process::id()));
+    let mut shell = Shell::load(Some(path.clone()));
+    let mut prefs = shell.preferences().clone();
+    prefs.language = Language::English;
+    shell.set_preferences(prefs).unwrap();
+    let mut shell = Shell::load(Some(path.clone()));
+    let ctx = eframe::egui::Context::default();
+    click_label(&ctx, &mut shell, "Advanced settings");
+    click_label(&ctx, &mut shell, "App settings");
+    click_label(&ctx, &mut shell, "Balanced (0.5 px)");
+    click_label(&ctx, &mut shell, "Performance (1 px)");
+    assert_eq!(
+        shell.road_appearance.resolution,
+        RoadResolution::Performance
+    );
+    assert_eq!(shell.preferences().export_quality, ExportQuality::Balance);
+    assert_eq!(
+        Shell::load(Some(path.clone())).road_appearance.resolution,
+        RoadResolution::Balanced
+    );
+    std::fs::remove_file(path).unwrap();
+}

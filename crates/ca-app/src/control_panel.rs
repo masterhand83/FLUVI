@@ -53,12 +53,25 @@ impl ControlPanel<'_> {
         clock: ca_core::virtual_time::Clock,
     ) -> Option<PanelAction> {
         let mut action = None;
+        let mut appearance = shell.road_appearance;
         shell.sidebar_with(ctx, |section, ui, shell| {
             ui.add_enabled_ui(
                 self.enabled
                     && (section == "scenarios" || self.document.editing_street().is_none()),
                 |ui| match section {
                     "customization" => {
+                        for (key, color) in [
+                            ("roads.edges", &mut appearance.edges),
+                            ("roads.surface", &mut appearance.surface),
+                            ("roads.dividers", &mut appearance.dividers),
+                        ] {
+                            ui.horizontal(|ui| {
+                                let label = ui.label(shell.tr(key, &[]));
+                                ui.color_edit_button_srgb(color).labelled_by(label.id);
+                            });
+                        }
+                        ui.small(shell.tr("roads.colorsHelp", &[]));
+                        ui.separator();
                         let background = self.document.map_background();
                         let mut next = background;
                         use ca_core::map_background::MapBackground;
@@ -204,6 +217,7 @@ impl ControlPanel<'_> {
                 },
             );
         });
+        shell.road_appearance = appearance;
         action
     }
 }

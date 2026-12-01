@@ -59,6 +59,9 @@ fn customization_shows_presets_and_previews_the_current_virtual_time() {
         "Blanco",
         "Color personalizado",
         "Vista previa a la hora virtual",
+        "Color de los bordes",
+        "Color de la superficie",
+        "Color de los separadores de carril",
     ] {
         assert!(
             shapes

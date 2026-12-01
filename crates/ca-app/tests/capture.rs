@@ -12,6 +12,7 @@ fn capture_uses_v1_custom_background_at_snapshot_time() {
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     let image = capture_viewport(
         Snapshot {
+            road_appearance: Default::default(),
             document,
             shift: [0.; 2],
             style: Default::default(),
@@ -103,6 +104,7 @@ fn viewport_capture_rebases_the_camera_and_draws_linked_reference_pixels() {
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     let image = capture_viewport(
         Snapshot {
+            road_appearance: Default::default(),
             document,
             shift: [100., 200.],
             style: Default::default(),
@@ -171,6 +173,7 @@ fn reference_capture_accepts_svg_gif_and_large_png_without_building_upload_restr
         .unwrap();
         let image = capture_viewport(
             Snapshot {
+                road_appearance: Default::default(),
                 document,
                 shift: [0.; 2],
                 style: Default::default(),

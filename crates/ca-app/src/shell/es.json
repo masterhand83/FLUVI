@@ -1,4 +1,13 @@
 {
+  "roads.edges": "Color de los bordes",
+  "roads.surface": "Color de la superficie",
+  "roads.dividers": "Color de los separadores de carril",
+  "roads.colorsHelp": "Se aplica inmediatamente a todas las calles y capturas. Se conserva durante esta sesión.",
+  "roads.resolution": "Resolución de las calles",
+  "roads.resolutionHelp": "Solo gráficos de calles. Se aplica al mapa y las capturas. Se conserva durante esta sesión.",
+  "roads.performance": "Rendimiento (1 px)",
+  "roads.balanced": "Equilibrada (0,5 px)",
+  "roads.quality": "Calidad (0,25 px)",
   "settings.app": "Configuración de la aplicación",
   "fonts.uiDefault": "Oxanium (incluida)",
   "fonts.title": "Fuentes",

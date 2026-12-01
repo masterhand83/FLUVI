@@ -12,6 +12,83 @@ pub struct CellGeometry {
     pub axes: Vec<Vec<[f32; 2]>>,
 }
 
+/// Display paths share physical lane boundaries without changing simulation cells.
+/// `lane` runs from zero (first outer edge) to the physical lane count.
+pub struct RoadPath<'a> {
+    placement: &'a StreetPlacement,
+    centers: &'a [Vec<[f32; 2]>],
+    axes: &'a [Vec<[f32; 2]>],
+}
+
+impl<'a> RoadPath<'a> {
+    pub fn new(
+        placement: &'a StreetPlacement,
+        centers: &'a [Vec<[f32; 2]>],
+        axes: &'a [Vec<[f32; 2]>],
+    ) -> Self {
+        Self {
+            placement,
+            centers,
+            axes,
+        }
+    }
+
+    pub fn boundary(&self, fraction: f32, lane: f32) -> [f32; 2] {
+        let t = fraction.clamp(0., 1.);
+        if let Some(ring) = self.placement.roundabout {
+            let angle = ring.start_angle.to_radians() + std::f64::consts::TAU * f64::from(t);
+            let radius = ring.inner_radius + f64::from(lane);
+            return [
+                (ring.center[0] + radius * angle.cos()) as f32,
+                (ring.center[1] + radius * angle.sin()) as f32,
+            ];
+        }
+        let lanes = self.centers.len();
+        if let Some(curve) = &self.placement.bezier {
+            let (center, axis) = curve.centerline(f64::from(t));
+            let lateral = lane - lanes as f32 * 0.5;
+            return [center[0] - axis[1] * lateral, center[1] + axis[0] * lateral];
+        }
+        let centers = &self.centers[0];
+        let axes = &self.axes[0];
+        let distance = t * centers.len() as f32 - 0.5;
+        let (center, axis) = if distance <= 0. {
+            (
+                std::array::from_fn(|i| centers[0][i] + axes[0][i] * distance),
+                axes[0],
+            )
+        } else if distance >= (centers.len() - 1) as f32 {
+            let last = centers.len() - 1;
+            (
+                std::array::from_fn(|i| {
+                    centers[last][i] + axes[last][i] * (distance - last as f32)
+                }),
+                axes[last],
+            )
+        } else {
+            let index = distance.floor() as usize;
+            let u = distance - index as f32;
+            // Cubic Hermite interpolation retains centers and tangent directions.
+            let point: [f32; 2] = std::array::from_fn(|i| {
+                (2. * u * u * u - 3. * u * u + 1.) * centers[index][i]
+                    + (u * u * u - 2. * u * u + u) * axes[index][i]
+                    + (-2. * u * u * u + 3. * u * u) * centers[index + 1][i]
+                    + (u * u * u - u * u) * axes[index + 1][i]
+            });
+            let tangent: [f32; 2] = std::array::from_fn(|i| {
+                (6. * u * u - 6. * u) * centers[index][i]
+                    + (3. * u * u - 4. * u + 1.) * axes[index][i]
+                    + (-6. * u * u + 6. * u) * centers[index + 1][i]
+                    + (3. * u * u - 2. * u) * axes[index + 1][i]
+            });
+            let norm = tangent[0].hypot(tangent[1]).max(f32::EPSILON);
+            (point, tangent.map(|v| v / norm))
+        };
+        let lateral = lane - 0.5;
+        [center[0] - axis[1] * lateral, center[1] + axis[0] * lateral]
+    }
+}
+
 pub fn initialize_vertices(length: usize) -> Vec<Vertex> {
     let mut indices: Vec<_> = (0..=length / 10)
         .map(|i| (i * 10).min(length - 1))

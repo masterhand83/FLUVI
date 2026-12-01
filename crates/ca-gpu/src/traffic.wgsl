@@ -164,26 +164,24 @@ fn fs_main(in: Vertex) -> @location(0) vec4<f32> {
         return vec4<f32>(0.7,0.8,0.9,1);
     }
     var colour = vec3<f32>(0.085,0.10,0.13);
-    if y < 0.04 || y > 0.96 {
-        colour = select(vec3<f32>(0.35,0.55,0.7),vec3<f32>(0.25,0.7,0.45),tile.street_type==0u);
-        if tile.street_type==2u { colour = vec3<f32>(0.8,0.4,0.3); }
-    }
     let packed = cells[tile.offset];
     let value = packed & 255u;
     if HEAT_MODE && value >= 1u && value <= 6u {
         if abs(x - 0.5) < 0.34 && abs(y - 0.5) < 0.34 {
             colour = in.heat_colour;
         }
+        else { discard; }
         return vec4<f32>(colour, 1);
     }
     if value >= 1u && value <= 6u {
         colour = vehicle_pixel(in.uv, in.appearance, in.heat_colour, tile.direction != 1u, colour);
+        if all(colour == vec3<f32>(0.085,0.10,0.13)) { discard; }
     } else if value!=0u && x>0.1 && x<0.9 && y>0.16 && y<0.84 {
         colour = vehicle_colour(value);
         if value==7u {
             if packed >> 8u != 0u { colour=disruption_colour(packed >> 8u, in.uv); }
             else if abs(x-y)<0.12 { colour=vec3<f32>(0.05); }
         }
-    }
+    } else { discard; }
     return vec4<f32>(colour,1);
 }

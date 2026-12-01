@@ -1675,6 +1675,11 @@ impl eframe::App for App {
                 generation_override: self.transport.generation_override(),
                 excluded_street: map.geometry_preview.as_ref().map(|preview| preview.street),
             };
+            self.commands.roads(
+                self.shell.road_appearance,
+                [map.rect.width(), map.rect.height()]
+                    .map(|v| (v * ctx.pixels_per_point()).round().max(1.) as u32),
+            );
             if let Some(zones) = self
                 .buildings
                 .render_update(self.session.as_ref().expect("session").document())

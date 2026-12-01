@@ -1,4 +1,13 @@
 {
+  "roads.edges": "Edge color",
+  "roads.surface": "Road surface color",
+  "roads.dividers": "Lane divider color",
+  "roads.colorsHelp": "Applies to all roads and captures immediately. Kept for this session.",
+  "roads.resolution": "Road resolution",
+  "roads.resolutionHelp": "Road graphics only. Applies to the map and captures. Kept for this session.",
+  "roads.performance": "Performance (1 px)",
+  "roads.balanced": "Balanced (0.5 px)",
+  "roads.quality": "Quality (0.25 px)",
   "settings.app": "App settings",
   "fonts.uiDefault": "Oxanium (bundled)",
   "fonts.title": "Fonts",

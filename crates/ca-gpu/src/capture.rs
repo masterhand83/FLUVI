@@ -37,6 +37,26 @@ impl Capture {
         style: crate::VehicleStyle,
         images: &[CaptureImage],
     ) -> Result<Self, String> {
+        Self::start_with_appearance(
+            device,
+            queue,
+            scene,
+            plan,
+            style,
+            images,
+            Default::default(),
+        )
+    }
+
+    pub fn start_with_appearance(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &TrafficScene,
+        plan: CapturePlan,
+        style: crate::VehicleStyle,
+        images: &[CaptureImage],
+        appearance: crate::RoadAppearance,
+    ) -> Result<Self, String> {
         if CapturePlan::viewport(plan.view, plan.pixels).is_none()
             || plan
                 .pixels
@@ -45,7 +65,9 @@ impl Capture {
         {
             return Err("Invalid capture dimensions".into());
         }
-        let display = crate::TrafficDisplay::new(device, scene, wgpu::TextureFormat::Rgba8Unorm);
+        let mut display =
+            crate::TrafficDisplay::new(device, scene, wgpu::TextureFormat::Rgba8Unorm);
+        display.update_roads(device, queue, scene, appearance, plan.view, plan.pixels);
         let background = scene
             .document()
             .map_background()

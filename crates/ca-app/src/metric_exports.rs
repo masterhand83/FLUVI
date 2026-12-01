@@ -22,6 +22,7 @@ pub struct Snapshot {
 
 /// Frozen camera and shared GPU handles. Only the export worker uses the handles.
 pub struct Viewport {
+    pub road_appearance: ca_gpu::RoadAppearance,
     pub view: ca_core::camera::WorldView,
     pub pixels: [u32; 2],
     pub shift: [f32; 2],
@@ -34,6 +35,7 @@ impl Viewport {
     pub fn capture(&self, document: &ca_core::map_json::MapDocument) -> Result<Vec<u8>, String> {
         let image = crate::capture::capture_viewport(
             crate::capture::Snapshot {
+                road_appearance: self.road_appearance,
                 document: document.clone(),
                 shift: self.shift,
                 style: self.style,

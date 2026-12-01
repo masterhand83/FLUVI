@@ -46,6 +46,8 @@ pub struct Confirmation {
 
 /// Shared UI service. It owns no simulation state or render resources.
 pub struct Shell {
+    /// Session-only; New/Open do not reset map display preferences.
+    pub road_appearance: ca_gpu::RoadAppearance,
     translator: Translator,
     preferences: Preferences,
     path: Option<PathBuf>,
@@ -74,6 +76,7 @@ impl Shell {
             theme_warning = true;
         }
         let mut shell = Self {
+            road_appearance: Default::default(),
             translator: Translator::new(preferences.language),
             preferences,
             path,

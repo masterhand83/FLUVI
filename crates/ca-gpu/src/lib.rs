@@ -6,8 +6,10 @@ mod buildings;
 pub use background::triangulate as triangulate_polygon;
 pub use buildings::building_zone;
 mod capture;
+mod roads;
 mod traffic;
 pub use capture::{Capture, CaptureImage, CapturePlan, CapturedImage};
+pub use roads::{RoadAppearance, RoadResolution};
 pub use traffic::{TrafficDisplay, TrafficLane, TrafficScene, VehicleStyle};
 
 #[repr(C)]

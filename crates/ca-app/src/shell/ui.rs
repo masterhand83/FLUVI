@@ -223,6 +223,22 @@ impl Shell {
                         egui::CollapsingHeader::new(self.tr("graphics.section", &[]))
                             .default_open(true)
                             .show(ui, |ui| {
+                                egui::ComboBox::from_label(self.tr("roads.resolution", &[]))
+                                    .selected_text(
+                                        self.tr(self.road_appearance.resolution.key(), &[]),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for quality in ca_gpu::RoadResolution::ALL {
+                                            let text = self.tr(quality.key(), &[]);
+                                            ui.selectable_value(
+                                                &mut self.road_appearance.resolution,
+                                                quality,
+                                                text,
+                                            );
+                                        }
+                                    });
+                                ui.small(self.tr("roads.resolutionHelp", &[]));
+                                ui.separator();
                                 ui.strong(self.tr("graphics.exportQuality", &[]));
                                 for quality in crate::graphics::ExportQuality::ALL {
                                     ui.radio_value(
