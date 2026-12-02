@@ -6,6 +6,12 @@ window.FLUVI_FALLBACK_LANGUAGE = "es";
 window.FLUVI_LOCALE_RESOURCES = {
 	"es": {
 		"translation": {
+			"uTurns": {
+				"map": "Retornos: todas las calles compatibles",
+				"selected": "Retornos: calles compatibles seleccionadas",
+				"street": "Permitir retornos",
+				"help": "Solo dos carriles de sentidos opuestos, excepto glorietas y calles devoradoras. Los vehículos retornan en salidas sin conexión de salida y esperan si la celda de destino está ocupada. Una casilla mixta indica valores distintos. Las calles nuevas inician con retornos desactivados."
+			},
 			"bulkStreetEditor": {
 				"title": "Editor de calles en grupo",
 				"count_one": "{{count}} calle seleccionada",
@@ -1840,6 +1846,12 @@ window.FLUVI_LOCALE_RESOURCES = {
 	},
 	"en": {
 		"translation": {
+			"uTurns": {
+				"map": "U-turns: all eligible streets",
+				"selected": "U-turns: selected eligible streets",
+				"street": "Allow U-turns",
+				"help": "Two opposing lanes only, except roundabouts and sink streets. Vehicles turn at exits without an outgoing link and wait if the target cell is occupied. A mixed checkbox means street settings differ. New streets start off."
+			},
 			"bulkStreetEditor": {
 				"title": "Bulk street editor",
 				"count_one": "{{count}} selected street",

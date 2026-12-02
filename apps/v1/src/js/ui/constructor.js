@@ -1991,6 +1991,7 @@ window.editarEdificioSeleccionado = editarEdificioSeleccionado;
 // ==================== ACTUALIZAR SELECTORES ====================
 
 function actualizarSelectorCalles() {
+    window.uTurnControls?.refresh();
     const selectCalle = document.getElementById('selectCalle');
     const selectCalleEditor = document.getElementById('selectCalleEditor');
 
@@ -2420,6 +2421,7 @@ function guardarSimulacionConNombre(nombreSimulacion) {
             carriles: calle.carriles,
             laneDirections: normalizarDireccionesCarriles(calle.laneDirections, calle.carriles),
             laneGenerationEnabled: Array.from({ length: calle.carriles }, (_, lane) => calle.laneGenerationEnabled?.[lane] !== false),
+            uTurnEnabled: calle.uTurnEnabled === true,
             probabilidadSaltoDeCarril: calle.probabilidadSaltoDeCarril,
             // Guardar vértices si existen
             vertices: calle.vertices || [],
@@ -2575,6 +2577,7 @@ function cargarSimulacion(event) {
                     callesPorIndiceGuardado[savedIndex] = calleCreada;
                     calleCreada.laneDirections = normalizarDireccionesCarriles(calleData.laneDirections, calleCreada.carriles);
                     calleCreada.laneGenerationEnabled = Array.from({ length: calleCreada.carriles }, (_, lane) => calleData.laneGenerationEnabled?.[lane] !== false);
+                    calleCreada.uTurnEnabled = calleData.uTurnEnabled === true;
                     if (roundabout) {
                         Object.assign(calleCreada, { geometryType: 'roundabout', innerRadius: calleData.innerRadius,
                             startAngle: calleData.startAngle, tamano: geometry.cells, vertices: [], esCurva: false });
@@ -2650,6 +2653,7 @@ function cargarSimulacion(event) {
                 console.log(`✅ ${window.edificios.length} edificios cargados, selector actualizado y renderizados`);
             }
 
+            window.uTurnControls?.refresh();
             window.lluviaAleatoriaFromJSON?.(datosSimulacion.lluviaAleatoria);
 
             // Restaurar el color de fondo del mapa (mapas antiguos usan Cielo).

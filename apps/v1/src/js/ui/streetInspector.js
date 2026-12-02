@@ -46,6 +46,10 @@
 	if (!button || !inspector) return;
 
 	let selected = null;
+	const uTurnHost = document.createElement('div');
+	inspector.querySelector('.street-inspector-details').after(uTurnHost);
+	window.uTurnControls.attach(uTurnHost, 'toggleUTurnStreet', tr('uTurns.street'),
+		() => selected ? [selected] : []);
 	let focusedField = null;
 	let committing = false;
 	let committingStrength = false;
@@ -190,6 +194,7 @@
 	};
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Rebuilds inspector rows and values from one selected street snapshot.
 	const readModel = (calle) => {
+		window.uTurnControls.refresh();
 		fields.name.value = calle.nombre || "";
 		fields.x.value = calle.x ?? "";
 		fields.y.value = calle.y ?? "";
@@ -375,6 +380,7 @@
 			}
 		}
 		selected = calle || null;
+		window.uTurnControls.refresh();
 		if (!selected) {
 			inspector.hidden = true;
 			return;

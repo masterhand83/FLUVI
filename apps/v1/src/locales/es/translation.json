@@ -1,4 +1,10 @@
 {
+  "uTurns": {
+    "map": "Retornos: todas las calles compatibles",
+    "selected": "Retornos: calles compatibles seleccionadas",
+    "street": "Permitir retornos",
+    "help": "Solo dos carriles de sentidos opuestos, excepto glorietas y calles devoradoras. Los vehículos retornan en salidas sin conexión de salida y esperan si la celda de destino está ocupada. Una casilla mixta indica valores distintos. Las calles nuevas inician con retornos desactivados."
+  },
   "bulkStreetEditor": {
     "title": "Editor de calles en grupo",
     "count_one": "{{count}} calle seleccionada",

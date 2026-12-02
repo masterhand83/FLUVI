@@ -94,7 +94,7 @@ describe('rectangle bulk street editing', () => {
                 expect(await page.evaluate(() => [window.escala, window.offsetX, window.offsetY])).toEqual(view);
                 expect(await page.$eval('#bulkStreetLanes', el => el.value)).toBe('');
                 expect(await page.$eval('#bulkStreetDirections select', el => el.value)).toBe('');
-                expect(await page.$$eval('#bulkStreetInspector input', inputs => inputs.length)).toBe(1);
+                expect(await page.$$eval('#bulkStreetInspector input[type="number"]', inputs => inputs.length)).toBe(1);
                 await page.select('#bulkStreetDirections select', '-1');
                 expect(await page.evaluate(() => window.calles.slice(0, 2).map(s => s.laneDirections))).toEqual([[-1], [-1, -1]]);
                 await page.$eval('#bulkStreetLanes', el => { el.value = '3'; el.dispatchEvent(new Event('change')); });

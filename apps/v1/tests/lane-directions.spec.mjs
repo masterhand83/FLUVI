@@ -25,6 +25,7 @@ function simulation() {
         window.getLaneDirection = getLaneDirection;
         window.getLaneEntryCell = getLaneEntryCell;
         window.getLaneExitCell = getLaneExitCell;
+        window.isUTurnEligible = isUTurnEligible;
         window.effectiveSourceCell = effectiveSourceCell;
         window.isConnectionDirectionCompatible = isConnectionDirectionCompatible;
         window.crearConexionLineal = crearConexionLineal;
@@ -163,5 +164,168 @@ describe('physical lane directions in the v1 simulation', () => {
         ]);
         expect(explicit[0].posOrigen).toBe(0);
         expect(w.isConnectionDirectionCompatible(explicit[0])).toBe(true);
+    });
+});
+
+describe('optional dead-end U-turns', () => {
+    function setup(directions = [1, -1], length = 5, type = 'conexion') {
+        const sim = simulation();
+        const street = sim.road(type, 2, length);
+        street.laneDirections = directions;
+        return { ...sim, street };
+    }
+
+    it('starts off and retains the legacy boundary behavior', () => {
+        const { w, street } = setup();
+        expect(street.uTurnEnabled).toBe(false);
+        street.arreglo[0][4] = 3;
+        w.actualizarCalle(street);
+        expect(Array.from(street.arreglo[1])).toEqual([0, 0, 0, 0, 0]);
+        expect(street.arreglo[0][4]).toBe(0);
+    });
+
+    for (const directions of [[1, -1], [-1, 1]]) {
+        it(`turns at both ends once per update with directions ${directions}`, () => {
+            const { w, street } = setup(directions);
+            street.uTurnEnabled = true;
+            const exits = directions.map(direction => direction === 1 ? 4 : 0);
+            street.arreglo[0][exits[0]] = 3;
+            street.arreglo[1][exits[1]] = 5;
+            w.actualizarCalle(street);
+            expect(street.arreglo[0][exits[0]]).toBe(0);
+            expect(street.arreglo[1][exits[1]]).toBe(0);
+            expect(street.arreglo[1][exits[0]]).toBe(3);
+            expect(street.arreglo[0][exits[1]]).toBe(5);
+            w.actualizarCalle(street);
+            expect(street.arreglo[1][exits[0] - directions[0]]).toBe(3);
+            expect(street.arreglo[0][exits[1] - directions[1]]).toBe(5);
+        });
+    }
+
+    for (const occupied of [2, 7, 8]) {
+        it(`waits without overwriting occupied target ${occupied}`, () => {
+            const { w, street } = setup();
+            street.uTurnEnabled = true;
+            street.arreglo[0][4] = 6;
+            street.arreglo[1][4] = occupied;
+            w.actualizarCalle(street);
+            expect(street.arreglo[0][4]).toBe(6);
+            if (occupied === 2) {
+                expect(street.arreglo[1][3]).toBe(2);
+                w.actualizarCalle(street);
+                expect(street.arreglo[1][4]).toBe(6);
+                expect(street.arreglo[0][4]).toBe(0);
+            } else {
+                expect(street.arreglo[1][4]).toBe(occupied);
+            }
+        });
+    }
+
+    it('does not lose the vehicle queued behind a turning vehicle', () => {
+        const { w, street } = setup();
+        street.uTurnEnabled = true;
+        street.arreglo[0] = [0, 0, 0, 2, 6];
+        w.actualizarCalle(street);
+        expect(Array.from(street.arreglo[0])).toEqual([0, 0, 0, 2, 0]);
+        expect(Array.from(street.arreglo[1])).toEqual([0, 0, 0, 0, 6]);
+    });
+
+    it('never treats blockers or parking markers as turning vehicles', () => {
+        for (const value of [7, 8]) {
+            const { w, street } = setup();
+            street.uTurnEnabled = true;
+            street.arreglo[0][4] = value;
+            w.actualizarCalle(street);
+            expect(street.arreglo[0][4]).toBe(value);
+            expect(street.arreglo[1][4]).toBe(0);
+        }
+    });
+
+    it('does not bypass any configured exit link, including probability zero', () => {
+        for (const linkType of ['lineal', 'incorporacion', 'probabilistica']) {
+            const { w, street, road } = setup();
+            street.uTurnEnabled = true;
+            const link = new w.ConexionCA(street, road(), 0, 0, -1, 0, 0, linkType);
+            street.conexionesSalida[0].push(link);
+            street.arreglo[0][4] = 4;
+            w.actualizarCalle(street);
+            expect(street.arreglo[1][4]).toBe(0);
+        }
+    });
+
+    it('allows a turn when links are elsewhere on the street', () => {
+        const { w, street, road } = setup();
+        street.uTurnEnabled = true;
+        street.conexionesSalida[0].push(new w.ConexionCA(street, road(), 0, 0, 2, 0));
+        street.arreglo[0][4] = 4;
+        w.actualizarCalle(street);
+        expect(street.arreglo[1][4]).toBe(4);
+    });
+
+    it('blocks only the linked exit, even when its saved mapping is incompatible', () => {
+        const { w, street, road } = setup();
+        street.uTurnEnabled = true;
+        const target = road();
+        target.laneDirections = [-1]; // Cell 0 is the wrong entry for this saved link.
+        street.conexionesSalida[0].push(new w.ConexionCA(street, target, 0, 0, -1, 0));
+        street.arreglo[0][4] = 2;
+        street.arreglo[1][0] = 6;
+        w.actualizarCalle(street);
+        expect(street.arreglo[1][4]).toBe(0);
+        expect(street.arreglo[0][0]).toBe(6);
+    });
+
+    it('excludes same-direction lanes, short streets, roundabouts and sinks', () => {
+        const { w, street } = setup();
+        expect(w.isUTurnEligible(street)).toBe(true);
+        for (const changes of [
+            { laneDirections: [1, 1] }, { carriles: 1 }, { carriles: 3 },
+            { tamano: 1 }, { geometryType: 'roundabout' }, { tipo: 'devorador' },
+        ]) expect(w.isUTurnEligible({ ...street, ...changes })).toBe(false);
+    });
+
+    it('conserves each vehicle type over repeated turns on short and curved streets', () => {
+        for (const length of [2, 3, 10]) {
+            const { w, street } = setup([1, -1], length);
+            street.uTurnEnabled = true;
+            street.esCurva = true; // Simulation uses physical indexes for all open geometries.
+            street.arreglo[0][0] = 2;
+            street.arreglo[1][length - 1] = 6;
+            for (let tick = 0; tick < 80; tick++) {
+                w.cambioCarril(street);
+                w.actualizarCalle(street);
+                expect(street.arreglo.flat().filter(value => value > 0).sort()).toEqual([2, 6]);
+            }
+        }
+    });
+
+    it('reserves turned vehicles against parking and generation until the next tick', () => {
+        const { w, street } = setup([1, -1], 5, 'generador');
+        street.uTurnEnabled = true;
+        street.probabilidadGeneracion = 1;
+        street.arreglo[0][4] = 3;
+        street.conexionesEstacionamiento = new Map([
+            ['1-4', { tipo: 'entrada', edificio: { esEstacionamiento: true } }],
+        ]);
+        let absorbed = 0;
+        w.procesarEntradaVehiculo = () => { absorbed++; return true; };
+        w.actualizarCalle(street);
+        expect(absorbed).toBe(0);
+        expect(street.arreglo[1][4]).toBe(3);
+        w.generarCelulas(street);
+        expect(street.arreglo[1][4]).toBe(3);
+        w.actualizarCalle(street);
+        expect(absorbed).toBe(1);
+        expect(street.arreglo[1].every(value => value === 0)).toBe(true);
+    });
+
+    it('conserves a queue containing every vehicle type through repeated updates', () => {
+        const { w, street } = setup([1, -1], 6);
+        street.uTurnEnabled = true;
+        street.arreglo = [[1, 2, 0, 3, 0, 0], [0, 0, 4, 0, 5, 6]];
+        for (let tick = 0; tick < 100; tick++) {
+            w.actualizarCalle(street);
+            expect(street.arreglo.flat().filter(value => value > 0).sort()).toEqual([1, 2, 3, 4, 5, 6]);
+        }
     });
 });

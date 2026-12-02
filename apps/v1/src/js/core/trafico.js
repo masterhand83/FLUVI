@@ -145,6 +145,7 @@ window.obtenerCoordenadasGlobalesCelda = obtenerCoordenadasGlobalesCelda;
 window.getLaneDirection = getLaneDirection;
 window.getLaneEntryCell = getLaneEntryCell;
 window.getLaneExitCell = getLaneExitCell;
+window.isUTurnEligible = isUTurnEligible;
 window.effectiveSourceCell = effectiveSourceCell;
 window.isConnectionDirectionCompatible = isConnectionDirectionCompatible;
 window.modoSeleccion = "configuracion"; // Para diferenciar entre "configuracion" y "constructor"
@@ -674,6 +675,7 @@ function crearCalle(nombre, tamano, tipo, x, y, angulo, probabilidadGeneracion, 
         // Physical lane order and cell indexes never change when a lane reverses.
         laneDirections: new Array(carriles).fill(1),
         laneGenerationEnabled: new Array(carriles).fill(true),
+        uTurnEnabled: false,
         probabilidadSaltoDeCarril: probabilidadSaltoDeCarril,
         // NUEVAS PROPIEDADES PARA CURVAS
         vertices: [],  // Array de vértices para crear curvas
@@ -717,6 +719,42 @@ function getLaneEntryCell(street, lane) {
 
 function getLaneExitCell(street, lane) {
     return getLaneDirection(street, lane) === 1 ? street.tamano - 1 : 0;
+}
+
+function isUTurnEligible(street) {
+    return Boolean(street && street.carriles === 2 && street.tamano >= 2 &&
+        street.geometryType !== 'roundabout' && street.tipo !== TIPOS.DEVORADOR &&
+        getLaneDirection(street, 0) !== getLaneDirection(street, 1));
+}
+
+// Reserve both ends before CA/parking so a turn is one movement, not a
+// lane change followed by another advance. Blocked turns keep their source.
+function prepararRetornos(calle) {
+    if (calle.uTurnEnabled !== true || !isUTurnEligible(calle)) return [];
+    const turns = [];
+    for (let lane = 0; lane < 2; lane++) {
+        const exit = getLaneExitCell(calle, lane);
+        const targetLane = 1 - lane;
+        const entry = getLaneEntryCell(calle, targetLane);
+        // Even an incompatible or unsuccessful probabilistic link owns its exit.
+        if (calle.conexionesSalida[lane].some(link => effectiveSourceCell(link) === exit)) continue;
+        const vehicle = calle.arreglo[lane][exit];
+        if (vehicle < 1 || vehicle > 6) continue;
+        turns.push({ lane, exit, targetLane, entry, vehicle,
+            canTurn: !calle.celulasEsperando[lane][exit] &&
+                !calle.celulasEsperando[targetLane][entry] &&
+                calle.arreglo[targetLane][entry] === 0 });
+    }
+    for (const turn of turns) {
+        const { lane, exit, targetLane, entry, vehicle, canTurn } = turn;
+        calle.celulasEsperando[lane][exit] = true;
+        if (!canTurn) continue;
+        // Keep the source occupied in the CA snapshot: its upstream neighbor
+        // must not disappear into a reserved, newly emptied exit.
+        calle.arreglo[targetLane][entry] = vehicle;
+        calle.celulasEsperando[targetLane][entry] = true;
+    }
+    return turns.filter(turn => turn.canTurn);
 }
 
 // -1 is always the physical last cell, even for a reverse lane.
@@ -1042,6 +1080,7 @@ function actualizarCalle(calle, calleIndex) {
         actualizarGlorieta(calle);
         return;
     }
+    const retornos = prepararRetornos(calle);
     const nuevaCalle = [];
     for (let c = 0; c < calle.carriles; c++) {
         nuevaCalle.push([...calle.arreglo[c]]);
@@ -1153,6 +1192,7 @@ function actualizarCalle(calle, calleIndex) {
         }
     }
 
+    for (const { lane, exit } of retornos) nuevaCalle[lane][exit] = 0;
     calle.arreglo = nuevaCalle;
 
     // Limpiar flags de espera

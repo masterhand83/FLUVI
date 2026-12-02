@@ -1,4 +1,4 @@
-/* Shared Canvas/Pixi Shift-drag selection; only lane count and directions are editable. */
+/* Shared Canvas/Pixi Shift-drag selection and bulk street settings. */
 (() => {
 	const canvas = () => document.getElementById('simuladorCanvas');
 	const panel = document.createElement('aside');
@@ -34,6 +34,10 @@
 	panel.append(header, label, directions, error);
 	canvas()?.parentElement.append(panel);
 	let selected = [], gesture = null, suppressClick = false;
+	const uTurnHost = document.createElement('div');
+	panel.insertBefore(uTurnHost, error);
+	window.uTurnControls.attach(uTurnHost, 'toggleUTurnSelected', tr('uTurns.selected'),
+		() => selected);
 	let highlights = [];
 	const rectangle = document.createElement('div');
 	rectangle.id = 'streetSelectionRectangle';
@@ -76,6 +80,7 @@
 	}
 	function clear() {
 		selected = [];
+		window.uTurnControls.refresh();
 		gesture = null;
 		suppressClick = false;
 		panel.hidden = rectangle.hidden = true;
@@ -83,6 +88,7 @@
 		highlights = [];
 	}
 	function read() {
+		window.uTurnControls.refresh();
 		heading.textContent = tr('bulkStreetEditor.count', { count: selected.length });
 		lanes.value = selected.every(s => s.carriles === selected[0].carriles) ? selected[0].carriles : '';
 		lanes.placeholder = tr('bulkStreetEditor.mixed');

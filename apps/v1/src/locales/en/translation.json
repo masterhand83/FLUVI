@@ -1,4 +1,10 @@
 {
+  "uTurns": {
+    "map": "U-turns: all eligible streets",
+    "selected": "U-turns: selected eligible streets",
+    "street": "Allow U-turns",
+    "help": "Two opposing lanes only, except roundabouts and sink streets. Vehicles turn at exits without an outgoing link and wait if the target cell is occupied. A mixed checkbox means street settings differ. New streets start off."
+  },
   "bulkStreetEditor": {
     "title": "Bulk street editor",
     "count_one": "{{count}} selected street",

@@ -587,6 +587,9 @@ body {
 .street-inspector input, .street-inspector select { width: 100%; min-width: 0; padding: 2px 4px; border: 1px solid #ced4da; border-radius: 4px; color: inherit; background: transparent; font-size: 0.82rem; }
 .street-inspector-error { margin-top: 6px; color: #b02a37; font-size: 0.75rem; }
 .street-inspector-error:empty { display: none; }
+.u-turn-controls { margin-top: 8px; }
+.u-turn-controls small { display: block; font-size: .75rem; }
+.street-inspector .u-turn-controls input[type="checkbox"] { width: 1em; padding: 0; flex-shrink: 0; }
 .building-inspector-parking > label { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
 .building-inspector-parking input[type="checkbox"] { width: auto; }
 .building-inspector-parking small { display: block; font-size: .7rem; }
