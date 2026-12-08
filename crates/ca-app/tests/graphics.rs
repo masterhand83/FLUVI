@@ -118,8 +118,10 @@ fn advanced_settings_has_graphics_controls_that_save_the_selected_quality() {
             })
             .unwrap_or_else(|| panic!("missing {label}"))
     };
-    let gap = text_rect("Configuración").top() - text_rect("Personalización").bottom();
-    assert!((0.0..30.0).contains(&gap), "unused section space: {gap}");
+    let gap = text_rect("Sobre FLUVI").top() - text_rect("Personalización").bottom();
+    assert!((0.0..48.0).contains(&gap), "unused section space: {gap}");
+    assert!(text_rect("Activador de Celdas").bottom() > 720.);
+    assert!(text_rect("Configuración avanzada").bottom() < 800.);
     click_label(&ctx, &mut shell, "Configuración avanzada");
     let frame = shell_frame(&ctx, &mut shell, vec![]);
     for label in [

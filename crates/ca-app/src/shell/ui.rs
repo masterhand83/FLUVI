@@ -4,6 +4,57 @@ use eframe::egui;
 use std::time::Duration;
 
 impl Shell {
+    pub fn sidebar_toggle(&mut self, ui: &mut egui::Ui) {
+        let visible = self.preferences().sidebar_visible;
+        let label = self.tr(
+            if visible {
+                "sidebar.sidebarToggle.hide"
+            } else {
+                "sidebar.sidebarToggle.show"
+            },
+            &[],
+        );
+        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::ALT, egui::Key::B);
+        let response = ui.add_sized(
+            [32., 26.],
+            egui::Button::image(Icon::Sidebar.image(ui.ctx()))
+                .image_tint_follows_text_color(true)
+                .selected(visible),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), visible, &label)
+        });
+        let response =
+            response.on_hover_text(format!("{label} ({})", ui.ctx().format_shortcut(&shortcut)));
+        let shortcut_pressed = ui.input_mut(|input| {
+            let mut pressed = false;
+            input.events.retain(|event| {
+                if let egui::Event::Key {
+                    key: egui::Key::B,
+                    pressed: true,
+                    repeat,
+                    modifiers: egui::Modifiers::ALT,
+                    ..
+                } = event
+                {
+                    pressed |= !repeat;
+                    false
+                } else {
+                    true
+                }
+            });
+            pressed
+        });
+        if response.clicked() || shortcut_pressed {
+            let mut prefs = self.preferences().clone();
+            prefs.sidebar_visible = !visible;
+            let _ = self.set_preferences(prefs);
+            if shortcut_pressed && visible {
+                response.request_focus();
+            }
+        }
+    }
+
     pub fn sidebar(&mut self, ctx: &egui::Context) {
         self.sidebar_with(ctx, |_, _, _| {});
     }
@@ -19,30 +70,42 @@ impl Shell {
         let mut prefs = self.preferences().clone();
         if prefs.sidebar_visible {
             egui::SidePanel::left("shell-sidebar")
-                .default_width(270.0)
+                .default_width(288.0)
                 .width_range(230.0..=400.0)
                 .show(ctx, |ui| {
+                    egui::TopBottomPanel::bottom("shell-sidebar-settings")
+                        .default_height(72.)
+                        .frame(egui::Frame::NONE)
+                        .show_separator_line(false)
+                        .show_inside(ui, |ui| {
+                            ui.separator();
+                            icons::checkbox(
+                                ui,
+                                Icon::CellDetection,
+                                &mut prefs.cell_detection,
+                                self.tr("settings.cellDetection.label", &[]),
+                            );
+                            if ui.button(self.tr("graphics.advanced", &[])).clicked() {
+                                self.advanced_settings = true;
+                            }
+                        });
                     ui.heading(self.tr("sidebar.title", &[]));
-                    if ui
-                        .button(self.tr("sidebar.sidebarToggle.hide", &[]))
-                        .clicked()
-                    {
-                        prefs.sidebar_visible = false;
-                    }
+                    ui.add_space(8.);
+                    // Saved preferences use the original section indices.
                     let sections = [
-                        "about",
-                        "tools",
-                        "constructor",
-                        "streetSettings",
-                        "scenarios",
-                        "metrics",
-                        "customization",
+                        (1, "tools"),
+                        (2, "constructor"),
+                        (3, "streetSettings"),
+                        (4, "scenarios"),
+                        (5, "metrics"),
+                        (6, "customization"),
+                        (0, "about"),
                     ];
                     egui::ScrollArea::vertical()
-                        .auto_shrink([false, true])
-                        .max_height((ui.available_height() - 125.0).max(60.0))
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            for (index, section) in sections.iter().enumerate() {
+                            ui.spacing_mut().item_spacing.y = 6.;
+                            for (index, section) in sections {
                                 let title = self.tr(&format!("sidebar.heading.{section}"), &[]);
                                 if icons::section_button(
                                     ui,
@@ -56,7 +119,7 @@ impl Shell {
                                 }
                                 if prefs.panels_open[index] {
                                     let mut body = egui::Frame::new()
-                                        .inner_margin(egui::Margin::symmetric(12, 12))
+                                        .inner_margin(egui::Margin::symmetric(12, 6))
                                         .begin(ui);
                                     {
                                         let ui = &mut body.content_ui;
@@ -90,27 +153,7 @@ impl Shell {
                                 }
                             }
                         });
-                    ui.add(egui::Separator::default().spacing(2.));
-                    icons::heading(ui, Icon::Settings, self.tr("sidebar.heading.settings", &[]));
-                    icons::checkbox(
-                        ui,
-                        Icon::CellDetection,
-                        &mut prefs.cell_detection,
-                        self.tr("settings.cellDetection.label", &[]),
-                    );
-                    if ui.button(self.tr("graphics.advanced", &[])).clicked() {
-                        self.advanced_settings = true;
-                    }
                 });
-        } else {
-            egui::TopBottomPanel::top("shell-show-sidebar").show(ctx, |ui| {
-                if ui
-                    .button(self.tr("sidebar.sidebarToggle.show", &[]))
-                    .clicked()
-                {
-                    prefs.sidebar_visible = true;
-                }
-            });
         }
         if prefs != *self.preferences() {
             // The API reports a failed save with a localized error toast.

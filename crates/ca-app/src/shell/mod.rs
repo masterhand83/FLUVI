@@ -291,6 +291,10 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
+                shell.apply_theme(ctx);
+                eframe::egui::TopBottomPanel::top("controls").show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| shell.sidebar_toggle(ui));
+                });
                 shell.sidebar(ctx);
                 shell.overlays(ctx);
             },
@@ -342,6 +346,7 @@ mod tests {
             for guide in [false, true] {
                 let mut shell = Shell::load(None);
                 shell.translator = Translator::new(language);
+                shell.preferences.panels_open = [true, false, false, false, false, false, false];
                 let original = shell.preferences().clone();
                 let ctx = eframe::egui::Context::default();
                 frame(&mut shell, &ctx, vec![]);
@@ -383,14 +388,34 @@ mod tests {
         let section = text_rect(&output, "Constructor de Mapas").unwrap();
         click(&mut shell, &ctx, section);
         assert!(Shell::load(Some(path.clone())).preferences().panels_open[2]);
-        let output = frame(&mut shell, &ctx, vec![]);
-        let hide = text_rect(&output, "Ocultar panel de control").unwrap();
-        click(&mut shell, &ctx, hide);
+        // The toggle is the first control in the existing toolbar.
+        click(
+            &mut shell,
+            &ctx,
+            eframe::egui::Rect::from_center_size(
+                eframe::egui::pos2(24., 21.),
+                eframe::egui::Vec2::ZERO,
+            ),
+        );
         assert!(
             !Shell::load(Some(path.clone()))
                 .preferences()
                 .sidebar_visible
         );
+        use eframe::egui::{Event, Key, Modifiers};
+        let shortcut = |repeat| Event::Key {
+            key: Key::B,
+            physical_key: Some(Key::B),
+            pressed: true,
+            repeat,
+            modifiers: Modifiers::ALT,
+        };
+        frame(&mut shell, &ctx, vec![shortcut(false)]);
+        frame(&mut shell, &ctx, vec![shortcut(true)]);
+        let saved = Shell::load(Some(path.clone()));
+        assert!(saved.preferences().sidebar_visible);
+        assert!(saved.preferences().panels_open[1]);
+        assert!(saved.preferences().panels_open[2]);
         let answer = shell.confirm("Eliminar", "<b>mapa</b>");
         frame(&mut shell, &ctx, vec![]);
         let output = frame(&mut shell, &ctx, vec![]);

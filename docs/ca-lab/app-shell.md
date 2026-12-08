@@ -25,6 +25,10 @@ Parameter expansion does not interpret placeholders inside parameter values.
 
 ## Preferences
 
+Use the first button in the transport bar or press Alt+B to show or hide the
+control panel. Each section opens independently. Cell detection and Advanced
+settings stay below the scrollable list.
+
 The JSON file is `fluvi/preferences.json` below:
 
 - Linux: absolute `$XDG_CONFIG_HOME`, or `$HOME/.config`.
@@ -32,10 +36,11 @@ The JSON file is `fluvi/preferences.json` below:
 - Windows: `%APPDATA%`.
 
 Fields are `language` (`es` or `en`), `sidebar_visible`, `panels_open`
-(seven booleans in sidebar order), `cell_detection`, `dark_mode`, `theme`,
+(seven booleans in saved order: About, Tools, Map Constructor, Street Settings,
+Scenarios, Metrics, Customization), `cell_detection`, `dark_mode`, `theme`,
 `ui_font`, `label_font`, and
 `export_quality` (`performance`, `balance`, `quality`, or `ultraquality`).
-Defaults are Spanish, visible sidebar, only About open, cell detection off,
+Defaults are Spanish, visible sidebar, only Tools open, cell detection off,
 light mode, bundled fonts, and Balance export quality. Missing values use defaults. Invalid fields use defaults
 independently and produce a warning. Invalid JSON uses all defaults and warns.
 A missing file is a normal first start. Saves write a neighboring temporary

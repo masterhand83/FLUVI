@@ -604,6 +604,8 @@ impl App {
     fn controls(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("controls").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
+                self.shell.sidebar_toggle(ui);
+                ui.separator();
                 ui.add_enabled_ui(
                     self.smoke_frames.is_none()
                         && self

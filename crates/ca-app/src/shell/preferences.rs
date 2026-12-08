@@ -24,7 +24,7 @@ impl Default for Preferences {
         Self {
             language: Language::Spanish,
             sidebar_visible: true,
-            panels_open: [true, false, false, false, false, false, false],
+            panels_open: [false, true, false, false, false, false, false],
             cell_detection: false,
             dark_mode: false,
             theme: "default".into(),

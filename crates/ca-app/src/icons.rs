@@ -18,10 +18,11 @@ pub enum Icon {
     Guide,
     CellDetection,
     DarkMode,
+    Sidebar,
 }
 
 impl Icon {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Expand,
         Self::Collapse,
         Self::About,
@@ -36,6 +37,7 @@ impl Icon {
         Self::Guide,
         Self::CellDetection,
         Self::DarkMode,
+        Self::Sidebar,
     ];
 
     fn data(self) -> icondata_core::Icon {
@@ -55,6 +57,7 @@ impl Icon {
             Self::Guide => RiBookReadDocumentLine,
             Self::CellDetection => RiGridDesignLine,
             Self::DarkMode => RiMoonWeatherLine,
+            Self::Sidebar => RiSideBarSystemLine,
         }
     }
 
@@ -141,53 +144,62 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, text: impl Into<egui::WidgetText>) 
 pub fn section_button(ui: &mut egui::Ui, icon: Icon, open: bool, text: String) -> egui::Response {
     let arrow = if open { Icon::Collapse } else { Icon::Expand };
     ui.scope(|ui| {
-        let accent = ui.visuals().hyperlink_color;
-        // Keep the default dark accent bright for links, but mute large headers.
-        let accent = if ui.visuals().dark_mode && accent == egui::Visuals::dark().hyperlink_color {
-            egui::Color32::from_rgb(53, 80, 110)
-        } else {
-            accent
-        };
-        // Pale custom-theme accents need dark text; blue headers use white.
-        let foreground = if accent.intensity() > 0.6 {
-            egui::Color32::BLACK
-        } else {
-            egui::Color32::WHITE
-        };
         let visuals = ui.visuals_mut();
-        for (widget, fill) in [
-            (&mut visuals.widgets.inactive, accent),
+        let accent = visuals.hyperlink_color;
+        let base = visuals.widgets.inactive.bg_fill;
+        let fill = if open {
+            base.lerp_to_gamma(accent, 0.17)
+        } else {
+            base
+        };
+        let foreground = visuals.text_color();
+        let border = if open {
+            accent
+        } else {
+            visuals.widgets.noninteractive.bg_stroke.color
+        };
+        for (widget, background, edge) in [
+            (&mut visuals.widgets.inactive, fill, border),
             (
                 &mut visuals.widgets.hovered,
-                accent.lerp_to_gamma(egui::Color32::WHITE, 0.08),
+                fill.lerp_to_gamma(accent, 0.12),
+                accent,
             ),
             (
                 &mut visuals.widgets.active,
-                accent.lerp_to_gamma(egui::Color32::BLACK, 0.08),
+                fill.lerp_to_gamma(accent, 0.24),
+                accent,
             ),
         ] {
-            widget.bg_fill = fill;
-            widget.weak_bg_fill = fill;
+            widget.bg_fill = background;
+            widget.weak_bg_fill = background;
             widget.fg_stroke.color = foreground;
-            widget.bg_stroke = egui::Stroke::NONE;
+            widget.bg_stroke = egui::Stroke::new(1_f32, edge);
         }
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1_f32, foreground);
-        visuals.widgets.active.bg_stroke = egui::Stroke::new(1_f32, foreground);
-        ui.spacing_mut().button_padding = egui::vec2(12., 10.);
-        ui.add_sized(
+        ui.spacing_mut().button_padding = egui::vec2(10., 8.);
+        let response = ui.add_sized(
             [ui.available_width(), 44.],
             egui::Button::new((
-                arrow.image(ui.ctx()),
                 icon.image(ui.ctx()),
-                egui::RichText::new(text)
+                egui::RichText::new(&text)
                     .font(crate::shell::section_font(ui.ctx()))
                     .color(foreground),
                 egui::Atom::grow(),
+                arrow.image(ui.ctx()),
             ))
-            .corner_radius(0)
+            .corner_radius(6)
             .image_tint_follows_text_color(true)
             .wrap(),
-        )
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::CollapsingHeader,
+                ui.is_enabled(),
+                open,
+                &text,
+            )
+        });
+        response
     })
     .inner
 }
