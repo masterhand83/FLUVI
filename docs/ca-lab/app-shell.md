@@ -162,18 +162,16 @@ checks rendered sidebar/help text in both languages. `cargo test -p ca-app
 
 ## Full information and guide
 
-About → View Full Information and View Full Guide open scrollable offline
-dialogs in the session language. Close, Escape, or a backdrop click dismisses
-them. The close button stays outside the scrolling content.
+About → View Full Information and View Full Guide open offline dialogs in the
+session language. Select a topic in the index to change the scrollable article.
+In a narrow window, use the topic menu above the article. Close, Escape, or a
+backdrop click dismisses the dialog. The Close button stays outside the article.
+The FLUVI 2 maintainer credit and GitHub link appear in Full Information.
 
-`shell/help.rs` renders the embedded `shell/help/{es,en}.json` documents.
-Run `python3 scripts/extract-v1-help.py` to copy both modal bodies from
-`apps/v1/index.html`, using the v1 translation catalogs. The copy retains the
-sections, Rule 184 table, JSON example, and credits. Emoji decorations are
-removed so the text needs no system emoji font.
-
-This is a copy of the v1 text, not a revised v2 manual. References to browser
-libraries, old editing controls, and browser processing times remain as in v1.
+`shell/help/guide-{es,en}.json` contains the native guide. `shell/help.rs` uses
+the generated `shell/help/{es,en}.json` snapshot for the original project
+overview, Rule 184 table, v1 JSON example, and original credits. Run
+`python3 scripts/extract-v1-help.py` to refresh that snapshot from the v1 source.
 Focused checks: `cargo test -p ca-app --lib shell::` and
 `python3 -m unittest discover -s scripts -p test_extract_v1_help.py`.
 

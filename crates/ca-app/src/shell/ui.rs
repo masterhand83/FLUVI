@@ -1,3 +1,4 @@
+use super::help::{HelpDialog, HelpPage};
 use super::{Language, Shell};
 use crate::icons::{self, Icon};
 use eframe::egui;
@@ -125,25 +126,7 @@ impl Shell {
                                         let ui = &mut body.content_ui;
                                         ui.spacing_mut().item_spacing.y = 8.;
                                         if index == 0 {
-                                            ui.label(self.tr("about.projectDescription", &[]));
-                                            if icons::button(
-                                                ui,
-                                                Icon::Information,
-                                                self.tr("about.aboutButton", &[]),
-                                            )
-                                            .clicked()
-                                            {
-                                                self.help = Some(false);
-                                            }
-                                            if icons::button(
-                                                ui,
-                                                Icon::Guide,
-                                                self.tr("about.guideButton", &[]),
-                                            )
-                                            .clicked()
-                                            {
-                                                self.help = Some(true);
-                                            }
+                                            self.about_ui(ui);
                                         }
                                         section_ui(section, ui, self);
                                     }
@@ -160,6 +143,25 @@ impl Shell {
             let _ = self.set_preferences(prefs);
         }
         self.apply_theme(ctx);
+    }
+
+    fn about_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new(self.tr("about.projectDescription", &[])).weak());
+        for (page, icon, label) in [
+            (
+                HelpPage::Information,
+                Icon::Information,
+                "about.aboutButton",
+            ),
+            (HelpPage::Guide, Icon::Guide, "about.guideButton"),
+        ] {
+            let button = egui::Button::image_and_text(icon.image(ui.ctx()), self.tr(label, &[]))
+                .image_tint_follows_text_color(true)
+                .wrap();
+            if ui.add_sized([ui.available_width(), 28.0], button).clicked() {
+                self.help = Some(HelpDialog::new(page));
+            }
+        }
     }
 
     /// Apply saved visuals before the first widget of a frame.
@@ -301,18 +303,10 @@ impl Shell {
             if close || modal.should_close() {
                 self.advanced_settings = false;
             }
-        } else if let Some(instructions) = self.help {
-            let mut close = false;
-            let modal = egui::Modal::new("shell-help".into()).show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 48.0).clamp(120.0, 760.0));
-                self.help_ui(ui, instructions);
-                if ui.button(self.tr("common.close", &[])).clicked() {
-                    close = true;
-                }
-            });
-            if close || modal.should_close() {
-                self.help = None;
-            }
+        } else if let Some(mut help) = self.help.take()
+            && !help.show(ctx, self.translator())
+        {
+            self.help = Some(help);
         }
     }
 

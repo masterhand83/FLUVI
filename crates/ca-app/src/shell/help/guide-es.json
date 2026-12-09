@@ -1,0 +1,43 @@
+[
+  {
+    "title": "Ejecuta una simulación",
+    "intro": "Empieza con un mapa abierto.",
+    "steps": [
+      "Arrastra el mapa para desplazarlo. Usa la rueda del ratón para acercar o alejar el mapa alrededor del puntero. Haz clic en el minimapa para ir a otra zona.",
+      "Haz clic en una celda vial para añadir o quitar un vehículo. Mantén Ctrl y haz clic en una calle para seleccionarla sin editar la celda.",
+      "Usa Pausar para detener el tráfico. Avanza un paso con la simulación en pausa. El reloj del escenario avanza dos segundos por paso.",
+      "Selecciona Reanudar para continuar. Ajusta la velocidad para cambiar la frecuencia de actualización. El relleno aleatorio añade vehículos a las celdas disponibles; Limpiar elimina los vehículos."
+    ]
+  },
+  {
+    "title": "Construye una red vial",
+    "intro": "Pon la simulación en pausa antes de editar el mapa.",
+    "steps": [
+      "En Herramientas, selecciona Dibujar Calle y arrastra en un espacio vacío. Para dibujar una glorieta, selecciona la herramienta correspondiente y arrastra desde el centro para fijar el radio interior.",
+      "Mantén Ctrl y haz clic en una calle. Usa su inspector para ajustar los sentidos y la generación de vehículos. Arrastra los controles del mapa para ajustar la geometría. Para curvar una calle recta, conviértela a Bézier y arrastra los puntos de control.",
+      "En Herramientas, selecciona Crear conexión. Elige las calles de origen y destino, verifica los carriles y guarda. Usa conexiones lineales entre dos carriles, de incorporación para combinar carriles, y probabilísticas para rutas con distintas probabilidades.",
+      "Usa las herramientas de edificios para dibujar rectángulos o polígonos. Para usar un plano de referencia, abre Imagen de referencia en el Constructor de Mapas y selecciona un archivo local o introduce la URL de una imagen.",
+      "Usa Guardar Mapa o Abrir Mapa en el Constructor de Mapas para escribir o leer un mapa JSON. Guarda el mapa antes de crear uno nuevo."
+    ]
+  },
+  {
+    "title": "Configura un escenario",
+    "intro": "Define la hora del escenario y las condiciones del tráfico.",
+    "steps": [
+      "En Herramientas, ajusta la fecha y hora del escenario. Al aplicar una nueva hora se eliminan los vehículos y se reinician las métricas.",
+      "Usa los perfiles horarios para ajustar la demanda por día y hora. Los multiplicadores van de 0 a 3. El valor 0 detiene la generación durante esa hora; 1 conserva la tasa configurada.",
+      "En el inspector de un edificio, abre la configuración de estacionamiento. Define la capacidad, elige las celdas de entrada y salida, y ajusta las probabilidades por hora. Aplica la configuración para usarla en la simulación.",
+      "En Configuración de Escenarios, selecciona una herramienta de obstáculos o inundación y pinta sobre las celdas viales. Para quitar un obstáculo o una inundación, haz clic sobre él."
+    ]
+  },
+  {
+    "title": "Mide y exporta",
+    "intro": "Abre Métricas para ver la densidad, el flujo vehicular, la velocidad, la tasa de cambio y la entropía de Shannon en tiempo real.",
+    "steps": [
+      "Selecciona las calles que se incluirán en las gráficas. Abre el mapa de calor de densidad para ver la densidad local de vehículos en todo el mapa.",
+      "Exporta un CSV para guardar el historial completo o un JSON para guardar las últimas 50 muestras. Usa la exportación completa (ZIP) para guardar los datos, las gráficas, la vista del mapa, el mapa de calor y el análisis juntos.",
+      "Abre el analizador de métricas y selecciona un CSV o JSON exportado. La pestaña Temporal muestra cambios en el tiempo. La pestaña Fundamental compara las métricas. La pestaña Distribuciones muestra histogramas y diagramas de caja.",
+      "En el analizador, guarda la gráfica seleccionada como PNG o exporta las tres gráficas en un ZIP."
+    ]
+  }
+]

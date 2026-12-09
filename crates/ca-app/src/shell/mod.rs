@@ -53,7 +53,7 @@ pub struct Shell {
     path: Option<PathBuf>,
     notices: VecDeque<Notice>,
     confirmations: VecDeque<Confirmation>,
-    help: Option<bool>,
+    help: Option<help::HelpDialog>,
     advanced_settings: bool,
     themes: Vec<crate::themes::Theme>,
     theme_job: Option<Receiver<io::Result<Option<crate::themes::Theme>>>>,
@@ -229,8 +229,12 @@ mod tests {
             shell.translator = Translator::new(language);
             let ctx = eframe::egui::Context::default();
             frame(&mut shell, &ctx, vec![]);
-            for help in [None, Some(false), Some(true)] {
-                shell.help = help;
+            for help in [
+                None,
+                Some(help::HelpPage::Information),
+                Some(help::HelpPage::Guide),
+            ] {
+                shell.help = help.map(help::HelpDialog::new);
                 let output = frame(&mut shell, &ctx, vec![]);
                 for shape in output.shapes {
                     check(&ctx, &shape.shape, &mut missing);
@@ -356,22 +360,54 @@ mod tests {
                 } else {
                     "about.aboutButton"
                 };
+                assert!(text_rect(&output, "Robin Miguel Santiago Apreza").is_none());
                 let button = text_rect(&output, &shell.tr(key, &[])).unwrap();
                 click(&mut shell, &ctx, button);
-                assert_eq!(shell.help, Some(guide));
+                let page = if guide {
+                    help::HelpPage::Guide
+                } else {
+                    help::HelpPage::Information
+                };
+                assert_eq!(shell.help.as_ref().map(|help| help.page), Some(page));
                 frame(&mut shell, &ctx, vec![]);
                 let output = frame(&mut shell, &ctx, vec![]);
-                let expected = match (language, guide) {
-                    (Language::English, false) => "Introduction",
-                    (Language::Spanish, false) => "Introducción",
-                    (Language::English, true) => "Basic Controls",
-                    (Language::Spanish, true) => "Controles Básicos",
+                let (expected, topic, article) = match (language, guide) {
+                    (Language::English, false) => {
+                        ("Project overview", "Map files", "v1 file format")
+                    }
+                    (Language::Spanish, false) => (
+                        "Descripción del proyecto",
+                        "Archivos de mapa",
+                        "formato de la versión 1",
+                    ),
+                    (Language::English, true) => {
+                        ("Run a simulation", "Measure and export", "Shannon entropy")
+                    }
+                    (Language::Spanish, true) => (
+                        "Ejecuta una simulación",
+                        "Mide y exporta",
+                        "entropía de Shannon",
+                    ),
                 };
                 assert!(text_rect(&output, expected).is_some(), "{expected}");
+                assert_eq!(
+                    text_rect(&output, "Robin Miguel Santiago Apreza").is_some(),
+                    !guide
+                );
+                assert_eq!(
+                    text_rect(&output, "GitHub · @masterhand83").is_some(),
+                    !guide
+                );
+                assert!(text_rect(&output, article).is_none(), "{article}");
+                click(&mut shell, &ctx, text_rect(&output, topic).unwrap());
+                let output = frame(&mut shell, &ctx, vec![]);
+                let article = text_rect(&output, article).unwrap();
+                let index = text_rect(&output, topic).unwrap();
+                assert!(article.left() > index.right());
                 let close = text_rect(&output, &shell.tr("common.close", &[])).unwrap();
                 assert!(close.bottom() <= 850.0);
                 click(&mut shell, &ctx, close);
-                assert_eq!(shell.help, None);
+                assert!(shell.help.is_none());
                 assert_eq!(shell.preferences(), &original);
             }
         }

@@ -1,0 +1,43 @@
+[
+  {
+    "title": "Run a simulation",
+    "intro": "Start with a map open in the workspace.",
+    "steps": [
+      "Drag the map to pan. Scroll the mouse wheel to zoom around the pointer. Click the minimap to move to another part of the map.",
+      "Click a road cell to add or remove a vehicle. Ctrl+click a street to select it without editing a cell.",
+      "Use Pause to stop traffic. Select Advance one step to run one tick while paused. The scenario clock advances two seconds per tick.",
+      "Select Resume to run continuously. Adjust Speed to change the update rate. Random Fill adds vehicles to available cells; Clear Vehicles removes vehicles."
+    ]
+  },
+  {
+    "title": "Build a road network",
+    "intro": "Pause the simulation before editing the map.",
+    "steps": [
+      "In Tools, select Draw Street and drag on empty map space. To draw a roundabout, select Draw Roundabout and drag from its center to set the inner radius.",
+      "Ctrl+click a street. Use its inspector to change lane directions and generation. Drag its map handles to adjust the geometry. To curve a straight street, select Convert to Bézier and drag the curve controls.",
+      "In Tools, select Create connection. Pick the source and destination streets, check the lane settings, and save. Use linear connections for one lane to one lane, incorporation for merges, and probabilistic connections for routes with different chances.",
+      "Use the building tools to draw rectangles or polygons. To use a plan as a reference, open Reference Image in the Map Constructor and select a local file or enter an image URL.",
+      "Use Save Map or Open Map in the Map Constructor to write or read a JSON map. Save the map before starting a new one."
+    ]
+  },
+  {
+    "title": "Set up a scenario",
+    "intro": "Set the scenario time and the conditions that affect traffic.",
+    "steps": [
+      "In Tools, select Set scenario date and time. Applying a new time clears live traffic and resets metrics.",
+      "Use Hourly traffic profiles to change demand by weekday and hour. Multipliers go from 0 to 3. A value of 0 stops generation for that hour; 1 keeps the configured rate.",
+      "In a building inspector, open Parking Configuration. Set capacity, pick the entrance and exit cells, and set hourly probabilities. Apply the configuration to use it in the simulation.",
+      "In Scenarios, select an obstacle or flood tool and paint the road cells. Click an existing disruption to remove it."
+    ]
+  },
+  {
+    "title": "Measure and export",
+    "intro": "Open Metrics to see live density, vehicle flow, speed, rate of change, and Shannon entropy.",
+    "steps": [
+      "Use Select Metric Roads to choose which streets contribute to the charts. Open Density heatmap to see local vehicle density across the map.",
+      "Export CSV to save the complete history or JSON to save the latest 50 samples. Use Complete Export (ZIP) to save the data, charts, map view, heatmap, and analysis together.",
+      "Open the metrics analyzer and select an exported CSV or JSON. The Temporal tab shows changes over time. The Fundamental tab compares traffic measures. The Distributions tab shows histograms and box plots.",
+      "In the analyzer, save the selected chart as PNG or export all three charts together as ZIP."
+    ]
+  }
+]
