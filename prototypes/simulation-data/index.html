@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulation Data · FLUVI v2 prototype</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="prototype.css">
+  <link rel="stylesheet" href="picker.css">
+  <script defer src="sample.js"></script>
+  <script defer src="inspector.js"></script>
+  <script defer src="snapshot.js"></script>
+  <script defer src="schedule.js"></script>
+  <script defer src="guide.js"></script>
+  <script defer src="picker.js"></script>
+</head>
+<body>
+  <header class="prototype-header">
+    <h1>Simulation Data <small>FLUVI v2 prototype</small></h1>
+    <span class="placement-note">Map corner</span>
+  </header>
+  <main class="workspace">
+    <header class="toolbar" aria-label="Sample simulation controls">
+      <div class="transport">
+        <strong>Simulation</strong>
+        <button type="button" id="playback"></button>
+        <button type="button" id="step">Step</button>
+        <span class="speed">10 steps/s</span>
+      </div>
+      <div class="sample-controls">
+        <label for="sample">Sample run</label>
+        <select id="sample">
+          <option value="overview">Monday afternoon</option>
+          <option value="transition">Just before 21:00</option>
+        </select>
+        <button type="button" id="reset">Reset sample</button>
+      </div>
+    </header>
+    <div class="map" role="img" aria-label="FLUVI campus map with streets, buildings, and a minimap"></div>
+    <section id="stage" aria-label="Simulation data">
+      <button type="button" id="data-trigger" aria-expanded="false" aria-controls="data-popover"></button>
+      <div id="data-popover" popover="manual" role="region" aria-label="Simulation data details"></div>
+    </section>
+  </main>
+  <nav class="proto-picker" data-position="top" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Inspector</button>
+    <button class="proto-picker-item">Snapshot</button>
+    <button class="proto-picker-item">Schedule</button>
+    <button class="proto-picker-item">Guide</button>
+  </nav>
+</body>
+</html>

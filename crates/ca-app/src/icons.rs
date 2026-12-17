@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub enum Icon {
     Expand,
     Collapse,
+    ChevronUp,
     About,
     Tools,
     Constructor,
@@ -38,6 +39,8 @@ pub enum Icon {
     BuildingImage,
     Eye,
     Time,
+    Vehicle,
+    NextChange,
     Download,
     OpenFile,
     NewFile,
@@ -53,9 +56,10 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 49] = [
         Self::Expand,
         Self::Collapse,
+        Self::ChevronUp,
         Self::About,
         Self::Tools,
         Self::Constructor,
@@ -88,6 +92,8 @@ impl Icon {
         Self::BuildingImage,
         Self::Eye,
         Self::Time,
+        Self::Vehicle,
+        Self::NextChange,
         Self::Download,
         Self::OpenFile,
         Self::NewFile,
@@ -115,6 +121,7 @@ impl Icon {
         let data: icondata_core::Icon = match self {
             Self::Expand => RiArrowRightSArrowsLine,
             Self::Collapse => RiArrowDownSArrowsLine,
+            Self::ChevronUp => RiArrowUpSArrowsLine,
             Self::About => RiInformationSystemLine,
             Self::Tools => RiToolsDesignLine,
             Self::Constructor => RiRoadMapMapLine,
@@ -141,6 +148,14 @@ impl Icon {
             Self::More => RiMoreSystemLine,
             Self::Eye => RiEyeSystemLine,
             Self::Time => RiTimeSystemLine,
+            Self::Vehicle => {
+                return outline(
+                    r#"<path d="M5 16v2m14-2v2M4 16v-5l2-5h12l2 5v5H4zm0-5h16M7 13h1m8 0h1"/>"#,
+                );
+            }
+            Self::NextChange => {
+                return outline(r#"<path d="M4 12h13m-5-5 5 5-5 5m7-10v10"/>"#);
+            }
             Self::Download => RiDownload2SystemLine,
             Self::OpenFile => RiFolderOpenDocumentLine,
             Self::NewFile => RiFileAddDocumentLine,

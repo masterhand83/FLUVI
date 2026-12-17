@@ -527,13 +527,17 @@ must be in 0–3. Presets, copy-to-all, and selected/weekday/weekend/all default
 restoration do not change live profiles until Apply. Escape or Close discards
 the draft. A full command queue retains the draft with a warning.
 Starting a street edit session closes time/profile drafts, so Cancel cannot
-restore old vehicles after a scenario reset. Info-bar labels are cached until
-the clock, profiles, or language changes.
+restore old vehicles after a scenario reset. The Simulation data button in the
+upper-right map corner opens the read-only inspector without resizing the map.
+It shows the clock, vehicle count, traffic demand relative to its baseline, and
+the next scheduled demand change. Technical details shows the step count, frame
+rate, and graphics adapter. Clock and demand labels are cached until the clock,
+profiles, or language changes.
 
 The map codec reads and writes v1's `configuracionTiempo`, including zeros and
 `usarPerfiles`. It also reads the older `multiplicadoresPorHora` array. Maps without
-a switch retain the current switch. New/Open restore the clock after feature and
-info-bar reset. UI day names come from the catalogs; `Clock::export_timestamp`
+a switch retain the current switch. New/Open restore the clock after the feature
+reset. UI day names come from the catalogs; `Clock::export_timestamp`
 always returns the Spanish day and numeric 24-hour time.
 
 Focused checks: `cargo test -p ca-core --test virtual_time --test map_json`,

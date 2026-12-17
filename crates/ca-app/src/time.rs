@@ -283,37 +283,3 @@ fn day_selector(ui: &mut egui::Ui, shell: &Shell, day: &mut u8) {
             }
         });
 }
-
-#[derive(Default)]
-pub struct TimeLabels {
-    previous: Option<(VirtualTime, crate::shell::Language)>,
-    pub clock: String,
-    pub multiplier: String,
-    pub forecast: Option<String>,
-}
-
-impl TimeLabels {
-    pub fn refresh(&mut self, time: &VirtualTime, shell: &Shell) {
-        let language = shell.preferences().language;
-        if self
-            .previous
-            .as_ref()
-            .is_some_and(|(previous, lang)| previous == time && *lang == language)
-        {
-            return;
-        }
-        self.clock = display_clock(time.clock, shell.translator());
-        self.multiplier = format!("{:.2}×", time.multiplier());
-        self.forecast = time.next_change().map(|next| {
-            shell.tr(
-                "clock.forecast",
-                &[
-                    ("time", &display_clock(next.clock, shell.translator())),
-                    ("minutes", &next.seconds_remaining.div_ceil(60).to_string()),
-                    ("multiplier", &format!("{:.2}", next.multiplier)),
-                ],
-            )
-        });
-        self.previous = Some((time.clone(), language));
-    }
-}

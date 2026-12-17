@@ -1,3 +1,6 @@
+#[path = "simulation_data.rs"]
+mod simulation_data;
+
 use anyhow::Context;
 use ca_gpu::{TrafficDisplay, TrafficScene};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded};
@@ -9,7 +12,7 @@ use crate::render::{
 use ca_app::map::{CellPickMode, MapInteraction};
 use ca_app::map_files::{self, FileResult};
 use ca_app::map_session::{MapSession, ResetPhase};
-use ca_app::shell::{APP_EDGE_PADDING, Shell, config_path};
+use ca_app::shell::{Shell, config_path};
 use ca_app::toolbar::Toolbar;
 use ca_app::transport::TransportControls;
 use ca_core::map_json::MapDocument;
@@ -45,7 +48,7 @@ pub struct App {
     buildings: ca_app::buildings::BuildingEditor,
     time: ca_core::virtual_time::VirtualTime,
     time_dialogs: ca_app::time::TimeDialogs,
-    time_labels: ca_app::time::TimeLabels,
+    simulation_data: simulation_data::Inspector,
     events: Receiver<Event>,
     commands: Commands,
     callback: egui::PaintCallback,
@@ -454,7 +457,7 @@ impl App {
             buildings: Default::default(),
             time,
             time_dialogs: Default::default(),
-            time_labels: Default::default(),
+            simulation_data: Default::default(),
             events,
             commands,
             callback: egui_wgpu::Callback::new_paint_callback(egui::Rect::NOTHING, PaintCallback),
@@ -1362,35 +1365,21 @@ impl eframe::App for App {
         ) {
             self.select_metric_streets(included);
         }
-        let mut status_frame = egui::Frame::side_top_panel(&ctx.style());
-        status_frame.inner_margin.bottom += APP_EDGE_PADDING;
-        let status_panel = egui::TopBottomPanel::bottom("status").frame(status_frame);
-        status_panel.show(ctx, |ui| {
-            ui.label(format!(
-                "{} {}  |  {}  |  {} {:.1}  |  {}",
-                self.shell.tr("simulation.info.generation", &[]),
-                self.progress.generation,
-                self.shell.tr(
-                    "shell.vehicles",
-                    &[("count", &self.progress.population.to_string())]
-                ),
-                self.shell.tr("simulation.info.fps", &[]),
-                if self.playing { self.progress.fps } else { 0.0 },
-                self.adapter,
-            ));
-            self.time.clock = self.progress.clock;
-            self.time_labels.refresh(&self.time, &self.shell);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(&self.time_labels.clock);
-                ui.label(&self.time_labels.multiplier);
-                if let Some(forecast) = &self.time_labels.forecast {
-                    ui.label(forecast);
-                }
-            });
-        });
+        self.time.clock = self.progress.clock;
         let map_panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         map_panel.show(ctx, |ui| {
             let rect = ui.available_rect_before_wrap();
+            let data_input = self.simulation_data.show(
+                ctx,
+                rect,
+                &self.shell,
+                &self.time,
+                simulation_data::Readings {
+                    progress: self.progress,
+                    playing: self.playing,
+                    adapter: &self.adapter,
+                },
+            );
             self.map
                 .as_mut()
                 .expect("map")
@@ -1404,7 +1393,7 @@ impl eframe::App for App {
             );
             let minimap_rect =
                 egui::Rect::from_min_size(rect.right_bottom() - size - egui::vec2(8., 8.), size);
-            let minimap_input = self.minimap.captures(ctx, minimap_rect);
+            let overlay_input = data_input || self.minimap.captures(ctx, minimap_rect);
             self.minimap
                 .show(ui, minimap_rect, self.map.as_mut().expect("map"));
             let view = self
@@ -1438,7 +1427,7 @@ impl eframe::App for App {
                 self.connection_draft.cancel();
             }
             let parking_picking = self.buildings.parking_picking();
-            let building_input = !minimap_input
+            let building_input = !overlay_input
                 && !self.metrics.picking
                 && !parking_picking
                 && !self.connection_draft.active()
@@ -1456,7 +1445,7 @@ impl eframe::App for App {
                             self.map_shift,
                         )
                     });
-            let reference_enabled = !minimap_input
+            let reference_enabled = !overlay_input
                 && !building_input
                 && !self.buildings.active()
                 && !self.metrics.picking
@@ -1482,7 +1471,7 @@ impl eframe::App for App {
             self.map
                 .as_mut()
                 .expect("map")
-                .set_building_input(minimap_input || building_input || reference_input);
+                .set_building_input(overlay_input || building_input || reference_input);
             self.map
                 .as_mut()
                 .expect("map")
@@ -1509,13 +1498,13 @@ impl eframe::App for App {
                 reference_enabled,
             );
             self.apply_reference_edit();
-            let parking_input = !minimap_input
+            let parking_input = !overlay_input
                 && self.buildings.parking_input(
                     ctx,
                     &map,
                     self.session.as_ref().expect("session").document(),
                 );
-            let building_edit = if minimap_input || self.metrics.picking {
+            let building_edit = if overlay_input || self.metrics.picking {
                 None
             } else if map.bulk_started {
                 self.buildings.cancel();
