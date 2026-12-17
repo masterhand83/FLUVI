@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulation Metrics · FLUVI v2</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="metrics.css">
+  <link rel="stylesheet" href="picker.css">
+  <script defer src="metrics.js"></script>
+  <script defer src="monitor.js"></script>
+  <script defer src="exports.js"></script>
+  <script defer src="focus.js"></script>
+  <script defer src="in-place.js"></script>
+  <script defer src="pair.js"></script>
+  <script defer src="peek.js"></script>
+  <script defer src="picker.js"></script>
+</head>
+<body>
+  <main class="workspace">
+    <section class="sidebar" aria-labelledby="section-heading">
+      <h1 id="section-heading"></h1>
+      <div id="stage"></div>
+    </section>
+    <section class="viewport" aria-label="Sample simulation map">
+      <header class="map-bar">
+        <div><strong>Campus loop</strong> <span class="map-tag">Sample run</span></div>
+        <span><span id="run-state">Playing</span> <span class="map-time">09:14:08</span></span>
+      </header>
+      <div class="map-body">
+        <div id="map-tools" class="map-tools" hidden></div>
+        <div id="map-canvas" class="map-canvas"></div>
+      </div>
+      <footer class="map-footer"><span>FLUVI <small>v2</small></span><span>Monday · Simulation time</span></footer>
+    </section>
+  </main>
+  <dialog id="modal"></dialog>
+  <p id="notice" role="status"></p>
+  <nav class="proto-picker" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Focus</button>
+    <button class="proto-picker-item">In Place</button>
+    <button class="proto-picker-item">Pair</button>
+    <button class="proto-picker-item">Peek</button>
+  </nav>
+</body>
+</html>
