@@ -590,8 +590,8 @@ v1 oracle. Focused checks: `cargo test -p ca-core -p ca-app -p ca-gpu --test met
 
 ### Density heatmap
 
-Normal traffic uses colourless procedural car and motorcycle silhouettes, tinted
-with one of six colours. Each creation (generator, fill, click, or parking exit)
+Normal traffic uses the Pixel prototype's car and motorcycle on a 20 × 20 grid,
+tinted with one of six colours. Each creation (generator, fill, click, or parking exit)
 chooses one of twelve shape/tint pairs using a street-local visual random stream.
 Traffic randomness and vehicle classes are unchanged. Loaded vehicles receive
 appearances when the street is built; appearances are live state, not map JSON.
@@ -602,7 +602,9 @@ GPU packing uses bits 16–23 of the existing 32-bit cell; bits 0–7 remain the
 traffic value and bits 8–15 remain the disruption mark. Draw calls, tile instances,
 and upload size are unchanged. Box tests in the shader draw the silhouettes with
 no image assets, texture samples, or per-frame random choices. Lane direction
-and cell tangent orient the front. Heat mode retains its square display.
+and cell tangent rotate the art. Heat mode retains its square display.
+The GPU test checks both directions against a material mask rasterized from
+`prototypes/vehicle-styles/pixel.js` in Chromium.
 Focused checks: `cargo test -p ca-core --test vehicle_appearance` and
 `cargo test -p ca-gpu --test vehicle_heat --test traffic`.
 

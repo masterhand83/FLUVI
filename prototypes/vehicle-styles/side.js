@@ -1,0 +1,25 @@
+const side = {
+  name: 'Side',
+  bikeLabel: 'Sidecar',
+  summary: 'A long-hood roadster has an open two-seat cockpit. A motorcycle and sidecar use an offset pair of bodies and three wheels.',
+  tradeoff: 'The sidecar is wider than the other bikes. It takes up more of the lane.',
+  car: [
+    ['M10 20H30V35H10ZM10 65H30V80H10ZM70 20H85V35H70ZM70 65H85V80H70Z', 'tyre'],
+    ['M10 30H15V25H30V30H65V25H80V30H90V35H95V65H90V70H80V75H65V70H30V75H15V70H10V60H5V40H10Z'],
+    ['M20 35H45V40H50V60H45V65H20V60H15V40H20Z', 'saddle'],
+    ['M25 40H35V45H25ZM25 55H35V60H25Z', 'leather'],
+    ['M45 35H50V40H55V60H50V65H45V60H50V40H45Z', 'steel'],
+    ['M55 35H85V40H90V60H85V65H55Z', 'shade'],
+    ['M60 45H90V50H60Z', 'shine'],
+    ['M85 30H90V40H85ZM85 60H90V70H85Z', 'light'],
+  ],
+  bike: [
+    ['M5 30H25V40H5ZM75 30H95V40H75ZM45 70H65V80H45Z', 'tyre'],
+    ['M20 30H30V25H45V30H55V25H70V30H85V40H70V45H55V40H45V45H30V40H20Z'],
+    ['M30 30H45V40H30Z', 'saddle'],
+    ['M65 20H70V50H65ZM35 45H40V55H35ZM60 45H65V55H60Z', 'steel'],
+    ['M25 55H30V50H70V55H75V60H80V65H75V70H70V75H30V70H25Z'],
+    ['M35 55H60V60H65V65H60V70H35Z', 'glass'],
+    ['M65 55H70V60H75V65H65ZM80 30H85V40H80Z', 'light'],
+  ],
+};

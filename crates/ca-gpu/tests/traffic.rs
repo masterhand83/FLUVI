@@ -304,14 +304,6 @@ fn bezier_display_uses_the_v1_curve_not_the_straight_footprint() {
             (scene.geometry()[0].centers[0][11][axis] - scene.shift()[axis] - value).abs() < 0.0001
         );
     }
-    scene.toggle_vehicle(
-        CellRef {
-            street: 0,
-            lane: 0,
-            index: 11,
-        },
-        true,
-    );
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
@@ -323,11 +315,20 @@ fn bezier_display_uses_the_v1_curve_not_the_straight_footprint() {
             span: [36.0, 14.0],
         },
     );
+    let empty = render_display(&device, &queue, &display);
+    scene.toggle_vehicle(
+        CellRef {
+            street: 0,
+            lane: 0,
+            index: 11,
+        },
+        true,
+    );
+    display.upload(&queue, &scene);
     let bytes = render_display(&device, &queue, &display);
-    assert!(
-        pixel(&bytes, expected[0], expected[1])[..3]
-            .iter()
-            .any(|&v| v > 90),
+    assert_ne!(
+        pixel(&bytes, expected[0], expected[1]),
+        pixel(&empty, expected[0], expected[1]),
         "vehicle is on the curve"
     );
     assert!(
@@ -603,14 +604,11 @@ fn curved_roads_retain_v1_cell_centers_and_geometry_edits_preserve_live_traffic(
     use ca_core::{camera::WorldView, cell_index::CellRef, map_json::MapDocument};
     let mut map = MapDocument::parse(r#"{"calles":[{"nombre":"Curve","tipo":"conexion","tamano":3,"carriles":1,"esCurva":true,"vertices":[{"indiceCelda":0,"anguloOffset":0},{"indiceCelda":2,"anguloOffset":90}]}]}"#).unwrap();
     let mut scene = TrafficScene::from_document(&map);
-    scene.toggle_vehicle(
-        CellRef {
-            street: 0,
-            lane: 0,
-            index: 2,
-        },
-        true,
-    );
+    let cell = CellRef {
+        street: 0,
+        lane: 0,
+        index: 2,
+    };
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
@@ -623,12 +621,14 @@ fn curved_roads_retain_v1_cell_centers_and_geometry_edits_preserve_live_traffic(
             span: [36.0, 14.0],
         },
     );
+    let empty = render_display(&device, &queue, &display);
+    scene.toggle_vehicle(cell, true);
+    display.upload(&queue, &scene);
     let bytes = render_display(&device, &queue, &display);
     // Independent worked integration: step 1 at -45°, step 2 at -90°.
-    assert!(
-        pixel(&bytes, 2.707107, 2.792893)[..3]
-            .iter()
-            .any(|&v| v > 90),
+    assert_ne!(
+        pixel(&bytes, 2.707107, 2.792893),
+        pixel(&empty, 2.707107, 2.792893),
         "vehicle at curved cell 2"
     );
     assert!(
@@ -662,9 +662,13 @@ fn curved_roads_retain_v1_cell_centers_and_geometry_edits_preserve_live_traffic(
         "editing must not move all other map objects"
     );
     let bytes = render_display(&device, &queue, &display);
-    assert!(
-        pixel(&bytes, 4.5, 5.0)[..3].iter().any(|&v| v > 90),
-        "same car follows the edited curve"
+    scene.toggle_vehicle(cell, true);
+    display.upload(&queue, &scene);
+    let empty = render_display(&device, &queue, &display);
+    assert_ne!(
+        pixel(&bytes, 4.5, 5.0),
+        pixel(&empty, 4.5, 5.0),
+        "the vehicle follows the edited curve"
     );
 }
 
@@ -683,14 +687,14 @@ fn storage_buffer_display_matches_known_vehicle_colours_and_lane_arrows() {
     let display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
     let bytes = render_display(&device, &queue, &display);
     let pixel = |x, y| pixel(&bytes, x, y);
-    // Fixed seed: car roofs are shaded; motorcycle tanks use the full tint.
+    // Fixed seed: Pixel car roofs are highlighted; motorcycle tanks use the full tint.
     for (x, y, expected) in [
-        (7.5, 2.5, [19, 115, 191, 255]),
-        (16.5, 2.5, [26, 153, 255, 255]),
-        (25.5, 2.5, [182, 34, 33, 255]),
-        (7.5, 3.5, [182, 172, 29, 255]),
-        (16.5, 3.5, [255, 166, 20, 255]),
-        (25.5, 3.5, [182, 34, 33, 255]),
+        (7.5, 2.5, [111, 191, 255, 255]),
+        (16.625, 2.5, [26, 153, 255, 255]),
+        (25.5, 2.5, [247, 123, 121, 255]),
+        (7.5, 3.5, [247, 239, 118, 255]),
+        (16.375, 3.5, [255, 166, 20, 255]),
+        (25.5, 3.5, [247, 123, 121, 255]),
     ] {
         let actual = pixel(x, y);
         for channel in 0..4 {

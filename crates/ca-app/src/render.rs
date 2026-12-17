@@ -1666,6 +1666,10 @@ mod tests {
                     + (x * pixels_per_point) as usize * 4;
                 &bytes[index..index + 4]
             };
+            // Include the highlight and shadow on the yellow body in the bounds.
+            let is_yellow = |colour: &[u8]| {
+                colour[0] > 150 && colour[1] > 140 && colour[0].saturating_sub(colour[2]) > 100
+            };
             // Known empty cell center, not a position computed from the picking code.
             let center = pixel(490.0, 320.0);
             assert_eq!(
@@ -1679,7 +1683,7 @@ mod tests {
                 "concave notch exposes rectangular zone"
             );
             assert!(
-                center[0] > 150 && center[1] > 140 && center[2] < 80,
+                is_yellow(center),
                 "cursor center must contain the seeded yellow vehicle at scale {pixels_per_point}: {center:?}"
             );
             // Measure the whole rendered vehicle, not only a pixel beneath the
@@ -1689,7 +1693,7 @@ mod tests {
                 for x in (470.0 * pixels_per_point) as u32..(510.0 * pixels_per_point) as u32 {
                     let index = (y * row_bytes + x * 4) as usize;
                     let colour = &bytes[index..index + 3];
-                    if colour[0] > 150 && colour[1] > 140 && colour[2] < 80 {
+                    if is_yellow(colour) {
                         bounds[0] = bounds[0].min(x);
                         bounds[1] = bounds[1].min(y);
                         bounds[2] = bounds[2].max(x);

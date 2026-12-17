@@ -220,11 +220,10 @@ fn heat_squares_use_clipped_same_lane_windows_and_keep_obstacles_unchanged() {
 }
 
 #[test]
-fn colourless_vehicle_shapes_are_tinted_and_face_the_lane_direction() {
+fn pixel_vehicles_match_the_browser_prototype_in_both_directions() {
     let mut document = MapDocument::parse(
         r#"{"calles":[{"nombre":"Shapes","tipo":"conexion","tamano":30,"carriles":2,"x":5,"y":10,"laneDirections":[1,-1]}]}"#
     ).unwrap();
-    document.model_mut().random_fill(1.0).unwrap();
     let geometry = document.geometry_snapshot();
     let scene = TrafficScene::from_document(&document);
     let (device, queue) = device();
@@ -236,7 +235,11 @@ fn colourless_vehicle_shapes_are_tinted_and_face_the_lane_direction() {
             span: [36., 14.],
         },
     );
-    let image = Target::new(&device).render(&device, &queue, &display, VehicleStyle::Classes);
+    let target = Target::new(&device);
+    let empty = target.render(&device, &queue, &display, VehicleStyle::Classes);
+    document.model_mut().random_fill(1.0).unwrap();
+    display.upload(&queue, &TrafficScene::from_document(&document));
+    let image = target.render(&device, &queue, &display, VehicleStyle::Classes);
     let palette = [
         [242, 46, 43],
         [255, 166, 20],
@@ -245,32 +248,53 @@ fn colourless_vehicle_shapes_are_tinted_and_face_the_lane_direction() {
         [26, 153, 255],
         [204, 64, 242],
     ];
-    let mut shapes = [false; 2];
-    for lane in 0..2 {
+    // Material masks from rasterizing the Pixel prototype paths in Chromium
+    // with Playwright at 20 × 20. The shader does not read these masks.
+    let (car, bike) = include_str!("fixtures/pixel-vehicles.txt")
+        .split_once("\n\n")
+        .unwrap();
+    let mut shapes = [[false; 2]; 2];
+    for (lane, seen) in shapes.iter_mut().enumerate() {
         for index in 0..30 {
             let id = document.model().streets()[0].vehicle_appearances()[lane * 30 + index];
             let motorcycle = id > 6;
-            shapes[usize::from(motorcycle)] = true;
+            seen[usize::from(motorcycle)] = true;
             let center = geometry.streets[0].centers[lane][index];
             let direction = if lane == 0 { 1. } else { -1. };
-            // Independent landmark expectations, not a copy of the shader:
-            // coloured tank/bonnet ahead; clear road beside a motorcycle.
-            let front = if motorcycle { 0.08 } else { 0.25 };
-            assert_rgb(
-                pixel(&image, [center[0] + direction * front, center[1]]),
-                palette[usize::from((id - 1) % 6)],
-            );
-            assert_rgb(
-                pixel(&image, [center[0] - direction * 0.05, center[1] + 0.18]),
-                if motorcycle {
-                    [22, 26, 33]
-                } else {
-                    palette[usize::from((id - 1) % 6)].map(|v| (f32::from(v) * 0.75).round() as u8)
-                },
-            );
+            let tint = palette[usize::from((id - 1) % 6)];
+            let mask = if motorcycle { bike } else { car };
+            for (y, row) in mask.lines().enumerate() {
+                for (x, material) in row.bytes().enumerate() {
+                    let point = [
+                        center[0] + direction * ((x as f32 + 0.5) / 20. - 0.5),
+                        center[1] + direction * ((y as f32 + 0.5) / 20. - 0.5),
+                    ];
+                    let expected = match material {
+                        b'.' => pixel(&empty, point)[..3].try_into().unwrap(),
+                        b'w' => [9; 3],
+                        b'g' => [31, 46, 56],
+                        b'l' => [242; 3],
+                        b'r' => [173, 35, 58],
+                        b's' => [23; 3],
+                        b'b' => [183, 198, 206],
+                        b't' => tint,
+                        b'd' => tint.map(|v| (f32::from(v) * 0.68).round() as u8),
+                        b'h' => tint.map(|v| v + (f32::from(255 - v) * 0.37).round() as u8),
+                        _ => panic!("Unknown prototype material {material}"),
+                    };
+                    let actual = pixel(&image, point);
+                    assert!(
+                        actual[..3]
+                            .iter()
+                            .zip(expected)
+                            .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+                        "lane {lane}, cell {index}, appearance {id}, art pixel {x},{y}: {actual:?} != {expected:?}"
+                    );
+                }
+            }
         }
     }
-    assert_eq!(shapes, [true, true]);
+    assert_eq!(shapes, [[true; 2]; 2]);
 }
 
 // Manual measurement, not a timing gate in CI. Query readback is test-only.

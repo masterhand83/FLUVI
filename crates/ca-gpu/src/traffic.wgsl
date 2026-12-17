@@ -64,7 +64,8 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
                 out.heat_colour = heat_colour(tile);
             } else {
                 out.appearance = packed >> 16u;
-                out.heat_colour = vehicle_colour((out.appearance-1u) % 6u + 1u);
+                let tint = vehicle_colour((out.appearance-1u) % 6u + 1u);
+                out.heat_colour = round(tint * 255.0) / 255.0;
             }
         }
     }
@@ -81,35 +82,53 @@ fn vehicle_colour(value: u32) -> vec3<f32> {
         default: { return vec3<f32>(0.95); }
     }
 }
-// Colourless top-view silhouettes, tinted from a creation-time ID.
-// Box tests only: no textures, extra geometry, or per-pixel random numbers.
+fn in_box(p: vec2<u32>, left: u32, top: u32, right: u32, bottom: u32) -> bool {
+    return p.x >= left && p.x < right && p.y >= top && p.y < bottom;
+}
+
+// Pixel prototype: one 20 × 20 grid per cell, with the nose at +X.
+// Keep the art procedural so the display needs no textures or extra instances.
 fn vehicle_pixel(uv: vec2<f32>, appearance: u32, tint: vec3<f32>, reverse: bool) -> vec4<f32> {
-    let x = select(uv.x, 1.0-uv.x, reverse);
-    let y = abs(uv.y-0.5);
+    let grid = min(vec2<u32>(uv * 20.0), vec2<u32>(19u));
+    let p = select(grid, vec2<u32>(19u) - grid, reverse);
+    let tyre = vec4<f32>(vec3<f32>(9.0 / 255.0), 1);
+    let light = vec4<f32>(vec3<f32>(242.0 / 255.0), 1);
+    let shine = vec4<f32>(mix(tint, vec3<f32>(1.0), 0.37), 1);
+
     if appearance <= 6u {
-        // Four tyres sit outside the tapered body. The front faces +X.
-        if y > 0.23 && y < 0.33 && (abs(x-0.27)<0.075 || abs(x-0.73)<0.075) {
-            return vec4<f32>(vec3<f32>(0.035), 1);
-        }
-        if x < 0.09 || x > 0.91 || y > 0.28 || (x > 0.81 && y > 0.23) {
+        let body = in_box(p, 3u, 5u, 17u, 15u) || in_box(p, 2u, 6u, 18u, 14u);
+        if !body {
+            if (p.y == 4u || p.y == 15u) &&
+                ((p.x >= 4u && p.x < 7u) || (p.x >= 13u && p.x < 16u)) {
+                return tyre;
+            }
             return vec4<f32>(0);
         }
-        if x > 0.32 && x < 0.65 && y < 0.21 {
-            if x < 0.39 || x > 0.57 { return vec4<f32>(0.12,0.18,0.22,1); }
-            return vec4<f32>(tint * 0.75,1);
+
+        let lamp_row = (p.y >= 6u && p.y < 8u) || (p.y >= 12u && p.y < 14u);
+        if lamp_row && p.x == 17u { return light; }
+        if lamp_row && p.x == 2u { return vec4<f32>(vec3<f32>(173, 35, 58) / 255.0, 1); }
+        if in_box(p, 6u, 8u, 11u, 12u) { return shine; }
+        if in_box(p, 5u, 7u, 13u, 13u) || in_box(p, 4u, 8u, 14u, 12u) {
+            return vec4<f32>(vec3<f32>(31, 46, 56) / 255.0, 1);
         }
-        if x > 0.84 && y > 0.13 { return vec4<f32>(vec3<f32>(0.95),1); }
-        return vec4<f32>(tint,1);
+        if in_box(p, 3u, 13u, 17u, 15u) || in_box(p, 15u, 8u, 17u, 12u) {
+            return vec4<f32>(tint * 0.68, 1);
+        }
+        return vec4<f32>(tint, 1);
     }
-    // Narrow motorcycle: two tyres, tank, saddle, and front handlebars.
-    if (abs(x-0.19)<0.13 || abs(x-0.81)<0.13) && y < 0.065 {
-        return vec4<f32>(vec3<f32>(0.035),1);
+
+    if in_box(p, 15u, 9u, 16u, 11u) { return light; }
+    if in_box(p, 13u, 7u, 14u, 13u) || in_box(p, 14u, 9u, 15u, 11u) {
+        return vec4<f32>(vec3<f32>(183, 198, 206) / 255.0, 1);
     }
-    if x > 0.67 && x < 0.73 && y < 0.24 { return vec4<f32>(vec3<f32>(0.65),1); }
-    if x > 0.29 && x < 0.70 && y < 0.125 {
-        if x < 0.46 { return vec4<f32>(vec3<f32>(0.09),1); }
-        return vec4<f32>(tint,1);
+    if in_box(p, 10u, 8u, 12u, 9u) { return shine; }
+    if in_box(p, 7u, 9u, 10u, 11u) { return vec4<f32>(vec3<f32>(23.0 / 255.0), 1); }
+    if in_box(p, 5u, 9u, 16u, 11u) || in_box(p, 7u, 8u, 9u, 12u) ||
+        in_box(p, 10u, 8u, 13u, 12u) {
+        return vec4<f32>(tint, 1);
     }
+    if in_box(p, 2u, 9u, 6u, 11u) || in_box(p, 14u, 9u, 18u, 11u) { return tyre; }
     return vec4<f32>(0);
 }
 // The brush shelf uses the same unfiltered RGBA art in Disruption ID order.

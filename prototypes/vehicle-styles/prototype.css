@@ -1,0 +1,119 @@
+@font-face {
+  font-family: Oxanium;
+  src: url("../../crates/ca-app/assets/fonts/Oxanium.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --background: #211e2c;
+  --surface: #282435;
+  --raised: #322b42;
+  --accent: #f0a9e4;
+  --text: #faf4ff;
+  --muted: #c9bdd6;
+  --border: #50465f;
+  --road: #161a21;
+  background: var(--background);
+  color: var(--text);
+  font: 15px/1.45 Oxanium, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(100%, 1320px); margin: auto; padding: 34px 32px 92px; }
+h1, h2, p { margin: 0; }
+h1 { margin: 10px 0 5px; font-size: clamp(36px, 5vw, 60px); line-height: 1; letter-spacing: -.045em; }
+h2 { font-size: 18px; line-height: 1.25; font-weight: 650; }
+.page-header { margin-bottom: 27px; }
+.page-header > p:last-child, .map-toolbar p, .style-summary { color: var(--muted); }
+.eyebrow, .map-tag, .figure-label, .style-index { font-size: 11px; font-weight: 650; letter-spacing: .11em; }
+.eyebrow { display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--background);
+  background: var(--accent);
+  font-size: 16px;
+  font-weight: 750;
+}
+.slash { color: var(--accent); }
+
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 284px; gap: 16px; }
+.map-panel, .style-panel { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.map-panel { overflow: hidden; }
+.map-toolbar, .map-footer, .controls, .controls label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.map-toolbar { justify-content: space-between; flex-wrap: wrap; padding: 12px 14px; }
+.map-toolbar p, .controls label, .map-footer { font-size: 13px; }
+.controls { flex-wrap: wrap; }
+.controls button, select {
+  min-height: 34px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: inherit;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.controls button { font-size: 13px; }
+.controls button span { color: var(--accent); padding-left: 3px; }
+@media (hover: hover) and (pointer: fine) {
+  .controls button:hover, select:hover { background: var(--raised); }
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.map-surface { height: clamp(320px, 58vh, 580px); position: relative; background: #526b88; }
+#map { display: block; width: 100%; height: 100%; }
+.map-tag, .map-scale {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #161a21ed;
+  color: #f4f6fc;
+  border: 1px solid #b6c5e053;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.map-tag { inset: 12px auto auto 12px; }
+.map-scale { right: 12px; bottom: 12px; font-size: 11px; }
+#scale-line { height: 5px; border: 1px solid currentColor; border-top: 0; }
+.map-footer { justify-content: space-between; padding: 10px 14px; color: var(--muted); }
+.map-footer label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.map-footer input { margin: 0; accent-color: var(--accent); }
+#tick { font-variant-numeric: tabular-nums; }
+
+.style-panel { padding: 16px; }
+.style-index { color: var(--accent); }
+.style-panel h2 { font-size: 28px; margin: 5px 0; }
+.style-summary { font-size: 13px; min-height: 3em; margin-bottom: 14px; }
+.specimens { display: grid; gap: 8px; }
+.specimen {
+  margin: 0;
+  padding: 10px;
+  background: var(--road);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.specimen svg { display: block; width: 100%; height: 82px; overflow: visible; }
+.figure-label { display: flex; justify-content: space-between; color: var(--muted); }
+.swatches { display: flex; align-items: center; gap: 6px; margin: 14px 0 10px; }
+.swatches span { width: 10px; height: 10px; border-radius: 2px; }
+.swatches small { margin-left: 3px; color: var(--muted); font-size: 11px; }
+.tradeoff { padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.tradeoff strong { color: var(--text); }
+
+@media (max-width: 850px) {
+  main { padding: 24px 14px 84px; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .specimens { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
