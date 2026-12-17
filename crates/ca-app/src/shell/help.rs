@@ -5,6 +5,7 @@ use eframe::egui;
 use serde_json::Value;
 use std::sync::OnceLock;
 
+mod map_files;
 mod traffic_model;
 
 const MAINTAINER: &str = "Robin Miguel Santiago Apreza";
@@ -86,13 +87,11 @@ fn information(source: &str, translator: &Translator, headings: [&str; 5]) -> Ve
     let tr = |key| translator.tr(key, &[]);
     let mut overview = vec![paragraph(tr("aboutModal.overviewLead"))];
     overview.extend(blocks[intro + 1..model].iter().map(legacy_block));
-    let mut map_files = vec![paragraph(tr("aboutModal.filesLead"))];
-    map_files.extend(
-        blocks[files + 1..warnings]
-            .iter()
-            .filter(|block| block["kind"] == "code")
-            .map(legacy_block),
-    );
+    let map_files = blocks[files + 1..warnings]
+        .iter()
+        .filter(|block| block["kind"] == "code")
+        .map(legacy_block)
+        .collect();
     let mut original_credits = vec![Block {
         kind: Kind::Heading,
         text: tr("aboutModal.originalTeam"),
@@ -281,9 +280,13 @@ impl HelpDialog {
                     self.model.show(ui, translator);
                     return;
                 }
-                ui.heading(&topic.title);
-                ui.add_space(5.0);
-                for (index, block) in topic.blocks.iter().enumerate() {
+                if self.page == HelpPage::Information && self.topic == 2 {
+                    map_files::show_intro(ui, &topic.title, translator);
+                } else {
+                    ui.heading(&topic.title);
+                    ui.add_space(5.0);
+                }
+                for block in &topic.blocks {
                     match block.kind {
                         Kind::Heading => {
                             ui.add_space(5.0);
@@ -303,16 +306,7 @@ impl HelpDialog {
                             ui.add_space(4.0);
                         }
                         Kind::Code => {
-                            egui::ScrollArea::horizontal()
-                                .id_salt(("help-example", index))
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&block.text).monospace(),
-                                        )
-                                        .extend(),
-                                    );
-                                });
+                            map_files::show_example(ui, &block.text, translator);
                         }
                         Kind::Paragraph => {
                             ui.add(egui::Label::new(&block.text).wrap());
