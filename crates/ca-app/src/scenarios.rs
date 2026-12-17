@@ -1,5 +1,7 @@
 //! Session-only scenario controls. Cell changes use the ordered render queue.
-use crate::shell::Shell;
+mod shelf;
+
+use crate::{icons::Icon, shell::Shell};
 use ca_core::accidents::AccidentSettings;
 use ca_core::disruptions::{Disruption, ScenarioAction};
 use eframe::egui;
@@ -23,6 +25,7 @@ pub struct ScenarioControls {
     accident_probability: String,
     accident_duration: String,
     confirm_clear: bool,
+    whole_map_open: bool,
 }
 
 impl Default for ScenarioControls {
@@ -37,6 +40,7 @@ impl Default for ScenarioControls {
             accident_probability: "0.1".into(),
             accident_duration: "60".into(),
             confirm_clear: false,
+            whole_map_open: false,
         }
     }
 }
@@ -60,159 +64,72 @@ impl ScenarioControls {
         self.accident_duration = settings.duration_seconds().to_string();
     }
 
-    fn accident_controls(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
-        let previous = self.accidents;
-        ui.group(|ui| {
-            let mut enabled = self.accidents.enabled();
-            if ui
-                .checkbox(&mut enabled, shell.tr("scenarios.accidentalMode", &[]))
-                .changed()
-            {
-                self.accidents = AccidentSettings::new(
-                    enabled,
-                    self.accidents.probability(),
-                    self.accidents.duration_seconds(),
-                )
-                .expect("valid settings");
-            }
-            let probability_changed = ui
-                .horizontal(|ui| {
-                    ui.label(shell.tr("scenarios.accidentProbability", &[]));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.accident_probability)
-                            .desired_width(60.0),
-                    )
-                    .changed()
-                })
-                .inner;
-            let duration_changed = ui
-                .horizontal(|ui| {
-                    ui.label(shell.tr("scenarios.accidentDuration", &[]));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.accident_duration).desired_width(60.0),
-                    )
-                    .changed()
-                })
-                .inner;
-            let candidate = self
-                .accident_probability
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .zip(self.accident_duration.trim().parse::<u32>().ok())
-                .and_then(|(percent, seconds)| {
-                    AccidentSettings::new(self.accidents.enabled(), percent / 100.0, seconds).ok()
-                });
-            if let Some(settings) = candidate {
-                if probability_changed || duration_changed {
-                    self.accidents = settings;
-                }
-            } else {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    shell.tr("scenarios.accidentInvalid", &[]),
-                );
-            }
-        });
-        (self.accidents != previous).then_some(ScenarioCommand::Accidents(self.accidents))
+    pub fn show(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
+        ui.scope(|ui| {
+            shelf::style(ui);
+            self.show_shelf(ui, shell)
+        })
+        .inner
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
+    fn show_shelf(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
         let mut command = None;
-        if let Some(name) = &self.active_name {
-            ui.group(|ui| {
-                ui.label(shell.tr("scenarios.active", &[("name", name)]));
-            });
-        }
-        if ui.button(shell.tr("scenarios.library", &[])).clicked() {
+        let accent = shelf::accent(ui.visuals());
+        let library = egui::Button::new((
+            Icon::Library.image(ui.ctx()).tint(accent),
+            egui::RichText::new(shell.tr("scenarios.library", &[]))
+                .font(shelf::title_font(ui.ctx(), 15.)),
+            egui::Atom::grow(),
+            Icon::Expand.image(ui.ctx()),
+        ));
+        if shelf::action(ui, library, 36.).clicked() {
             command = Some(ScenarioCommand::Library);
         }
-        for (mode, key) in [
-            (Disruption::LaneBlock, "scenarios.laneBlock"),
-            (Disruption::Flood, "scenarios.flood"),
-        ] {
-            if ui
-                .selectable_label(self.mode == Some(mode), shell.tr(key, &[]))
-                .clicked()
-            {
+        if let Some(name) = &self.active_name {
+            shelf::hint(ui, shell.tr("scenarios.active", &[("name", name)]));
+        }
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.;
+            shelf::heading(ui, shell.tr("scenarios.place", &[]));
+            if let Some(mode) = shelf::brushes(ui, shell, self.mode) {
                 self.mode = (self.mode != Some(mode)).then_some(mode);
                 command = Some(ScenarioCommand::Mode(self.mode));
             }
-        }
-        let obstacle = matches!(
-            self.mode,
-            Some(Disruption::Pothole | Disruption::Worker | Disruption::Tree | Disruption::Cone)
-        );
-        if ui
-            .selectable_label(obstacle, shell.tr("scenarios.obstacle", &[]))
-            .clicked()
-        {
-            self.mode = (!obstacle).then_some(Disruption::Pothole);
-            command = Some(ScenarioCommand::Mode(self.mode));
-        }
-        egui::ComboBox::from_label(shell.tr("scenarios.texture", &[]))
-            .selected_text(shell.tr(texture_key(self.mode.unwrap_or(Disruption::Pothole)), &[]))
-            .show_ui(ui, |ui| {
-                for mode in [
-                    Disruption::Pothole,
-                    Disruption::Worker,
-                    Disruption::Tree,
-                    Disruption::Cone,
-                    Disruption::Flood,
-                ] {
-                    if ui
-                        .selectable_label(self.mode == Some(mode), shell.tr(texture_key(mode), &[]))
-                        .clicked()
-                    {
-                        self.mode = Some(mode);
-                        command = Some(ScenarioCommand::Mode(self.mode));
-                    }
-                }
-            });
-        let toggled = ui
-            .checkbox(&mut self.rain_active, shell.tr("scenarios.rain", &[]))
-            .changed();
-        let changed = ui
-            .add(
-                egui::Slider::new(&mut self.rain_probability, 0.0..=1.0)
-                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.))
-                    .custom_parser(|text| {
-                        text.trim()
-                            .trim_end_matches('%')
-                            .parse::<f64>()
-                            .ok()
-                            .map(|v| v / 100.)
-                    })
-                    .text(shell.tr("scenarios.probability", &[])),
-            )
-            .changed();
-        if toggled || changed {
-            command = Some(ScenarioCommand::Rain(
-                self.rain_active,
-                self.rain_probability,
-            ));
-        }
-        if let Some(accidents) = self.accident_controls(ui, shell) {
-            command = Some(accidents);
-        }
-        ui.add(
-            egui::Slider::new(&mut self.flood_percent, 1..=100)
-                .suffix("%")
-                .text(shell.tr("scenarios.instantPercent", &[])),
-        );
-        for (key, action) in [
-            (
-                "scenarios.instant",
-                ScenarioAction::InstantFlood(self.flood_percent),
-            ),
-            ("scenarios.massFlood", ScenarioAction::MassFlood),
-            ("scenarios.potholes", ScenarioAction::RandomPotholes),
-        ] {
-            if ui.button(shell.tr(key, &[])).clicked() {
-                command = Some(ScenarioCommand::Action(action));
+            if shelf::brush_status(ui, shell, self.mode) {
+                self.mode = None;
+                command = Some(ScenarioCommand::Mode(None));
             }
+        });
+
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.;
+            ui.separator();
+            shelf::heading(ui, shell.tr("scenarios.during", &[]));
+            if let Some(rain) = self.rain_controls(ui, shell) {
+                command = Some(rain);
+            }
+            if let Some(accidents) = self.accident_controls(ui, shell) {
+                command = Some(accidents);
+            }
+        });
+
+        shelf::whole_map_header(ui, shell, &mut self.whole_map_open);
+        if self.whole_map_open
+            && let Some(action) = self.whole_map_actions(ui, shell)
+        {
+            command = Some(ScenarioCommand::Action(action));
         }
-        if ui.button(shell.tr("scenarios.clear", &[])).clicked() {
+        let clear = egui::Button::image_and_text(
+            Icon::Trash.image(ui.ctx()),
+            egui::RichText::new(shell.tr("scenarios.clear", &[])).color(
+                ui.visuals()
+                    .error_fg_color
+                    .lerp_to_gamma(ui.visuals().text_color(), 0.72),
+            ),
+        )
+        .fill(ui.visuals().panel_fill)
+        .image_tint_follows_text_color(true);
+        if shelf::action(ui, clear, 36.).clicked() {
             self.confirm_clear = true;
         }
         if self.confirm_clear {
@@ -233,6 +150,146 @@ impl ScenarioControls {
                 });
         }
         command
+    }
+
+    fn rain_controls(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
+        let previous = (self.rain_active, self.rain_probability);
+        shelf::rule(
+            ui,
+            Icon::Rain,
+            shell.tr("scenarios.rain", &[]),
+            &mut self.rain_active,
+            |ui| {
+                let mut percent = self.rain_probability * 100.;
+                if shelf::percent_control(
+                    ui,
+                    shell.tr("scenarios.probability", &[]),
+                    &mut percent,
+                    0.,
+                    false,
+                ) {
+                    self.rain_probability = percent / 100.;
+                }
+                shelf::hint(ui, shell.tr("scenarios.rainHelp", &[]));
+            },
+        );
+        (previous != (self.rain_active, self.rain_probability)).then_some(ScenarioCommand::Rain(
+            self.rain_active,
+            self.rain_probability,
+        ))
+    }
+
+    fn accident_controls(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioCommand> {
+        let previous = self.accidents;
+        let mut enabled = previous.enabled();
+        let mut values = (previous.probability(), previous.duration_seconds());
+        shelf::rule(
+            ui,
+            Icon::Time,
+            shell.tr("scenarios.accidentalMode", &[]),
+            &mut enabled,
+            |ui| {
+                let edited = ui.columns(2, |columns| {
+                    let chance = shelf::accident_field(
+                        &mut columns[0],
+                        &mut self.accident_probability,
+                        shell.tr("scenarios.accidentProbability", &[]),
+                    );
+                    let duration = shelf::accident_field(
+                        &mut columns[1],
+                        &mut self.accident_duration,
+                        shell.tr("scenarios.accidentDuration", &[]),
+                    );
+                    chance || duration
+                });
+                shelf::hint(ui, shell.tr("scenarios.accidentHelp", &[]));
+                let candidate = self
+                    .accident_probability
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .zip(self.accident_duration.trim().parse::<u32>().ok())
+                    .and_then(|(percent, duration)| {
+                        AccidentSettings::new(true, percent / 100., duration).ok()
+                    });
+                match candidate {
+                    Some(settings) if edited => {
+                        values = (settings.probability(), settings.duration_seconds())
+                    }
+                    None => {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            shell.tr("scenarios.accidentInvalid", &[]),
+                        );
+                    }
+                    _ => {}
+                }
+            },
+        );
+        self.accidents =
+            AccidentSettings::new(enabled, values.0, values.1).expect("validated settings");
+        (self.accidents != previous).then_some(ScenarioCommand::Accidents(self.accidents))
+    }
+
+    fn whole_map_actions(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<ScenarioAction> {
+        ui.scope(|ui| {
+            let mut next = None;
+            ui.spacing_mut().item_spacing.y = 6.;
+            let mut percent = f64::from(self.flood_percent);
+            if shelf::percent_control(
+                ui,
+                shell.tr("scenarios.instantPercent", &[]),
+                &mut percent,
+                1.,
+                true,
+            ) {
+                self.flood_percent = percent.round() as u8;
+            }
+            let accent = shelf::accent(ui.visuals());
+            let visuals = ui.visuals();
+            let (light, ink) = if visuals.dark_mode {
+                (visuals.text_color(), visuals.panel_fill)
+            } else {
+                (visuals.panel_fill, visuals.text_color())
+            };
+            let primary = accent.lerp_to_gamma(light, 0.58);
+            let flood = egui::Button::image_and_text(
+                Icon::Flood.image(ui.ctx()).tint(ink),
+                egui::RichText::new(shell.tr("scenarios.instant", &[]))
+                    .color(ink)
+                    .strong(),
+            )
+            .fill(primary);
+            if shelf::action(ui, flood, 36.).clicked() {
+                next = Some(ScenarioAction::InstantFlood(self.flood_percent));
+            }
+            shelf::hint(ui, shell.tr("scenarios.instantHelp", &[]));
+            ui.add_space(4.);
+            for (key, icon, action) in [
+                (
+                    "scenarios.massFlood",
+                    Icon::Flood,
+                    ScenarioAction::MassFlood,
+                ),
+                (
+                    "scenarios.potholes",
+                    Icon::Pothole,
+                    ScenarioAction::RandomPotholes,
+                ),
+            ] {
+                let button = egui::Button::new((
+                    icon.image(ui.ctx()).tint(accent),
+                    shell.tr(key, &[]),
+                    egui::Atom::grow(),
+                ));
+                if shelf::action(ui, button, 36.).clicked() {
+                    next = Some(action);
+                }
+            }
+            shelf::hint(ui, shell.tr("scenarios.replaceHelp", &[]));
+            next
+        })
+        .inner
     }
 
     /// Screen-space particles do not modify scenario cells or advance the clock.

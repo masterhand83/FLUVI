@@ -34,10 +34,19 @@ pub enum Icon {
     Download,
     OpenFile,
     NewFile,
+    Library,
+    LaneBlock,
+    Flood,
+    Pothole,
+    Worker,
+    Tree,
+    Cone,
+    Rain,
+    Trash,
 }
 
 impl Icon {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 39] = [
         Self::Expand,
         Self::Collapse,
         Self::About,
@@ -68,6 +77,15 @@ impl Icon {
         Self::Download,
         Self::OpenFile,
         Self::NewFile,
+        Self::Library,
+        Self::LaneBlock,
+        Self::Flood,
+        Self::Pothole,
+        Self::Worker,
+        Self::Tree,
+        Self::Cone,
+        Self::Rain,
+        Self::Trash,
     ];
 
     fn svg_parts(self) -> (&'static str, &'static str, &'static str) {
@@ -105,6 +123,35 @@ impl Icon {
             Self::Download => RiDownload2SystemLine,
             Self::OpenFile => RiFolderOpenDocumentLine,
             Self::NewFile => RiFileAddDocumentLine,
+            Self::Library => return outline(r#"<path d="M3 4h12v16H3zm4 4h4m-4 4h4m7-7 3 14"/>"#),
+            Self::LaneBlock => {
+                return outline(r#"<path d="M4 8h16v7H4zm2 7v4m12-4v4M6 14l5-6m2 7 6-7"/>"#);
+            }
+            Self::Flood => {
+                return outline(
+                    r#"<path d="M2 9c3 0 3-3 6-3s3 3 6 3 3-3 6-3h2M2 16c3 0 3-3 6-3s3 3 6 3 3-3 6-3h2"/>"#,
+                );
+            }
+            Self::Pothole => {
+                return outline(r#"<path d="m3 13 5-6 4 1 5-2 4 7-5 5-9-1zm5 0 3 1 4-3 2 2"/>"#);
+            }
+            Self::Worker => {
+                return outline(r#"<path d="M3 15h18v3H3zm2 0a7 7 0 0 1 14 0M12 7v5"/>"#);
+            }
+            Self::Tree => return outline(r#"<path d="m12 3 5 7h-2l4 6H5l4-6H7zm0 13v5"/>"#),
+            Self::Cone => {
+                return outline(
+                    r#"<path d="m10 4-5 14m9-14 5 14M10 4h4m-6 7h8m-9 4h10M3 18h18v3H3z"/>"#,
+                );
+            }
+            Self::Rain => {
+                return outline(
+                    r#"<path d="M6 15a4 4 0 1 1 1-8 5 5 0 0 1 10 0 4 4 0 1 1 1 8M9 15l-2 4m7-4-2 4m7-4-2 4"/>"#,
+                );
+            }
+            Self::Trash => {
+                return outline(r#"<path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14m-8 4v6m4-6v6"/>"#);
+            }
             Self::Road => return outline(r#"<path d="M7 3 4 21M17 3l3 18M12 3v4m0 3v4m0 3v4"/>"#),
             Self::Roundabout => {
                 return outline(

@@ -842,10 +842,11 @@ Focused checks: `cargo test -p ca-app -p ca-gpu --test capture`.
 
 ### Disruptions, rain, and instant flood
 
-The Scenarios section owns lane-block, flood, and obstacle paint modes. Select
-pothole, worker, tree, cone, or flood in the texture selector. Press or drag over
-road cells to paint. Painting cancels the street-local edit session and other
-map tools. It does not move the camera or replace vehicles or parking endpoints.
+Scenario Settings shows six illustrated map brushes: lane block, flood,
+pothole, worker, tree, and cone. Select a brush and press or drag over road cells
+to paint. Select the same brush again or use Stop to exit paint mode. Painting
+cancels the street-local edit session and other map tools. It does not move the
+camera or replace vehicles or parking endpoints.
 Click an existing obstacle, flood, or lane block to remove it, with or without
 a paint mode active. The initial paint press can erase; later drag samples only
 add disruptions. Removing a disruption clears its texture mark and leaves an
@@ -855,17 +856,18 @@ and keeps vehicles.
 `ca-core::disruptions` owns scenario actions and cell metadata. Metadata belongs
 to each street's physical cells, so dimension reconciliation and deletion retain
 only surviving marks (roundabouts use the existing angular remapping).
-Mass Flood replaces disruptions and floods empty cells outside lane 0; vehicles
-and parking endpoints stay. Random Potholes replaces disruptions with independent
-5% trials on eligible cells.
+Flood all but one lane replaces disruptions and floods empty cells outside lane
+0. Vehicles and parking endpoints stay. Scatter potholes replaces disruptions
+with independent 5% trials on eligible cells.
 
 Random rain starts off with a 10% probability. Each completed tick runs one trial
 after street updates and before the clock advances. Selection is uniform over
 eligible streets, then over that street's empty, non-parking cells. Rain uses
 no per-tick allocation. Stopping rain keeps existing floods.
 
-Instant flood is an additive one-shot action. Its session-only percentage starts
-at 10% and ranges from 1 to 100%. It uses partial Fisher-Yates selection and adds
+Apply to the whole map contains the one-shot actions. Flood now adds water to
+empty cells. Its session-only percentage starts at 10% and ranges from 1 to 100%.
+It uses partial Fisher-Yates selection and adds
 `min(round(total_cells * percent / 100), eligible_empty_cells)` floods. Positive
 half values round up, as in v1. The ticket's explicit count rule takes priority
 over v1's minimum-one exception when the rounded target is zero.
@@ -882,9 +884,10 @@ Focused checks: `cargo test -p ca-core --test disruptions`,
 `cargo test -p ca-app --bin ca-app disruption_commands`, and
 `cargo test -p ca-gpu --test traffic scenario_`.
 
-### Accidental mode
+### Random accidents
 
-Scenarios → Accidental mode starts off. Its probability starts at 0.1% **per
+Scenario Settings → Random accidents starts off. Turning it on shows the
+probability and duration fields. Its probability starts at 0.1% **per
 road car per tick**, not per map. Duration starts at 60 simulation seconds and
 accepts positive multiples of two seconds. Invalid input keeps the last valid
 setting. All six road vehicle classes are eligible, including stopped cars,
