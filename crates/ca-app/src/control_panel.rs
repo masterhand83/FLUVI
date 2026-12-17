@@ -65,7 +65,7 @@ impl ControlPanel<'_> {
         let mut action = None;
         let mut appearance = shell.road_appearance;
         shell.sidebar_with(ctx, |section, ui, shell| {
-            ui.add_enabled_ui(
+            let section_action = ui.add_enabled_ui(
                 self.enabled
                     && (section == "scenarios" || self.document.editing_street().is_none()),
                 |ui| match section {
@@ -116,40 +116,28 @@ impl ControlPanel<'_> {
                         );
                         ui.painter()
                             .rect_filled(rect, 4., egui::Color32::from_rgb(r, g, b));
-                        if next != background {
-                            action = Some(PanelAction::Background(next));
-                        }
+                        (next != background).then_some(PanelAction::Background(next))
                     }
-                    "metrics" => {
-                        if let Some(value) = self.metrics.show(
-                            ui,
-                            shell,
-                            self.vehicle_heat,
-                            self.tool_status.playing,
-                        ) {
-                            action = Some(PanelAction::Metrics(value));
-                        }
-                    }
-                    "scenarios" => {
-                        if let Some(command) = self.scenarios.show(ui, shell) {
-                            action = Some(PanelAction::Scenario(command));
-                        }
-                    }
-                    "tools" => {
-                        action = self.show_tools(ui, shell);
-                    }
-                    "constructor" => {
-                        action = self.show_constructor(ui, shell);
-                    }
+                    "metrics" => self
+                        .metrics
+                        .show(ui, shell, self.vehicle_heat, self.tool_status.playing)
+                        .map(PanelAction::Metrics),
+                    "scenarios" => self.scenarios.show(ui, shell).map(PanelAction::Scenario),
+                    "tools" => self.show_tools(ui, shell),
+                    "constructor" => self.show_constructor(ui, shell),
                     "streetSettings" => {
                         if let Some(map) = &mut self.map {
                             map.show_selector(ui, shell);
                         }
                         self.transport.show_generation(ui, shell);
+                        None
                     }
-                    _ => {}
+                    _ => None,
                 },
             );
+            if let Some(value) = section_action.inner {
+                action = Some(value);
+            }
         });
         shell.road_appearance = appearance;
         action

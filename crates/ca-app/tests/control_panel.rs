@@ -7,23 +7,26 @@ use ca_core::map_json::MapDocument;
 use eframe::egui;
 
 #[test]
-fn tools_show_two_rows_of_tiles_and_keep_display_settings_collapsed_until_opened() {
+fn tools_work_with_map_constructor_open() {
     let ctx = egui::Context::default();
-    let mut shell = Shell::load(None);
+    let path = std::env::temp_dir().join(format!("fluvi-tools-{}.json", std::process::id()));
+    ca_app::shell::Preferences::default().save(&path).unwrap();
+    let mut shell = Shell::load(Some(path.clone()));
     let document = MapDocument::empty();
     let mut labels = Default::default();
     let mut render = |events| {
-        ctx.run(
+        let mut action = None;
+        let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1100., 850.),
+                    egui::vec2(1100., 1200.),
                 )),
                 events,
                 ..Default::default()
             },
             |ctx| {
-                ControlPanel {
+                action = ControlPanel {
                     labels: &mut labels,
                     vehicle_heat: false,
                     metrics: &mut Default::default(),
@@ -39,7 +42,8 @@ fn tools_show_two_rows_of_tiles_and_keep_display_settings_collapsed_until_opened
                 }
                 .show(ctx, &mut shell);
             },
-        )
+        );
+        (output, action)
     };
     let text = |output: &egui::FullOutput, label: &str| {
         output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -50,7 +54,7 @@ fn tools_show_two_rows_of_tiles_and_keep_display_settings_collapsed_until_opened
         })
     };
     render(vec![]);
-    let closed = render(vec![]);
+    let (closed, _) = render(vec![]);
     let street = text(&closed, "Calle").unwrap();
     let roundabout = text(&closed, "Glorieta").unwrap();
     let rectangle = text(&closed, "Edificio rectangular").unwrap();
@@ -60,19 +64,69 @@ fn tools_show_two_rows_of_tiles_and_keep_display_settings_collapsed_until_opened
     assert!(street.y < rectangle.y);
     assert!(text(&closed, "Etiquetas del mapa").is_none());
 
-    let display = text(&closed, "Vista del mapa").unwrap();
-    let pointer_button = |pressed| egui::Event::PointerButton {
-        pos: display,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
+    let mut click = |label| {
+        let (frame, _) = render(vec![]);
+        let pos = text(&frame, label).unwrap_or_else(|| panic!("missing {label}"));
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(vec![egui::Event::PointerMoved(pos)]);
+        render(vec![button(true)]);
+        render(vec![button(false)])
     };
-    render(vec![
-        egui::Event::PointerMoved(display),
-        pointer_button(true),
-    ]);
-    let open = render(vec![pointer_button(false)]);
+    let display = text(&closed, "Vista del mapa").unwrap();
+    let (open, _) = click("Vista del mapa");
     assert!(text(&open, "Etiquetas del mapa").unwrap().y > display.y);
+
+    assert!(matches!(
+        click("Conectar calles").1,
+        Some(PanelAction::Connection)
+    ));
+    let (constructor, _) = click("Constructor de Mapas");
+    assert!(text(&constructor, "Mapa actual").is_some());
+    assert!(
+        matches!(click("Conectar calles").1, Some(PanelAction::Connection)),
+        "Connect Streets must also work with Map Constructor open"
+    );
+    use ca_app::buildings::Tool;
+    assert!(matches!(
+        click("Edificio rectangular").1,
+        Some(PanelAction::BuildingTool(Tool::Rectangle))
+    ));
+    assert!(matches!(
+        click("Edificio irregular").1,
+        Some(PanelAction::BuildingTool(Tool::Polygon))
+    ));
+    assert!(matches!(
+        click("Colocar imagen de edificio").1,
+        Some(PanelAction::UploadBuildingImage)
+    ));
+    assert!(matches!(
+        click("Guardar mapa completo en PNG").1,
+        Some(PanelAction::Screenshot)
+    ));
+    assert!(matches!(
+        click("Imagen de referencia").1,
+        Some(PanelAction::ReferenceImage)
+    ));
+    click("Simulación");
+    assert!(matches!(
+        click("Ajustar fecha y hora").1,
+        Some(PanelAction::ScenarioTime)
+    ));
+    assert!(matches!(
+        click("Editar tráfico por hora").1,
+        Some(PanelAction::Profiles)
+    ));
+    click("Avanzado");
+    assert!(matches!(
+        click("Mostrar perfilador (F12)").1,
+        Some(PanelAction::Profiler(true))
+    ));
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
