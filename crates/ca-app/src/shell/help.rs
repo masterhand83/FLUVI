@@ -5,11 +5,9 @@ use eframe::egui;
 use serde_json::Value;
 use std::sync::OnceLock;
 
+mod credits;
 mod map_files;
 mod traffic_model;
-
-const MAINTAINER: &str = "Robin Miguel Santiago Apreza";
-const GITHUB: &str = "https://github.com/masterhand83";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum HelpPage {
@@ -71,14 +69,14 @@ fn legacy_block(block: &Value) -> Block {
     }
 }
 
-fn information(source: &str, translator: &Translator, headings: [&str; 5]) -> Vec<Topic> {
+fn information(source: &str, translator: &Translator, headings: [&str; 4]) -> Vec<Topic> {
     let source: Value = serde_json::from_str(source).expect("built-in legacy help JSON");
     let blocks = source["information"]["blocks"]
         .as_array()
         .expect("legacy information blocks");
     // The generated snapshot keeps its original layout and wording. Route its
     // reference material into v2 topics without showing obsolete browser advice.
-    let [intro, model, files, warnings, credits] = headings.map(|title| {
+    let [intro, model, files, warnings] = headings.map(|title| {
         blocks
             .iter()
             .position(|block| block["kind"] == "heading" && block["text"] == title)
@@ -92,11 +90,6 @@ fn information(source: &str, translator: &Translator, headings: [&str; 5]) -> Ve
         .filter(|block| block["kind"] == "code")
         .map(legacy_block)
         .collect();
-    let mut original_credits = vec![Block {
-        kind: Kind::Heading,
-        text: tr("aboutModal.originalTeam"),
-    }];
-    original_credits.extend(blocks[credits + 2..].iter().map(legacy_block));
     vec![
         Topic {
             title: tr("aboutModal.overview"),
@@ -113,7 +106,7 @@ fn information(source: &str, translator: &Translator, headings: [&str; 5]) -> Ve
         },
         Topic {
             title: tr("aboutModal.credits"),
-            blocks: original_credits,
+            blocks: Vec::new(),
         },
     ]
 }
@@ -156,7 +149,6 @@ fn catalog(language: Language) -> &'static Catalog {
                 "2 Algorithms",
                 "3 File Format",
                 "4 Warnings",
-                "5 Credits",
             ],
         ),
         Language::Spanish => (
@@ -168,7 +160,6 @@ fn catalog(language: Language) -> &'static Catalog {
                 "2 Algoritmos",
                 "3 Formato de Archivos",
                 "4 Advertencias",
-                "5 Créditos",
             ],
         ),
     };
@@ -246,11 +237,6 @@ impl HelpDialog {
             }
 
             ui.separator();
-            if self.page == HelpPage::Information {
-                ui.strong(MAINTAINER);
-                ui.small(tr("aboutModal.maintainer"));
-                ui.hyperlink_to("GitHub · @masterhand83", GITHUB);
-            }
             // Keep the footer at button height when the window shrinks.
             ui.allocate_ui_with_layout(
                 egui::vec2(width, ui.spacing().interact_size.y),
@@ -276,6 +262,10 @@ impl HelpDialog {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(4.0);
+                if self.page == HelpPage::Information && self.topic == 3 {
+                    credits::show(ui, &topic.title, translator);
+                    return;
+                }
                 if self.page == HelpPage::Information && self.topic == 1 {
                     self.model.show(ui, translator);
                     return;
@@ -349,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn information_retains_the_map_example_and_original_credits() {
+    fn information_retains_the_map_example() {
         for language in [Language::English, Language::Spanish] {
             let topics = &catalog(language).information;
             let example = topics[2]
@@ -360,22 +350,6 @@ mod tests {
             let example: Value = serde_json::from_str(&example.text).unwrap();
             assert_eq!(example["calles"][0]["carriles"], 3);
             assert_eq!(example["edificios"][0]["label"], "ESCOM");
-            for credit in [
-                "Connor Urbano Mendoza",
-                "Luis Gael Molina Figueroa",
-                "Denisse Márquez Morales",
-                "Juárez Martínez Genaro",
-                "Maldonado Castillo Idalia",
-                "Artificial Life Robotics",
-            ] {
-                assert!(
-                    topics[3]
-                        .blocks
-                        .iter()
-                        .any(|block| block.text.contains(credit)),
-                    "{credit}"
-                );
-            }
         }
     }
 }

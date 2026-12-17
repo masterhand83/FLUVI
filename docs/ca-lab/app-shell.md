@@ -172,11 +172,13 @@ About → View Full Information and View Full Guide open offline dialogs in the
 session language. Select a topic in the index to change the scrollable article.
 In a narrow window, use the topic menu above the article. Close, Escape, or a
 backdrop click dismisses the dialog. The Close button stays outside the article.
-The FLUVI 2 maintainer credit and GitHub link appear in Full Information.
+Credits uses separate FLUVI 1 and FLUVI 2 sections with the same text style for
+all contributor names. Roles appear beside the names in wide articles and above
+them in narrow ones. The FLUVI 2 section includes the maintainer and GitHub link.
 
 `shell/help/guide-{es,en}.json` contains the native guide. `shell/help.rs` uses
 the generated `shell/help/{es,en}.json` snapshot for the original project
-overview, Rule 184 table, v1 JSON example, and original credits. Run
+overview and v1 JSON example. `shell/help/credits.rs` owns the native credits. Run
 `python3 scripts/extract-v1-help.py` to refresh that snapshot from the v1 source.
 Focused checks: `cargo test -p ca-app --lib shell::` and
 `python3 -m unittest discover -s scripts -p test_extract_v1_help.py`.

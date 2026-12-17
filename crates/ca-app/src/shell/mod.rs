@@ -392,20 +392,24 @@ mod tests {
                     ),
                 };
                 assert!(text_rect(&output, expected).is_some(), "{expected}");
-                assert_eq!(
-                    text_rect(&output, "Robin Miguel Santiago Apreza").is_some(),
-                    !guide
-                );
-                assert_eq!(
-                    text_rect(&output, "GitHub · @masterhand83").is_some(),
-                    !guide
-                );
+                assert!(text_rect(&output, "Robin Miguel Santiago Apreza").is_none());
+                assert!(text_rect(&output, "GitHub · @masterhand83").is_none());
                 assert!(text_rect(&output, article).is_none(), "{article}");
                 click(&mut shell, &ctx, text_rect(&output, topic).unwrap());
                 let output = frame(&mut shell, &ctx, vec![]);
                 let article = text_rect(&output, article).unwrap();
                 let index = text_rect(&output, topic).unwrap();
                 assert!(article.left() > index.right());
+                let output = if guide {
+                    output
+                } else {
+                    let credits = text_rect(&output, &shell.tr("aboutModal.credits", &[])).unwrap();
+                    click(&mut shell, &ctx, credits);
+                    let output = frame(&mut shell, &ctx, vec![]);
+                    assert!(text_rect(&output, "Connor Urbano Mendoza").is_some());
+                    assert!(text_rect(&output, "soyconnor@outlook.com").is_some());
+                    output
+                };
                 let close = text_rect(&output, &shell.tr("common.close", &[])).unwrap();
                 assert!(close.bottom() <= 850.0);
                 click(&mut shell, &ctx, close);
