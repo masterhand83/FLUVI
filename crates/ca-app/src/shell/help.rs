@@ -5,6 +5,8 @@ use eframe::egui;
 use serde_json::Value;
 use std::sync::OnceLock;
 
+mod traffic_model;
+
 const MAINTAINER: &str = "Robin Miguel Santiago Apreza";
 const GITHUB: &str = "https://github.com/masterhand83";
 
@@ -17,6 +19,7 @@ pub(super) enum HelpPage {
 pub(super) struct HelpDialog {
     pub(super) page: HelpPage,
     topic: usize,
+    model: traffic_model::Explorer,
 }
 
 struct Topic {
@@ -36,7 +39,6 @@ enum Kind {
     Item,
     Step(usize),
     Code,
-    Row,
 }
 
 struct Catalog {
@@ -62,7 +64,6 @@ fn legacy_block(block: &Value) -> Block {
             "paragraph" => Kind::Paragraph,
             "item" => Kind::Item,
             "code" => Kind::Code,
-            "row" => Kind::Row,
             kind => panic!("unknown help block: {kind}"),
         },
         text: string(&block["text"]).into(),
@@ -85,19 +86,6 @@ fn information(source: &str, translator: &Translator, headings: [&str; 5]) -> Ve
     let tr = |key| translator.tr(key, &[]);
     let mut overview = vec![paragraph(tr("aboutModal.overviewLead"))];
     overview.extend(blocks[intro + 1..model].iter().map(legacy_block));
-    let mut model_blocks: Vec<Block> = Vec::new();
-    for block in blocks[model + 1..files].iter().map(legacy_block) {
-        if block.kind == Kind::Row
-            && let Some(previous) = model_blocks
-                .last_mut()
-                .filter(|previous| previous.kind == Kind::Row)
-        {
-            previous.text.push('\n');
-            previous.text.push_str(&block.text);
-        } else {
-            model_blocks.push(block);
-        }
-    }
     let mut map_files = vec![paragraph(tr("aboutModal.filesLead"))];
     map_files.extend(
         blocks[files + 1..warnings]
@@ -117,7 +105,8 @@ fn information(source: &str, translator: &Translator, headings: [&str; 5]) -> Ve
         },
         Topic {
             title: tr("aboutModal.model"),
-            blocks: model_blocks,
+            // The interactive article replaces the generated snapshot's static table.
+            blocks: Vec::new(),
         },
         Topic {
             title: tr("aboutModal.files"),
@@ -192,7 +181,11 @@ fn catalog(language: Language) -> &'static Catalog {
 
 impl HelpDialog {
     pub(super) fn new(page: HelpPage) -> Self {
-        Self { page, topic: 0 }
+        Self {
+            page,
+            topic: 0,
+            model: Default::default(),
+        }
     }
 
     /// Returns true when the user dismisses the modal.
@@ -205,8 +198,12 @@ impl HelpDialog {
         let tr = |key| translator.tr(key, &[]);
         let modal = egui::Modal::new("shell-help".into()).show(ctx, |ui| {
             let screen = ctx.content_rect();
-            let width = (screen.width() - 48.0).clamp(120.0, 720.0);
-            let height = (screen.height() - 175.0).clamp(55.0, 320.0);
+            let (max_width, max_height) = match self.page {
+                HelpPage::Information => (760.0, 475.0),
+                HelpPage::Guide => (720.0, 320.0),
+            };
+            let width = (screen.width() - 48.0).clamp(120.0, max_width);
+            let height = (screen.height() - 175.0).clamp(55.0, max_height);
             ui.set_width(width);
             ui.small(format!("FLUVI 2 · {}", tr("aboutModal.simulator")));
             icons::heading(ui, icon, tr(title));
@@ -235,7 +232,7 @@ impl HelpDialog {
                                 }
                             });
                         });
-                    ui.vertical(|ui| self.article(ui, topics, height));
+                    ui.vertical(|ui| self.article(ui, topics, height, translator));
                 });
             } else {
                 egui::ComboBox::from_id_salt("help-topics")
@@ -246,7 +243,7 @@ impl HelpDialog {
                             ui.selectable_value(&mut self.topic, index, &topic.title);
                         }
                     });
-                self.article(ui, topics, height - 28.0);
+                self.article(ui, topics, height - 28.0, translator);
             }
 
             ui.separator();
@@ -255,15 +252,24 @@ impl HelpDialog {
                 ui.small(tr("aboutModal.maintainer"));
                 ui.hyperlink_to("GitHub · @masterhand83", GITHUB);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.button(tr("common.close")).clicked()
-            })
+            // Keep the footer at button height when the window shrinks.
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| ui.button(tr("common.close")).clicked(),
+            )
             .inner
         });
         modal.inner || modal.should_close()
     }
 
-    fn article(&self, ui: &mut egui::Ui, topics: &[Topic], height: f32) {
+    fn article(
+        &mut self,
+        ui: &mut egui::Ui,
+        topics: &[Topic],
+        height: f32,
+        translator: &Translator,
+    ) {
         let topic = &topics[self.topic];
         egui::ScrollArea::vertical()
             .id_salt(("help-article", self.page, self.topic))
@@ -271,6 +277,10 @@ impl HelpDialog {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(4.0);
+                if self.page == HelpPage::Information && self.topic == 1 {
+                    self.model.show(ui, translator);
+                    return;
+                }
                 ui.heading(&topic.title);
                 ui.add_space(5.0);
                 for (index, block) in topic.blocks.iter().enumerate() {
@@ -292,7 +302,7 @@ impl HelpDialog {
                             });
                             ui.add_space(4.0);
                         }
-                        Kind::Code | Kind::Row => {
+                        Kind::Code => {
                             egui::ScrollArea::horizontal()
                                 .id_salt(("help-example", index))
                                 .show(ui, |ui| {
@@ -318,12 +328,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn information_retains_the_rule_table_map_example_and_original_credits() {
+    fn traffic_topic_shows_the_initial_result_and_pattern_picker_in_both_languages() {
+        for (language, result, patterns) in [
+            (Language::English, "Empty.", "All eight patterns"),
+            (Language::Spanish, "Vacía.", "Los ocho patrones"),
+        ] {
+            let mut dialog = HelpDialog::new(HelpPage::Information);
+            dialog.topic = 1;
+            let translator = Translator::new(language);
+            let ctx = egui::Context::default();
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(570.);
+                    dialog.article(ui, &catalog(language).information, 475., &translator);
+                });
+            });
+            for expected in [result, patterns] {
+                assert!(
+                    output.shapes.iter().any(|shape| matches!(
+                        &shape.shape, egui::Shape::Text(text) if text.galley.text() == expected
+                    )),
+                    "Missing {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn information_retains_the_map_example_and_original_credits() {
         for language in [Language::English, Language::Spanish] {
             let topics = &catalog(language).information;
-            let model = &topics[1].blocks;
-            let table = model.iter().find(|block| block.kind == Kind::Row).unwrap();
-            assert_eq!(table.text.lines().count(), 9);
             let example = topics[2]
                 .blocks
                 .iter()
