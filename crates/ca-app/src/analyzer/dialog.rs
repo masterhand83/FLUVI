@@ -177,21 +177,23 @@ impl AnalyzerDialog {
 }
 
 fn results(ui: &mut egui::Ui, analysis: &Analysis, shell: &Shell) {
-    for (key, label) in [
-        ("estadisticas", "analyzer.statistics"),
-        ("analisis_dias", "analyzer.days"),
-        ("correlaciones", "analyzer.correlations"),
-        ("capacidad", "analyzer.capacity"),
-        ("eventos_criticos", "analyzer.events"),
-        ("clustering", "analyzer.clustering"),
-        ("temporal", "analyzer.trends"),
-    ] {
-        egui::CollapsingHeader::new(shell.tr(label, &[]))
-            .id_salt(key)
-            .show(ui, |ui| {
-                show_value(ui, &analysis.report.results[key], key);
-            });
-    }
+    crate::animation::instant(&ui.ctx().clone(), || {
+        for (key, label) in [
+            ("estadisticas", "analyzer.statistics"),
+            ("analisis_dias", "analyzer.days"),
+            ("correlaciones", "analyzer.correlations"),
+            ("capacidad", "analyzer.capacity"),
+            ("eventos_criticos", "analyzer.events"),
+            ("clustering", "analyzer.clustering"),
+            ("temporal", "analyzer.trends"),
+        ] {
+            egui::CollapsingHeader::new(shell.tr(label, &[]))
+                .id_salt(key)
+                .show(ui, |ui| {
+                    show_value(ui, &analysis.report.results[key], key);
+                });
+        }
+    });
 }
 fn show_value(ui: &mut egui::Ui, value: &serde_json::Value, id: &str) {
     if let (Some(columns), Some(rows)) = (value["columns"].as_array(), value["rows"].as_array()) {

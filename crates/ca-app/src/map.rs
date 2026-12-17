@@ -271,18 +271,20 @@ impl MapInteraction {
 
     pub fn show_selector(&mut self, ui: &mut egui::Ui, shell: &crate::shell::Shell) {
         let previous = self.selected;
-        egui::ComboBox::from_id_salt("street-selector")
-            .selected_text(
-                self.selected
-                    .and_then(|id| self.names.get(id))
-                    .cloned()
-                    .unwrap_or_else(|| shell.tr("streetDrawing.select", &[])),
-            )
-            .show_ui(ui, |ui| {
-                for &id in &self.sorted {
-                    ui.selectable_value(&mut self.selected, Some(id), &self.names[id]);
-                }
-            });
+        crate::animation::instant(&ui.ctx().clone(), || {
+            egui::ComboBox::from_id_salt("street-selector")
+                .selected_text(
+                    self.selected
+                        .and_then(|id| self.names.get(id))
+                        .cloned()
+                        .unwrap_or_else(|| shell.tr("streetDrawing.select", &[])),
+                )
+                .show_ui(ui, |ui| {
+                    for &id in &self.sorted {
+                        ui.selectable_value(&mut self.selected, Some(id), &self.names[id]);
+                    }
+                });
+        });
         if self.selected != previous {
             self.clear_bulk();
         }

@@ -149,19 +149,21 @@ impl Toolbar<'_> {
             egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&button));
             return None;
         }
-        egui::Popup::menu(&button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_min_width(240.);
-                ui.set_max_width(340.);
-                ui.spacing_mut().slider_width = 78.;
-                if include_speed {
-                    self.speed(ui);
-                    ui.separator();
-                }
-                self.vehicles(ui)
-            })
-            .and_then(|response| response.inner)
+        crate::animation::instant(ui.ctx(), || {
+            egui::Popup::menu(&button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(240.);
+                    ui.set_max_width(340.);
+                    ui.spacing_mut().slider_width = 78.;
+                    if include_speed {
+                        self.speed(ui);
+                        ui.separator();
+                    }
+                    self.vehicles(ui)
+                })
+                .and_then(|response| response.inner)
+        })
     }
 }
 

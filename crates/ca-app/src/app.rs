@@ -1773,7 +1773,11 @@ impl eframe::App for App {
         }
         self.shell.overlays(ctx);
         if self.profiler {
-            self.profiler = puffin_egui::profiler_window(ctx);
+            egui::Window::new("Profiler")
+                .default_size([1024., 600.])
+                .fade_in(false)
+                .open(&mut self.profiler)
+                .show(ctx, puffin_egui::profiler_ui);
         }
         ctx.request_repaint();
     }

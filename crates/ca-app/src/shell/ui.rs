@@ -122,7 +122,10 @@ impl Shell {
                                 if header.clicked() {
                                     prefs.panels_open[index] = !prefs.panels_open[index];
                                     if section == "metrics" && prefs.panels_open[index] {
-                                        header.scroll_to_me(Some(egui::Align::TOP));
+                                        header.scroll_to_me_animation(
+                                            Some(egui::Align::TOP),
+                                            egui::style::ScrollAnimation::none(),
+                                        );
                                     }
                                 }
                                 if prefs.panels_open[index] {
