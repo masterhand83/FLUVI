@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scenario Settings · FLUVI v2</title>
+  <link rel="icon" href="data:,">
+  <style>
+    @font-face {
+      font-family: Oxanium;
+      src: url("../../crates/ca-app/assets/fonts/Oxanium.ttf") format("truetype");
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: dark;
+      --panel: #262626;
+      --surface: #302f2b;
+      --raised: #3e3a34;
+      --border: #665d50;
+      --text: #f0dfb8;
+      --muted: #c2b598;
+      --accent: #e1df7a;
+      --selected: #49482f;
+      --ink: #201f17;
+      --radius: 7px;
+      background: #1e201c;
+      color: var(--text);
+      font: 15px/1.4 Oxanium, system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body, h1, h2, h3, p { margin: 0; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    .icon { width: 18px; height: 18px; flex: none; vertical-align: middle; }
+    button, input, select { font: inherit; }
+    button, summary, select, input[type="checkbox"], input[type="range"] { cursor: pointer; }
+
+    .app-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 18px; background: #211f1c; border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 700; letter-spacing: .1em; }
+    .brand small { color: var(--muted); margin-left: 5px; letter-spacing: 0; }
+    .app-bar > span { font-size: .79rem; color: var(--muted); text-align: right; }
+    .workspace { display: grid; grid-template-columns: 357px minmax(0, 1fr); min-height: calc(100svh - 46px); }
+    .sidebar {
+      position: sticky; top: 0; align-self: start; max-height: calc(100svh - 46px);
+      overflow: auto; scrollbar-width: thin; scrollbar-gutter: stable; background: var(--panel);
+      border-right: 1px solid var(--border); padding: 6px 6px 84px;
+      min-height: calc(100svh - 46px);
+    }
+    .section-heading {
+      display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 8px 11px;
+      background: var(--selected); border: 1px solid #bcb942; border-radius: var(--radius);
+      font-size: 1.17rem;
+    }
+    .section-heading .icon:last-child { margin-left: auto; width: 15px; }
+    #stage { padding: 12px 12px 0; }
+    .variant, .stack { display: grid; gap: 10px; min-width: 0; }
+    .stack.tight { gap: 6px; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .between { justify-content: space-between; }
+    .eyebrow {
+      color: var(--muted); font-size: .72rem; letter-spacing: .07em; text-transform: uppercase;
+      font-weight: 700;
+    }
+    .hint, .meta { color: var(--muted); font-size: .81rem; }
+    .meta { display: block; }
+    .button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      min-height: 36px; padding: 5px 9px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); color: var(--text); text-align: left;
+      transition: border-color 120ms ease-out, background-color 120ms ease-out;
+    }
+    .button .icon { color: var(--accent); }
+    .button[aria-pressed="true"] {
+      background: var(--selected); border-color: var(--accent);
+    }
+    .button.primary { color: var(--ink); background: var(--accent); border-color: var(--accent); font-weight: 700; }
+    .button.primary .icon { color: inherit; }
+    .button.quiet { background: transparent; }
+    .button.danger { color: #f2ba9d; }
+    .button.danger .icon { color: inherit; }
+    .button:disabled { opacity: .5; cursor: default; }
+    @media (hover: hover) {
+      .button:not(:disabled):hover, summary:hover { border-color: var(--accent); }
+    }
+    .library-button { justify-content: space-between; }
+    .library-button .row { min-width: 0; }
+    .library-name { overflow-wrap: anywhere; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+    .rule { border-top: 1px solid var(--border); padding-top: 10px; }
+    .strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+    .brush-button { flex-direction: column; text-align: center; min-height: 57px; padding-inline: 3px; font-size: .82rem; }
+    .brush-tip {
+      min-height: 54px; padding: 7px 8px; border-left: 2px solid #8d8959;
+      background: #2f2e26; align-items: start;
+    }
+    .brush-tip > div { flex: 1; }
+    .brush-tip strong { display: block; font-size: .84rem; }
+    .brush-tip .button { min-height: 31px; font-size: .78rem; }
+    .field { display: grid; gap: 4px; color: var(--muted); font-size: .85rem; }
+    .field input, .field select {
+      min-width: 0; color: var(--text); background: #212220; border: 1px solid var(--border);
+      border-radius: 5px; padding: 5px 8px;
+    }
+    .field input[type="range"] { width: 100%; margin: 1px 0 0; padding: 0; }
+    .field output, .badge { font-variant-numeric: tabular-nums; }
+    .field output { color: var(--accent); }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    input[type="range"], input[type="checkbox"] { accent-color: var(--accent); }
+    input[type="checkbox"] { width: 17px; height: 17px; margin: 0; flex: none; }
+    .rule-toggle { min-height: 30px; font-weight: 700; }
+    .rule-toggle .icon { color: var(--accent); }
+    .error { color: #f2ba9d; font-size: .8rem; }
+    details > summary {
+      list-style: none; display: flex; align-items: center; gap: 8px; min-height: 42px;
+      padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+    }
+    details > summary::-webkit-details-marker { display: none; }
+    summary > .copy { flex: 1; }
+    summary .chevron { width: 15px; transition: transform 150ms ease-out; }
+    details[open] > summary .chevron { transform: rotate(90deg); }
+    details > .detail-body { padding: 8px 2px 3px; }
+    .action-list .button { justify-content: start; }
+    .badge {
+      color: var(--muted); border: 1px solid var(--border); border-radius: 99px;
+      padding: 2px 7px; font-size: .72rem; white-space: nowrap;
+    }
+    .tile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .tile-grid .button { display: grid; gap: 4px; justify-content: stretch; text-align: center; font-size: .81rem; padding: 4px 4px 6px; }
+    .swatch { display: block; width: 100%; height: 42px; color: var(--accent); border-radius: 4px; background: #232824; }
+    .swatch .swatch-road { fill: #3d4140; stroke: #7a7c6f; }
+    .swatch .swatch-lane { stroke: #b9b6a2; stroke-dasharray: 8 5; }
+    .swatch .symbol { fill: var(--mark); stroke: #141918; }
+    .swatch .art-icon { color: #151714; }
+    .tile-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .tile-grid.four .swatch { height: 33px; }
+    .tile-grid.four .button { line-height: 1.2; align-content: start; overflow-wrap: anywhere; }
+    .brush-dock {
+      padding: 8px; border: 1px solid #8d8959; border-radius: var(--radius);
+      background: #2f2e26;
+    }
+    .effect { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    .effect > summary { min-height: 54px; border: 1px solid transparent; margin: -1px; }
+    .effect > summary > .swatch { width: 50px; height: 32px; flex: none; }
+    .effect > .detail-body { border-top: 1px solid var(--border); padding: 9px; }
+    .effect .tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .effect .tile-grid:has(> :only-child) { grid-template-columns: 1fr; }
+    .effect .tile-grid > .button:only-child {
+      grid-template-columns: 67px 1fr; align-items: center; text-align: left; gap: 9px;
+    }
+    .effect .badge { color: var(--accent); }
+
+    .map-demo { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; padding: 20px 20px 90px; gap: 13px; }
+    .map-demo h2 { font-size: 1.12rem; }
+    .map-canvas {
+      display: grid; align-content: center; gap: clamp(22px, 6vh, 65px);
+      padding: clamp(15px, 4vw, 52px); min-height: 335px; border: 1px solid #626951;
+      border-radius: 9px; background-color: #30392c;
+      background-image: radial-gradient(circle, #77836855 1px, transparent 1px);
+      background-size: 22px 22px;
+    }
+    .street { min-width: 0; }
+    .street-name { color: #edead2; margin-bottom: 5px; text-shadow: 0 1px 3px #1b2119; font-size: .86rem; }
+    .road { border-block: 2px solid #9ba18e; background: #25292b; }
+    .lane { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    .lane + .lane { border-top: 1px dashed #bbbba6; }
+    .cell {
+      display: grid; place-items: center; aspect-ratio: 1.27; max-height: 37px; min-width: 0;
+      padding: 0; color: #e6debf; background: transparent; border: 0; border-right: 1px solid #ffffff14;
+      touch-action: none; user-select: none;
+    }
+    .cell:focus-visible { outline-offset: -2px; }
+    .cell[data-mark] { color: #161815; background: var(--mark); }
+    .cell[data-mark="accident"] { outline: 1px dashed #e2aa72; outline-offset: -2px; }
+    .cell[data-car]::before {
+      content: ""; display: block; width: 66%; height: 49%; border-radius: 3px; background: var(--car);
+      border-right: 4px solid #ffffff63; border-left: 3px solid #16202780;
+    }
+    .cell[data-car="0"] { --car: #94b3bb; }
+    .cell[data-car="1"] { --car: #d9b771; }
+    .cell[data-car="2"] { --car: #d79378; }
+    .map-canvas[data-brush] .cell:not([data-car]) { cursor: crosshair; }
+    @media (hover: hover) {
+      .map-canvas[data-brush] .cell:not([data-car], [data-mark]):hover { background: #e1df7a55; }
+    }
+    [data-mark="block"], [data-mark="accident"] { --mark: #db9468; }
+    [data-mark="flood"] { --mark: #8fbfd8; }
+    [data-mark="pothole"] { --mark: #b9a687; }
+    [data-mark="worker"], [data-mark="cone"] { --mark: #ecc269; }
+    [data-mark="tree"] { --mark: #91b787; }
+    .cell .icon { width: min(84%, 20px); }
+    .map-footer { align-items: start; justify-content: space-between; flex-wrap: wrap; }
+    .map-footer .button { flex: none; }
+    #map-count { color: var(--accent); }
+    #map-status { min-height: 2.8em; }
+
+    dialog {
+      width: min(410px, calc(100% - 24px)); margin: auto; color: var(--text);
+      background: var(--panel); border: 1px solid var(--border); padding: 16px;
+      border-radius: var(--radius);
+    }
+    dialog::backdrop { background: #121410b8; }
+    .dialog-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 7px; }
+    @media (max-width: 700px) {
+      .workspace { display: flex; flex-direction: column; }
+      .sidebar { position: static; min-height: 0; max-height: none; padding-bottom: 18px; border-right: 0; }
+      .map-demo { padding: 12px 10px 92px; }
+      .map-canvas { min-height: 230px; gap: 24px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .button, summary .chevron { transition: none; }
+    }
+
+    .proto-picker {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(10, 10, 10, 0.82);
+      -webkit-backdrop-filter: blur(12px) saturate(1.4);
+      backdrop-filter: blur(12px) saturate(1.4);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+        0 8px 24px rgba(0, 0, 0, 0.24),
+        0 2px 6px rgba(0, 0, 0, 0.12);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .proto-picker-highlight {
+      position: absolute;
+      top: 4px;
+      left: 0;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    /* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+    .proto-picker[data-ready] .proto-picker-highlight {
+      transition:
+        transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+        width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+    }
+
+    .proto-picker-item {
+      position: relative; /* sits above the highlight */
+      display: flex;
+      align-items: center;
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.55);
+      font: inherit;
+      cursor: pointer;
+      transition:
+        color 150ms ease-out,
+        transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .proto-picker-item:hover {
+        color: rgba(255, 255, 255, 0.85);
+      }
+    }
+
+    .proto-picker-item:active {
+      transform: scale(0.97);
+    }
+
+    .proto-picker-item:focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.4);
+      outline-offset: 2px;
+    }
+
+    .proto-picker-item[data-active] {
+      color: #fff;
+    }
+
+    .proto-picker-divider {
+      width: 1px;
+      height: 16px;
+      margin: 0 4px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .proto-picker-replay {
+      padding: 0 10px;
+      font-size: 14px;
+    }
+
+    .proto-picker[data-position="top"] {
+      bottom: auto;
+      top: 24px;
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="icon-scenario" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 5 4-5 4z"/></symbol>
+      <symbol id="icon-library" viewBox="0 0 24 24"><path d="M3 4h12v16H3zm4 4h4m-4 4h4m7-7 3 14"/></symbol>
+      <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="icon-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+      <symbol id="icon-block" viewBox="0 0 24 24"><path d="M4 8h16v7H4zm2 7v4m12-4v4M6 14l5-6m2 7 6-7"/></symbol>
+      <symbol id="icon-flood" viewBox="0 0 24 24"><path d="M2 9c3 0 3-3 6-3s3 3 6 3 3-3 6-3h2M2 16c3 0 3-3 6-3s3 3 6 3 3-3 6-3h2"/></symbol>
+      <symbol id="icon-pothole" viewBox="0 0 24 24"><path d="m3 13 5-6 4 1 5-2 4 7-5 5-9-1zm5 0 3 1 4-3 2 2"/></symbol>
+      <symbol id="icon-worker" viewBox="0 0 24 24"><path d="M3 15h18v3H3zm2 0a7 7 0 0 1 14 0M12 7v5"/></symbol>
+      <symbol id="icon-tree" viewBox="0 0 24 24"><path d="m12 3 5 7h-2l4 6H5l4-6H7zm0 13v5"/></symbol>
+      <symbol id="icon-cone" viewBox="0 0 24 24"><path d="m10 4-5 14m9-14 5 14M10 4h4m-6 7h8m-9 4h10M3 18h18v3H3z"/></symbol>
+      <symbol id="icon-rain" viewBox="0 0 24 24"><path d="M6 15a4 4 0 1 1 1-8 5 5 0 0 1 10 0 4 4 0 1 1 1 8M9 15l-2 4m7-4-2 4m7-4-2 4"/></symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+      <symbol id="icon-clear" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14m-8 4v6m4-6v6"/></symbol>
+      <symbol id="icon-step" viewBox="0 0 24 24"><path d="m5 5 10 7-10 7zm13 0v14"/></symbol>
+    </defs>
+  </svg>
+  <header class="app-bar">
+    <div class="brand">FLUVI <small>v2</small></div>
+    <span>Scenario Settings · Interactive prototype</span>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar" aria-labelledby="section-title">
+      <h1 class="section-heading" id="section-title">
+        <svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-scenario"/></svg>
+        Scenario Settings
+        <svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-down"/></svg>
+      </h1>
+      <div id="stage"></div>
+    </aside>
+    <section class="map-demo" aria-labelledby="map-title">
+      <div class="row between">
+        <div><p class="eyebrow">Practice map</p><h2 id="map-title">Campus loop</h2></div>
+        <span class="badge">Traffic paused</span>
+      </div>
+      <div class="map-canvas" id="map"></div>
+      <div class="map-footer row">
+        <div>
+          <p id="map-count"></p>
+          <p class="hint" id="map-status" role="status"></p>
+        </div>
+        <button class="button" id="step" type="button">Step 2 seconds</button>
+      </div>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <nav class="proto-picker" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Kit</button>
+    <button class="proto-picker-item">Tiles</button>
+    <button class="proto-picker-item">Shelf</button>
+    <button class="proto-picker-item">Dock</button>
+    <button class="proto-picker-item">Cards</button>
+  </nav>
+  <script>
+    const icon = name => `<svg class="icon" aria-hidden="true" fill="none" stroke="currentColor"
+      stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-${name}"/></svg>`;
+
+    const marks = {
+      block: 'Lane block', flood: 'Flood', pothole: 'Pothole', worker: 'Road worker',
+      tree: 'Tree', cone: 'Traffic cone', accident: 'Accident',
+    };
+    const obstacleTypes = ['pothole', 'worker', 'tree', 'cone'];
+    const streets = ['University Avenue', 'Library Road'];
+    const occupied = new Map([[2, 0], [9, 1], [15, 2], [22, 0], [26, 2], [33, 0], [39, 1], [45, 2]]);
+    const map = document.querySelector('#map');
+    const dialog = document.querySelector('#dialog');
+    const mapCount = document.querySelector('#map-count');
+    const mapStatus = document.querySelector('#map-status');
+    const stepButton = document.querySelector('#step');
+    stepButton.insertAdjacentHTML('afterbegin', icon('step'));
+    const library = new Map([
+      ['Roadworks near the library', {cells: [[36, 'cone'], [37, 'worker'], [38, 'block']], rainChance: 10, accident: false, chance: .1, duration: 60}],
+      ['After a downpour', {cells: [[4, 'flood'], [5, 'flood'], [17, 'flood'], [41, 'flood']], rainChance: 25, accident: false, chance: .1, duration: 60}],
+    ]);
+    let state;
+
+    const button = (text, action, glyph = '', style = '', attrs = '') =>
+      `<button type="button" class="button ${style}" data-action="${action}" ${attrs}>${glyph ? icon(glyph) : ''}${text}</button>`;
+    const libraryButton = () =>
+      `<button type="button" class="button library-button" data-action="library">
+        <span class="row">${icon('library')} <span class="library-name"><strong>Scenario Library</strong>
+        <span class="meta" data-scenario-name hidden></span></span></span>${icon('chevron')}</button>`;
+    const details = (title, body, {preview, note = '', open = false, rule} = {}) =>
+      `<details ${preview ? 'class="effect"' : ''} ${open ? 'open' : ''}><summary>
+        ${preview ? swatch(preview) : ''}
+        <span class="copy">${title}${note ? `<span class="meta">${note}</span>` : ''}</span>
+        ${rule ? `<span class="badge" data-active-rule="${rule}" hidden>${rule === 'rain' ? 'Rain on' : 'On'}</span>` : ''}
+        <span class="chevron row">${icon('chevron')}</span></summary>
+        <div class="detail-body stack">${body}</div></details>`;
+    const section = (label, body, style = '') =>
+      `<section class="stack tight ${style}"><h2 class="eyebrow">${label}</h2>${body}</section>`;
+    const slider = (key, label, min) =>
+      `<label class="field"><span class="row between"><span>${label}</span><output data-value="${key}">${state[key]}%</output></span>
+        <input type="range" aria-label="${label}" data-field="${key}" min="${min}" max="100" value="${state[key]}"></label>`;
+    const brushButton = (label, key, glyph, style = 'brush-button') =>
+      button(label, 'brush', glyph, style, `data-brush="${key}" aria-pressed="false"`);
+    const brushStrip = () =>
+      `<div class="strip">${brushButton('Lane block', 'block', 'block')}
+        ${brushButton('Flood', 'flood', 'flood')}${brushButton('Obstacle', 'obstacle', 'pothole')}</div>`;
+    const obstaclePicker = () => `<label class="field" data-obstacle hidden>Obstacle type
+      <select data-field="obstacle">${obstacleTypes.map(key => `<option value="${key}">${marks[key]}</option>`).join('')}</select></label>`;
+    const brushTip = () => `<div class="brush-tip row">
+      <div><strong data-brush-title></strong><span class="hint" data-brush-help></span></div>
+      ${button('Stop', 'stop', '', 'quiet', 'aria-label="Stop painting" hidden data-stop')}
+      </div>`;
+    const paint = () => `${brushStrip()}${obstaclePicker()}${brushTip()}`;
+    const rainOptions = () => `${slider('rainChance', 'Chance per simulation step', 0)}
+      <p class="hint">A successful trial floods one empty road cell. Turning rain off keeps existing water.</p>`;
+    const accidentOptions = () => `<div class="field-grid">
+      <label class="field">Chance (%) <input type="number" min="0" max="100" step="any" data-field="chance" value="${state.chance}"></label>
+      <label class="field">Duration (s) <input type="number" min="2" max="4294967294" step="2" data-field="duration" value="${state.duration}"></label>
+      </div><p class="hint">Chance is per car, per step. Use a positive, even duration in simulation seconds.</p>
+      <p class="error" role="status" data-invalid hidden>Enter a chance from 0% to 100% and a positive, even duration.</p>`;
+    const toggle = (key, title, glyph) =>
+      `<label class="rule-toggle row"><input type="checkbox" data-toggle="${key}">${icon(glyph)}${title}</label>`;
+    const ruleCard = (key, title, glyph, options) =>
+      `<div class="card stack tight">${toggle(key, title, glyph)}
+      <div class="stack tight" data-options="${key}" hidden>${options}</div></div>`;
+    const rules = () => `${ruleCard('rain', 'Random rain', 'rain', rainOptions())}
+      ${ruleCard('accident', 'Random accidents', 'clock', accidentOptions())}`;
+    const instant = (style = 'primary') => `<div class="stack tight">
+      ${slider('floodChance', 'Share of road cells', 1)}
+      ${button('Flood now', 'instant', 'flood', style)}
+      <p class="hint">Adds water to empty cells, up to the selected share of the whole map.</p></div>`;
+    const massFlood = () => button('Flood all but one lane', 'mass', 'flood');
+    const scatter = () => button('Scatter potholes (5%)', 'scatter', 'pothole');
+    const bulk = () => `<div class="stack tight action-list">
+      ${massFlood()}${scatter()}
+      <p class="hint">Both actions replace existing disruptions.</p></div>`;
+    const clear = () => button('Clear disruptions', 'clear', 'clear', 'quiet danger');
+
+    // 1. Toolbox: stable groups with familiar editor controls.
+    function toolsVariant() {
+      return `<div class="variant tools">
+        ${libraryButton()}
+        ${section('Place on the map', paint())}
+        ${section('During the simulation', rules(), 'rule')}
+        ${details('Apply to the whole map', `${instant()}${bulk()}`, {open: true})}
+        ${clear()}</div>`;
+    }
+
+    // Illustrated brushes for Tiles and the three hybrids.
+    function swatch(key) {
+      return `<svg class="swatch" viewBox="0 0 86 43" data-mark="${key}" aria-hidden="true">
+        <rect class="swatch-road" x="-1" y="5" width="88" height="33"/>
+        <path class="swatch-lane" d="M0 22h86"/>
+        <rect class="symbol" x="28" y="8" width="30" height="26" rx="4"/>
+        <use class="art-icon" href="#icon-${key === 'accident' ? 'block' : key}" x="33" y="11" width="20" height="20"
+          fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
+    }
+    const allBrushes = ['block', 'flood', ...obstacleTypes];
+    const brushTiles = (keys, style = '') => `<div class="tile-grid ${style}">${keys.map(key =>
+      brushButton(`${swatch(key)}<span>${marks[key]}</span>`, key, '', '')).join('')}</div>`;
+
+    function tilesVariant() {
+      return `<div class="variant palette">
+        ${section('Pick a map brush', `${brushTiles(allBrushes)}${brushTip()}`)}
+        ${details('Automatic events', rules(), {note: 'Random rain and accidents'})}
+        ${details('Map-wide effects', `${instant()}${bulk()}`, {note: 'Flood or scatter potholes'})}
+        ${libraryButton()}${clear()}</div>`;
+    }
+
+    // Shelf: every brush and both rule switches are visible on the same surface.
+    function shelfVariant() {
+      return `<div class="variant shelf">${libraryButton()}
+        ${section('Place on the map', `${brushTiles(allBrushes)}${brushTip()}`)}
+        ${section('During the simulation', rules(), 'rule')}
+        ${details('Apply to the whole map', `${instant()}${bulk()}`, {note: 'Flood roads or scatter potholes'})}
+        ${clear()}</div>`;
+    }
+
+    // Dock: the compact toolbar opens an illustrated tray only in Obstacle mode.
+    function dockVariant() {
+      const obstacleTray = `<div class="brush-dock stack tight" data-obstacle hidden>
+        <h3 class="eyebrow">Obstacle type</h3>${brushTiles(obstacleTypes, 'four')}</div>`;
+      return `<div class="variant dock">${libraryButton()}
+        ${section('Place on the map', `${brushStrip()}${obstacleTray}${brushTip()}`)}
+        ${section('During the simulation', rules(), 'rule')}
+        ${section('Apply now', `${instant()}${details('Replace existing disruptions', bulk())}`, 'rule')}
+        ${clear()}</div>`;
+    }
+
+    // Cards: keep the manual brush, automatic rule, and one-shot actions for each effect together.
+    function cardsVariant() {
+      return `<div class="variant effects">${libraryButton()}${brushTip()}
+        ${details('Water', `${section('Place on the map', brushTiles(['flood']))}
+          ${ruleCard('rain', 'Random rain', 'rain', rainOptions())}
+          ${details('Flood multiple cells', `${instant()}${massFlood()}
+          <p class="hint">Flooding all but one lane replaces existing disruptions.</p>`)}`,
+          {preview: 'flood', note: 'Paint water, add rain, or flood roads', open: true, rule: 'rain'})}
+        ${details('Blocks and obstacles', `${section('Place on the map', brushTiles(['block', ...obstacleTypes]))}
+          ${scatter()}<p class="hint">Scattering potholes replaces existing disruptions.</p>`,
+          {preview: 'cone', note: 'Place a brush mark or scatter potholes'})}
+        ${details('Accidents', ruleCard('accident', 'Random accidents', 'clock', accidentOptions()),
+          {preview: 'accident', note: 'Create temporary lane blocks during simulation steps', rule: 'accident'})}
+        ${clear()}</div>`;
+    }
+
+    const variants = [toolsVariant, tilesVariant, shelfVariant, dockVariant, cardsVariant];
+    const stage = document.getElementById('stage');
+    const picker = document.querySelector('.proto-picker');
+    const highlight = picker.querySelector('.proto-picker-highlight');
+    const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+    const replay = picker.querySelector('.proto-picker-replay');
+    let current = 0;
+
+    function moveHighlight() {
+      const el = items[current];
+      highlight.style.width = el.offsetWidth + 'px';
+      highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+    }
+
+    function mount(i) {
+      stage.innerHTML = '';
+      // Clear first, render next frame, so entrance animations re-run.
+      requestAnimationFrame(() => {
+        if (i !== current) return;
+        state = {
+          brush: '', obstacle: 'pothole', rain: false, rainChance: 10, floodChance: 10,
+          accident: false, chance: .1, duration: 60, elapsed: 0, scenario: '',
+          cells: new Map(), accidents: new Map(), cars: new Map(occupied),
+        };
+        stage.innerHTML = variants[i]();
+        stage.closest('.sidebar').scrollTop = 0;
+        renderMap('Choose a brush, or try an action in Scenario Settings.');
+        updateControls(true);
+      });
+    }
+
+    function setActive(i) {
+      if (i < 0 || i >= variants.length) return;
+      current = i;
+      items.forEach((el, j) => {
+        el.toggleAttribute('data-active', j === i);
+        if (j === i) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      });
+      moveHighlight();
+      const url = new URL(location);
+      url.searchParams.set('v', i + 1);
+      history.replaceState(null, '', url);
+      mount(i);
+    }
+
+    function updateControls(resetValues = false) {
+      stage.querySelectorAll('button[data-brush]').forEach(el => {
+        const brush = el.dataset.brush;
+        const selected = brush === state.brush || (brush === 'obstacle' && obstacleTypes.includes(state.brush));
+        el.setAttribute('aria-pressed', String(selected));
+      });
+      stage.querySelectorAll('[data-obstacle]').forEach(el => {
+        el.hidden = !obstacleTypes.includes(state.brush);
+      });
+      stage.querySelectorAll('[data-field="obstacle"]').forEach(el => { el.value = state.obstacle; });
+      stage.querySelectorAll('[data-brush-title]').forEach(el => {
+        el.textContent = state.brush ? `${marks[state.brush]} brush on` : 'No brush selected';
+      });
+      stage.querySelectorAll('[data-brush-help]').forEach(el => {
+        el.textContent = state.brush
+          ? 'Click or drag to mark empty cells. Click a mark to remove it.'
+          : 'Choose a brush to mark the map. Click an existing mark to remove it.';
+      });
+      stage.querySelectorAll('[data-stop]').forEach(el => { el.hidden = !state.brush; });
+      stage.querySelectorAll('[data-scenario-name]').forEach(el => {
+        el.textContent = state.scenario;
+        el.hidden = !state.scenario;
+      });
+      stage.querySelectorAll('[data-toggle]').forEach(el => { el.checked = state[el.dataset.toggle]; });
+      stage.querySelectorAll('[data-options]').forEach(el => { el.hidden = !state[el.dataset.options]; });
+      stage.querySelectorAll('[data-active-rule]').forEach(el => { el.hidden = !state[el.dataset.activeRule]; });
+      if (resetValues) {
+        stage.querySelectorAll('[data-field]').forEach(el => { el.value = state[el.dataset.field]; });
+        stage.querySelectorAll('[data-value]').forEach(el => { el.textContent = `${state[el.dataset.value]}%`; });
+        updateAccidentValidity();
+      }
+      map.toggleAttribute('data-brush', Boolean(state.brush));
+    }
+
+    function cellCount() {
+      const count = state.cells.size + state.accidents.size;
+      return `${count} ${count === 1 ? 'cell' : 'cells'}`;
+    }
+
+    const cellButtons = [];
+    streets.forEach((street, streetIndex) => {
+      const streetEl = document.createElement('div');
+      streetEl.className = 'street';
+      streetEl.innerHTML = `<p class="street-name">${street}</p><div class="road"></div>`;
+      const road = streetEl.lastElementChild;
+      for (let lane = 0; lane < 2; lane++) {
+        const laneEl = document.createElement('div');
+        laneEl.className = 'lane';
+        for (let offset = 0; offset < 12; offset++) {
+          const index = streetIndex * 24 + lane * 12 + offset;
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          cell.className = 'cell';
+          cell.dataset.cell = index;
+          cell.dataset.name = `${street}, lane ${lane + 1}, cell ${offset + 1}`;
+          laneEl.append(cell);
+          cellButtons.push(cell);
+        }
+        road.append(laneEl);
+      }
+      map.append(streetEl);
+    });
+
+    function renderMap(message) {
+      cellButtons.forEach((cell, index) => {
+        const mark = state.cells.get(index) || (state.accidents.has(index) ? 'accident' : '');
+        const car = state.cars.get(index);
+        if (mark) cell.dataset.mark = mark;
+        else delete cell.dataset.mark;
+        if (!mark && car !== undefined) cell.dataset.car = car;
+        else delete cell.dataset.car;
+        cell.innerHTML = mark ? icon(mark === 'accident' ? 'block' : mark) : '';
+        cell.setAttribute('aria-label', `${cell.dataset.name}: ${marks[mark] || (car === undefined ? 'Empty' : 'Car')}`);
+      });
+      mapCount.textContent = `${cellCount()} marked · ${state.elapsed} s elapsed`;
+      mapStatus.textContent = message;
+    }
+
+    function editCell(cell, allowErase) {
+      const index = Number(cell.dataset.cell);
+      if (state.cells.has(index) || state.accidents.has(index)) {
+        if (!allowErase) return;
+        state.cells.delete(index);
+        state.accidents.delete(index);
+        renderMap(`Removed a disruption on ${cell.dataset.name}.`);
+      } else if (state.brush && !state.cars.has(index)) {
+        state.cells.set(index, state.brush);
+        renderMap(`Added ${marks[state.brush].toLowerCase()} · ${cell.dataset.name}.`);
+      } else if (allowErase) {
+        mapStatus.textContent = state.cars.has(index) ? 'This cell has a car. Choose an empty cell.' : 'Choose a brush first.';
+      }
+    }
+
+    let stroke;
+    map.addEventListener('pointerdown', event => {
+      const cell = event.target.closest('[data-cell]');
+      if (!state || !cell || event.button !== 0 || !event.isPrimary) return;
+      stroke = {pointer: event.pointerId, last: cell};
+      map.setPointerCapture(event.pointerId);
+      editCell(cell, true);
+    });
+    map.addEventListener('pointermove', event => {
+      if (stroke?.pointer !== event.pointerId || !state.brush) return;
+      const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-cell]');
+      if (!cell || cell === stroke.last) return;
+      stroke.last = cell;
+      editCell(cell, false);
+    });
+    map.addEventListener('lostpointercapture', () => { stroke = undefined; });
+    map.addEventListener('click', event => {
+      const cell = event.target.closest('[data-cell]');
+      if (state && cell && event.detail === 0) editCell(cell, true);
+    });
+
+    function emptyCells() {
+      return cellButtons.map((_, index) => index).filter(index =>
+        !state.cars.has(index) && !state.cells.has(index) && !state.accidents.has(index));
+    }
+
+    function addFlood(cells, count) {
+      for (let i = 0; i < count && cells.length; i++) {
+        const position = Math.floor(Math.random() * cells.length);
+        const [index] = cells.splice(position, 1);
+        state.cells.set(index, 'flood');
+      }
+    }
+
+    function runAction(action) {
+      if (action === 'instant') {
+        const before = state.cells.size;
+        addFlood(emptyCells(), Math.round(cellButtons.length * state.floodChance / 100));
+        const added = state.cells.size - before;
+        renderMap(`Flood now added water to ${added} ${added === 1 ? 'cell' : 'cells'}.`);
+        return;
+      }
+      state.cells.clear();
+      state.accidents.clear();
+      if (action === 'mass') {
+        emptyCells().filter(index => index % 24 >= 12).forEach(index => state.cells.set(index, 'flood'));
+        renderMap('Flooded eligible cells in lane 2. Lane 1 is free of disruptions.');
+      } else if (action === 'scatter') {
+        emptyCells().forEach(index => { if (Math.random() < .05) state.cells.set(index, 'pothole'); });
+        renderMap(`Scattered potholes: ${cellCount()} marked.`);
+      } else {
+        renderMap('Cleared all current disruptions. Rule settings stay on or off as set.');
+      }
+    }
+
+    stepButton.addEventListener('click', () => {
+      if (!state) return;
+      state.elapsed += 2;
+      let expired = 0;
+      let added = 0;
+      for (const [index, expires] of state.accidents) {
+        if (expires > state.elapsed) continue;
+        state.accidents.delete(index);
+        expired++;
+      }
+      if (state.accident) {
+        for (const index of state.cars.keys()) {
+          if (Math.random() < state.chance / 100) {
+            state.cars.delete(index);
+            state.accidents.set(index, state.elapsed + state.duration);
+            added++;
+          }
+        }
+      }
+      const before = state.cells.size;
+      if (state.rain && Math.random() < state.rainChance / 100) {
+        const cells = emptyCells();
+        const eligibleStreets = streets.map((_, i) => cells.filter(index => Math.floor(index / 24) === i))
+          .filter(candidates => candidates.length);
+        if (eligibleStreets.length) addFlood(eligibleStreets[Math.floor(Math.random() * eligibleStreets.length)], 1);
+      }
+      const changes = [];
+      if (expired) changes.push(`Accidents cleared: ${expired}`);
+      if (added) changes.push(`New accidents: ${added}`);
+      if (state.cells.size > before) changes.push('New flooded cells: 1');
+      renderMap(changes.length ? `${changes.join(' · ')}.` : 'Advanced one step. No new disruptions.');
+    });
+
+    function openClear() {
+      dialog.innerHTML = `<form method="dialog" class="stack"><h2 id="dialog-title">Clear disruptions?</h2>
+        <p class="hint">Remove all blockers, obstacles, and water from the practice map. This keeps cars and rule settings.</p>
+        <div class="dialog-actions"><button class="button" value="cancel" autofocus>Cancel</button>
+          ${button('Clear disruptions', 'confirm-clear', 'clear', 'primary')}</div></form>`;
+      dialog.showModal();
+    }
+
+    function openLibrary() {
+      dialog.innerHTML = `<form class="stack" id="library-form"><h2 id="dialog-title">Scenario Library</h2>
+        <p class="hint">Load a practice setup or save your current marks and rule settings for this session.</p>
+        <label class="field">Saved scenario<select name="scenario"></select></label>
+        ${button('Load on practice map', 'load', 'library', 'primary')}
+        <label class="field">Name for this setup<input name="name" required maxlength="45" placeholder="e.g. Morning roadworks"></label>
+        <p class="error" data-library-error role="status" hidden>Use a name that is not already in the library.</p>
+        <div class="dialog-actions">${button('Close', 'close', '', 'quiet')}<button class="button" type="submit">Save setup</button></div></form>`;
+      dialog.querySelector('select').append(...[...library.keys()].map(name => new Option(name, name)));
+      dialog.querySelector('form').addEventListener('submit', event => {
+        event.preventDefault();
+        const input = event.currentTarget.elements.name;
+        const name = input.value.trim();
+        if (!name || library.has(name)) {
+          dialog.querySelector('[data-library-error]').hidden = false;
+          input.focus();
+          return;
+        }
+        library.set(name, {
+          cells: [...state.cells], rainChance: state.rainChance, accident: state.accident,
+          chance: state.chance, duration: state.duration,
+        });
+        dialog.close();
+        mapStatus.textContent = `Saved “${name}” in the practice library.`;
+      });
+      dialog.showModal();
+    }
+
+    dialog.addEventListener('click', event => {
+      const action = event.target.closest('[data-action]')?.dataset.action;
+      if (action === 'confirm-clear') {
+        runAction('clear');
+        dialog.close();
+      } else if (action === 'load') {
+        const name = dialog.querySelector('select').value;
+        const saved = library.get(name);
+        Object.assign(state, saved, {
+          cells: new Map(saved.cells), accidents: new Map(), rain: false, brush: '', scenario: name,
+        });
+        for (const index of state.cells.keys()) state.cars.delete(index);
+        updateControls(true);
+        renderMap(`Loaded “${name}”. Random rain is off.`);
+        dialog.close();
+      } else if (action === 'close') {
+        dialog.close();
+      }
+    });
+
+    stage.addEventListener('click', event => {
+      const control = event.target.closest('[data-action]');
+      if (!control) return;
+      const {action, brush} = control.dataset;
+      switch (action) {
+        case 'brush': {
+          const selected = brush === 'obstacle' ? state.obstacle : brush;
+          const stayInTray = control.closest('.brush-dock');
+          state.brush = state.brush === selected && !stayInTray ? '' : selected;
+          if (obstacleTypes.includes(selected)) state.obstacle = selected;
+          updateControls();
+          break;
+        }
+        case 'stop':
+          state.brush = '';
+          updateControls();
+          [...stage.querySelectorAll('button[data-brush]')].find(el => el.getClientRects().length)?.focus();
+          break;
+        case 'library': openLibrary(); break;
+        case 'clear': openClear(); break;
+        case 'instant':
+        case 'mass':
+        case 'scatter': runAction(action); break;
+      }
+    });
+
+    function updateAccidentValidity() {
+      const chance = stage.querySelector('[data-field="chance"]');
+      const duration = stage.querySelector('[data-field="duration"]');
+      if (!chance || !duration) return;
+      for (const field of [chance, duration]) {
+        field.setAttribute('aria-invalid', String(!field.value || !field.validity.valid));
+      }
+      const valid = [chance, duration].every(field => field.getAttribute('aria-invalid') === 'false');
+      stage.querySelector('[data-invalid]').hidden = valid;
+      if (valid) {
+        state.chance = chance.valueAsNumber;
+        state.duration = duration.valueAsNumber;
+      }
+    }
+
+    stage.addEventListener('input', event => {
+      const {field, toggle: rule} = event.target.dataset;
+      if (rule) {
+        state[rule] = event.target.checked;
+        updateControls();
+      } else if (field === 'obstacle') {
+        state.obstacle = event.target.value;
+        state.brush = state.obstacle;
+        updateControls();
+      } else if (field === 'chance' || field === 'duration') {
+        updateAccidentValidity();
+      } else if (field) {
+        state[field] = event.target.valueAsNumber;
+        stage.querySelector(`[data-value="${field}"]`).textContent = `${state[field]}%`;
+      }
+    });
+
+    items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+    replay?.addEventListener('click', () => mount(current));
+    window.addEventListener('resize', moveHighlight);
+
+    document.addEventListener('keydown', (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || dialog.open) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= variants.length) setActive(num - 1);
+      else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+      else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+      else if (e.key === 'r' || e.key === 'R') mount(current);
+    });
+
+    const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+    setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+    // Enable the slide only after first paint, so load doesn't animate.
+    requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+  </script>
+</body>
+</html>
