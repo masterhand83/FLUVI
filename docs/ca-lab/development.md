@@ -193,12 +193,15 @@ Focused checks: `cargo test -p ca-app --test connection_draft` and
 
 ### Saved connections and form dialogs
 
-Map Constructor lists saved connections. Search matches either street name
+Map Constructor groups Open, Save, and New under the current map. Open starts
+the native file picker. Reference Image is below the file controls. Saved
+connections are in a collapsible subsection. Search matches either street name
 without changing saved names. Each frame reads the current lane directions, so
 incompatible links show a warning after a direction edit without a reload.
+Show highlights a connection's arrows without changing the global arrow setting.
 Edit opens the selected link in the draft tool. Save replaces it at the same
 registration index; Cancel, Close, and Escape retain the original.
-New Connection opens the alternative form. Both forms and the map tool use
+Create connections with Tools → Connect streets. The draft tools use
 `ConnectionDraft::candidate` and the core validator. Saved endpoints and legacy
 weighted-split semantics are retained during editing.
 Saved incorporations can keep all rows disabled. Inactive saved rows do not

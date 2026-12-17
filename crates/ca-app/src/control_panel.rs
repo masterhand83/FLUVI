@@ -1,4 +1,5 @@
 //! Non-transport tools live in their control-panel sections.
+mod constructor;
 mod tools;
 
 use crate::{
@@ -15,14 +16,11 @@ pub enum PanelAction {
     Metrics(crate::metrics::Action),
     Scenario(crate::scenarios::ScenarioCommand),
     BuildingTool(crate::buildings::Tool),
-    NewBuilding,
     UploadBuildingImage,
     ScenarioTime,
     Profiles,
     Connection,
-    NewConnection,
     SavedConnection(crate::connections::SavedConnectionAction),
-    NewStreet,
     Open,
     Save,
     New,
@@ -147,40 +145,7 @@ impl ControlPanel<'_> {
                         action = self.show_tools(ui, shell);
                     }
                     "constructor" => {
-                        if ui.button(shell.tr("reference.title", &[])).clicked() {
-                            action = Some(PanelAction::ReferenceImage);
-                        }
-                        if ui.button(shell.tr("buildings.new", &[])).clicked() {
-                            action = Some(PanelAction::NewBuilding);
-                        }
-                        if ui.button(shell.tr("streetDialog.title", &[])).clicked() {
-                            action = Some(PanelAction::NewStreet);
-                        }
-                        if ui
-                            .button(shell.tr("savedConnections.newTitle", &[]))
-                            .clicked()
-                        {
-                            action = Some(PanelAction::NewConnection);
-                        }
-                        ui.label(if self.document.name().is_empty() {
-                            shell.tr("mapFiles.untitled", &[])
-                        } else {
-                            self.document.name().to_owned()
-                        });
-                        ui.add_enabled_ui(self.files_ready, |ui| {
-                            for (key, value) in [
-                                ("mapFiles.open", PanelAction::Open),
-                                ("mapFiles.save", PanelAction::Save),
-                                ("mapFiles.new", PanelAction::New),
-                            ] {
-                                if ui.button(shell.tr(key, &[])).clicked() {
-                                    action = Some(value);
-                                }
-                            }
-                        });
-                        if let Some(value) = self.saved_connections.show(ui, self.document, shell) {
-                            action = Some(PanelAction::SavedConnection(value));
-                        }
+                        action = self.show_constructor(ui, shell);
                     }
                     "streetSettings" => {
                         if let Some(map) = &mut self.map {

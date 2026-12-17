@@ -697,12 +697,7 @@ impl App {
         }
         if matches!(
             &action,
-            Some(
-                PanelAction::Connection
-                    | PanelAction::NewConnection
-                    | PanelAction::SavedConnection(_)
-                    | PanelAction::NewStreet
-            )
+            Some(PanelAction::Connection | PanelAction::SavedConnection(_))
         ) {
             self.buildings.cancel();
             self.buildings.select(None);
@@ -813,21 +808,12 @@ impl App {
                 }
                 self.buildings.start(tool);
             }
-            Some(PanelAction::NewBuilding) => {
-                self.prepare_connection_edit();
-                self.connection_draft.cancel();
-                self.buildings.open_form();
-            }
             Some(PanelAction::ScenarioTime) => {
                 self.time_dialogs.open_time(self.progress.clock);
             }
             Some(PanelAction::Profiles) => {
                 self.time.clock = self.progress.clock;
                 self.time_dialogs.open_profiles(&self.time);
-            }
-            Some(PanelAction::NewConnection) => {
-                self.prepare_connection_edit();
-                self.connection_draft.start_form();
             }
             Some(PanelAction::SavedConnection(action)) => {
                 use ca_app::connections::SavedConnectionAction;
@@ -869,20 +855,6 @@ impl App {
                         map.set_cell_picking(Some(CellPickMode::Connection));
                     }
                 }
-            }
-            Some(PanelAction::NewStreet) => {
-                self.scenarios.mode = None;
-                if let Some(map) = &mut self.map {
-                    map.set_painting(false);
-                }
-                self.connection_draft.cancel();
-                if let Some(map) = &mut self.map {
-                    map.finish_edits();
-                    map.clear_bulk();
-                    map.select(None);
-                }
-                self.inspector = Default::default();
-                self.street_dialog.open();
             }
             Some(PanelAction::Open) => self.start_file(false, ctx),
             Some(PanelAction::Save) => self.start_file(true, ctx),

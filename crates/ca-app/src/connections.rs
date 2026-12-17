@@ -2,6 +2,7 @@
 use ca_core::camera::WorldView;
 use ca_core::connections::{ConnectionArrow, ConnectionKind};
 use eframe::egui;
+use std::ops::Range;
 
 use crate::shell::Shell;
 
@@ -28,16 +29,17 @@ impl SavedConnections {
         ui: &mut egui::Ui,
         document: &ca_core::map_json::MapDocument,
         shell: &Shell,
+        mut overlays: Option<&mut ConnectionOverlays>,
     ) -> Option<SavedConnectionAction> {
-        ui.label(shell.tr("savedConnections.title", &[]));
-        ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text(shell.tr("savedConnections.search", &[])),
-        );
+        let search_label = ui.label(shell.tr("savedConnections.search", &[]));
+        ui.add(egui::TextEdit::singleline(&mut self.search).desired_width(f32::INFINITY))
+            .labelled_by(search_label.id);
         let mut action = None;
+        let from = shell.tr("savedConnections.from", &[]);
+        let to = shell.tr("savedConnections.to", &[]);
         egui::ScrollArea::vertical()
-            .id_salt("saved-connections")
-            .max_height(220.0)
+            .id_salt("saved-connection-rows")
+            .max_height(250.0)
             .show(ui, |ui| {
                 let rows = self.rows(document);
                 if rows.is_empty() {
@@ -46,7 +48,8 @@ impl SavedConnections {
                 for row in rows {
                     ui.push_id(row.index, |ui| {
                         ui.separator();
-                        ui.label(format!("{} → {}", row.source, row.destination));
+                        ui.label(format!("{from}: {}", row.source));
+                        ui.label(format!("{to}: {}", row.destination));
                         if row.incompatible {
                             ui.colored_label(
                                 egui::Color32::YELLOW,
@@ -54,6 +57,17 @@ impl SavedConnections {
                             );
                         }
                         ui.horizontal(|ui| {
+                            if let Some(overlays) = overlays.as_deref_mut()
+                                && ui
+                                    .selectable_label(
+                                        overlays.highlighted_connection == Some(row.index),
+                                        shell.tr("savedConnections.show", &[]),
+                                    )
+                                    .clicked()
+                            {
+                                overlays
+                                    .toggle_highlight(document.model().connections(), row.index);
+                            }
                             if ui.button(shell.tr("savedConnections.edit", &[])).clicked() {
                                 action = Some(SavedConnectionAction::Edit(row.index));
                             }
@@ -102,6 +116,8 @@ impl SavedConnections {
 pub struct ConnectionOverlays {
     arrows: Vec<ConnectionArrow>,
     visible: bool,
+    highlighted_connection: Option<usize>,
+    highlighted_arrows: Range<usize>,
 }
 
 impl ConnectionOverlays {
@@ -109,12 +125,31 @@ impl ConnectionOverlays {
         Self {
             arrows,
             visible: true,
+            highlighted_connection: None,
+            highlighted_arrows: 0..0,
         }
     }
 
     /// Map replacement changes topology, not the session display preference.
     pub fn set_arrows(&mut self, arrows: Vec<ConnectionArrow>) {
         self.arrows = arrows;
+        self.highlighted_connection = None;
+        self.highlighted_arrows = 0..0;
+    }
+
+    fn toggle_highlight(&mut self, connections: &[ca_core::connections::Connection], index: usize) {
+        if self.highlighted_connection == Some(index) {
+            self.highlighted_connection = None;
+            self.highlighted_arrows = 0..0;
+        } else {
+            // The model emits one arrow per mapping, in connection registration order.
+            let start: usize = connections[..index]
+                .iter()
+                .map(|link| link.mappings().count())
+                .sum();
+            self.highlighted_arrows = start..start + connections[index].mappings().count();
+            self.highlighted_connection = Some(index);
+        }
     }
 
     pub fn show_toggle(&mut self, ui: &mut egui::Ui, shell: &Shell) -> egui::Response {
@@ -126,16 +161,14 @@ impl ConnectionOverlays {
         view: WorldView,
         rect: egui::Rect,
     ) -> impl Iterator<Item = (egui::Pos2, egui::Pos2)> + '_ {
-        let point = move |world: [f32; 2]| {
-            egui::pos2(
-                rect.left() + (world[0] - view.origin[0]) / view.span[0] * rect.width(),
-                rect.top() + (world[1] - view.origin[1]) / view.span[1] * rect.height(),
-            )
-        };
         self.arrows
             .iter()
             .filter(|_| self.visible)
-            .map(move |arrow| (point(arrow.endpoints[0]), point(arrow.endpoints[1])))
+            .map(move |arrow| {
+                let [source, destination] =
+                    arrow.endpoints.map(|world| screen_point(world, view, rect));
+                (source, destination)
+            })
     }
 
     /// Called after the GPU map callback; clip arrows to the map panel.
@@ -149,7 +182,30 @@ impl ConnectionOverlays {
                 egui::Stroke::new(1.5_f32, connection_color(arrow.kind)),
             );
         }
+        if let Some(arrows) = self.arrows.get(self.highlighted_arrows.clone()) {
+            for arrow in arrows {
+                let [source, destination] =
+                    arrow.endpoints.map(|world| screen_point(world, view, rect));
+                painter.arrow(
+                    source,
+                    destination - source,
+                    egui::Stroke::new(5_f32, egui::Color32::BLACK),
+                );
+                painter.arrow(
+                    source,
+                    destination - source,
+                    egui::Stroke::new(3_f32, egui::Color32::WHITE),
+                );
+            }
+        }
     }
+}
+
+fn screen_point(world: [f32; 2], view: WorldView, rect: egui::Rect) -> egui::Pos2 {
+    egui::pos2(
+        rect.left() + (world[0] - view.origin[0]) / view.span[0] * rect.width(),
+        rect.top() + (world[1] - view.origin[1]) / view.span[1] * rect.height(),
+    )
 }
 
 pub fn connection_color(kind: ConnectionKind) -> egui::Color32 {

@@ -32,10 +32,12 @@ pub enum Icon {
     Eye,
     Time,
     Download,
+    OpenFile,
+    NewFile,
 }
 
 impl Icon {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Expand,
         Self::Collapse,
         Self::About,
@@ -64,6 +66,8 @@ impl Icon {
         Self::Eye,
         Self::Time,
         Self::Download,
+        Self::OpenFile,
+        Self::NewFile,
     ];
 
     fn svg_parts(self) -> (&'static str, &'static str, &'static str) {
@@ -99,6 +103,8 @@ impl Icon {
             Self::Eye => RiEyeSystemLine,
             Self::Time => RiTimeSystemLine,
             Self::Download => RiDownload2SystemLine,
+            Self::OpenFile => RiFolderOpenDocumentLine,
+            Self::NewFile => RiFileAddDocumentLine,
             Self::Road => return outline(r#"<path d="M7 3 4 21M17 3l3 18M12 3v4m0 3v4m0 3v4"/>"#),
             Self::Roundabout => {
                 return outline(
