@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FLUVI v2 · Tools prototype</title>
+  <link rel="icon" href="data:,">
+  <style>
+    @font-face { font-family: Oxanium; src: url("../../crates/ca-app/assets/fonts/Oxanium.ttf"); font-display: swap; }
+    :root {
+      color-scheme: dark;
+      --chrome: #262626;
+      --surface: #35332e;
+      --raised: #3e3b33;
+      --edge: #635a4c;
+      --text: #f0dfb8;
+      --muted: #c2b598;
+      --accent: #e1df7a;
+      --selected: #49482f;
+      --ink: #201f17;
+      --radius: 7px;
+      font: 15px/1.35 Oxanium, system-ui, sans-serif;
+      background: #1c1d1b;
+      color: var(--text);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    h1, h2, h3, p { margin: 0; }
+    button, input, select { font: inherit; }
+    button, select, summary { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    .masthead {
+      height: 53px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; border-bottom: 1px solid var(--edge); background: #211f1c;
+    }
+    .brand { font-weight: 700; letter-spacing: .09em; }
+    .brand small { color: var(--muted); letter-spacing: 0; }
+    .masthead p { color: var(--muted); font-size: .8rem; text-align: right; }
+    .workspace { display: grid; grid-template-columns: 318px minmax(0, 1fr); min-height: calc(100svh - 53px); }
+    .sidebar {
+      background: var(--chrome); padding: 7px 8px 16px 10px; border-right: 1px solid var(--edge);
+      min-width: 0; height: calc(100svh - 53px); min-height: 420px; overflow-y: auto;
+      scrollbar-width: thin; scrollbar-gutter: stable;
+    }
+    .sidebar h1 { font-size: 1.25rem; margin-bottom: 10px; }
+    .section-head {
+      display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 9px 11px;
+      background: #3a3734; border: 1px solid #817566; border-radius: var(--radius);
+      font-size: 1.07rem; font-weight: 700;
+    }
+    .section-head .tail { margin-left: auto; }
+    .section-head.current { background: var(--selected); border-color: #bcb942; }
+    .neighbors { display: grid; gap: 7px; }
+    #stage { display: grid; gap: 10px; padding: 10px 3px 12px; }
+    .icon { width: 1.15em; height: 1.15em; flex: none; vertical-align: -.18em; }
+    .tools { display: grid; gap: 10px; min-width: 0; }
+    .group { display: grid; gap: 5px; }
+    .caption { color: var(--muted); font-size: .74rem; letter-spacing: .065em; text-transform: uppercase; font-weight: 700; }
+    .muted { color: var(--muted); font-size: .8rem; }
+    .button, .action {
+      color: var(--text); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface);
+      min-height: 34px; padding: 5px 8px; text-align: left;
+      display: flex; align-items: center; gap: 8px; font-size: .86rem;
+    }
+    .action .icon, .group summary .icon { color: var(--accent); }
+    .action span { min-width: 0; }
+    .action[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
+    .button.primary { background: var(--accent); color: var(--ink); border-color: var(--accent); font-weight: 700; }
+    .button:disabled { opacity: .65; cursor: default; }
+    @media (hover: hover) {
+      :is(.button, .action):hover { border-color: var(--accent); }
+    }
+    .field { display: grid; gap: 4px; color: var(--muted); font-size: .83rem; }
+    .field-inline { display: flex; align-items: center; justify-content: space-between; }
+    input:not([type="checkbox"]), select {
+      min-width: 0; padding: 5px 7px; min-height: 33px; border-radius: 5px;
+      border: 1px solid var(--edge); background: #20201d; color: var(--text);
+    }
+    input[type="number"] { width: 6ch; }
+    input::placeholder { color: var(--muted); opacity: .85; }
+    input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+    .options { display: grid; gap: 7px; background: #2e2d28; border: 1px solid #514b40; padding: 8px; border-radius: var(--radius); }
+    .check { display: flex; gap: 8px; align-items: center; min-height: 25px; font-size: .85rem; }
+    .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+    .tile {
+      display: grid; grid-template-rows: 32px auto; gap: 3px; justify-items: center;
+      min-height: 61px; text-align: center; padding: 5px 3px; font-size: .79rem;
+    }
+    .tile .icon { width: 30px; height: 28px; stroke-width: 1.25; }
+    .tile.wide { grid-column: 1 / -1; display: flex; justify-content: center; min-height: 36px; }
+    .tile.wide .icon { width: 21px; height: 21px; }
+    .tile-group, .gesture-card {
+      padding: 8px; background: #2d2b26; border: 1px solid #514b40; border-radius: var(--radius);
+    }
+    .tile-group .caption { display: flex; align-items: center; gap: 6px; padding: 1px 0 3px; }
+    .folder.insert-group summary { min-height: 49px; }
+    .insert-group summary > .icon:first-child {
+      padding: 4px; width: 27px; height: 27px; color: var(--accent); background: var(--selected); border-radius: 5px;
+    }
+    .insert-group summary small { display: block; font-size: .73rem; color: var(--muted); }
+    .insert-group[open] { border-color: #9a9056; }
+    .gesture-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .gesture-tiles .tile { grid-template-rows: 23px auto; min-height: 56px; }
+    .gesture-tiles .icon { width: 21px; height: 21px; }
+    .gesture-card { display: grid; gap: 7px; }
+    .gesture-card h3 { font-size: .91rem; }
+    .gesture-card .button { justify-content: center; }
+    .gesture-art { display: block; width: 100%; height: auto; border-radius: 5px; background: #313b2d; }
+    .gesture-art .result-shape { stroke: #c2cba0; fill: #718068; stroke-width: 2; }
+    .gesture-art .gesture-path { fill: none; stroke: #f8e690; stroke-width: 1.75; stroke-dasharray: 4 3; }
+    .gesture-art .anchor { fill: #f8e690; stroke: #29291f; stroke-width: 1; }
+    .gesture-art .number { font: 700 11px system-ui, sans-serif; fill: #23251b; text-anchor: middle; dominant-baseline: central; }
+    .folder { border: 1px solid var(--edge); background: #2e2d28; border-radius: var(--radius); }
+    .folder summary {
+      display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 8px;
+      font-size: .85rem; list-style: none;
+    }
+    .folder summary::-webkit-details-marker { display: none; }
+    .folder summary .tail { margin-left: auto; color: var(--muted); }
+    .folder[open] summary .tail { transform: rotate(90deg); }
+    .folder > .group { padding: 3px 7px 7px; }
+    .advanced { margin-top: 1px; }
+    .advanced .group { padding-top: 6px; }
+    .mode {
+      display: grid; gap: 6px; border: 1px solid #8e8946; border-radius: var(--radius);
+      background: var(--selected); padding: 8px;
+    }
+    .mode-head, .mode-buttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .mode-head { color: var(--accent); font-size: .9rem; }
+    .mode p { font-size: .83rem; }
+    .mode-buttons .button { min-height: 30px; }
+    .map-pane {
+      min-width: 0; display: grid; grid-template-rows: 38px minmax(0, 1fr) 38px;
+      position: sticky; top: 0; height: calc(100svh - 53px); min-height: 420px; align-self: start;
+    }
+    .map-bar, .map-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 0 13px; background: #2b2a25; color: var(--muted); font-size: .79rem;
+    }
+    .map-bar { border-bottom: 1px solid var(--edge); }
+    .map-bar b { color: var(--text); font-size: .9rem; }
+    .map-foot { border-top: 1px solid var(--edge); }
+    .map-wrap { background: #52644c; position: relative; display: grid; min-width: 0; }
+    #map { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
+    #map:focus-visible { outline-offset: -4px; }
+    #map[data-tool] { cursor: crosshair; }
+    #map[data-tool="connect"] .road { cursor: pointer; }
+    .map-note {
+      position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); pointer-events: none;
+      padding: 6px 9px; border: 1px solid #aca26a; border-radius: 5px; color: var(--text); background: #262720eb;
+      font-size: .82rem;
+    }
+    .map-note:empty { display: none; }
+    .profiler {
+      position: absolute; top: 12px; right: 12px; padding: 7px 9px; pointer-events: none;
+      background: #211f1c; border: 1px solid var(--edge); border-radius: 5px; font-size: .8rem;
+    }
+    .map-message { color: var(--text); }
+    dialog {
+      width: min(520px, calc(100% - 28px)); max-height: calc(100% - 32px); padding: 17px;
+      border: 1px solid #9c8c71; border-radius: 9px; background: var(--chrome); color: var(--text);
+    }
+    dialog::backdrop { background: #151513b8; }
+    dialog form { display: grid; gap: 12px; }
+    dialog h2 { font-size: 1.2rem; }
+    .dialog-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+    .dialog-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(61px, 1fr)); gap: 5px; }
+    .dialog-grid input { width: 100%; }
+    @media (max-width: 670px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .sidebar {
+        height: auto; min-height: 0; overflow: visible; padding-bottom: 12px;
+        border-right: 0; border-bottom: 1px solid var(--edge);
+      }
+      .neighbors { display: none; }
+      .map-pane { position: relative; height: auto; grid-template-rows: 38px minmax(300px, 60svh) 38px; padding-bottom: 67px; }
+    }
+
+    .proto-picker {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(10, 10, 10, 0.82);
+      -webkit-backdrop-filter: blur(12px) saturate(1.4);
+      backdrop-filter: blur(12px) saturate(1.4);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+        0 8px 24px rgba(0, 0, 0, 0.24),
+        0 2px 6px rgba(0, 0, 0, 0.12);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .proto-picker-highlight {
+      position: absolute;
+      top: 4px;
+      left: 0;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+    /* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+    .proto-picker[data-ready] .proto-picker-highlight {
+      transition:
+        transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+        width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+    }
+    .proto-picker-item {
+      position: relative; /* sits above the highlight */
+      display: flex;
+      align-items: center;
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.55);
+      font: inherit;
+      cursor: pointer;
+      transition:
+        color 150ms ease-out,
+        transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .proto-picker-item:hover {
+        color: rgba(255, 255, 255, 0.85);
+      }
+    }
+    .proto-picker-item:active {
+      transform: scale(0.97);
+    }
+    .proto-picker-item:focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.4);
+      outline-offset: 2px;
+    }
+    .proto-picker-item[data-active] {
+      color: #fff;
+    }
+    .proto-picker-divider {
+      width: 1px;
+      height: 16px;
+      margin: 0 4px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+    .proto-picker-replay {
+      padding: 0 10px;
+      font-size: 14px;
+    }
+    .proto-picker[data-position="top"] {
+      bottom: auto;
+      top: 24px;
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">FLUVI <small>v2</small></div>
+    <p>Tools prototype · Sample map</p>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar" aria-label="Control Panel">
+      <h1>Control Panel</h1>
+      <h2 class="section-head current" id="tools-heading">Tools</h2>
+      <div id="stage" aria-labelledby="tools-heading"></div>
+      <div class="neighbors" aria-hidden="true"></div>
+    </aside>
+    <section class="map-pane" aria-label="Sample map">
+      <header class="map-bar"><b>Campus access study</b><span id="clock"></span></header>
+      <div class="map-wrap">
+        <svg id="map" tabindex="0" role="application"
+          aria-label="Practice map. Use the pointer, or W A S D to move and Enter to place a point."
+          xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 560">
+          <defs>
+            <pattern id="blocks" width="26" height="26" patternUnits="userSpaceOnUse">
+              <path d="M26 0H0V26" fill="none" stroke="#d0dbbb" stroke-opacity=".13"/>
+            </pattern>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="m0 0 10 5-10 5 2-5Z" fill="context-stroke"/>
+            </marker>
+          </defs>
+          <rect width="820" height="560" fill="#52644c"/>
+          <rect width="820" height="560" fill="url(#blocks)"/>
+          <path d="M0 115 159 63 261 93 306 51 487 54 566 95 820 38V0H0ZM610 560l43-93 167-44v137Z" fill="#465a42"/>
+          <path d="M654 105q75-42 117 10t-8 83q-48 28-90-8t-19-85Z" fill="#485e5d" stroke="#7b9191"/>
+          <g fill="#738461" stroke="#8a9b75" stroke-width="1">
+            <path d="M56 84h123l26 81-47 78H37Z"/><path d="M492 422h110l23 100H469Z"/>
+            <path d="M201 368h127l21 116H175Z"/><path d="M563 109h61l18 99H508Z"/>
+          </g>
+          <g fill="#ad916f" stroke="#e0ca9e" stroke-width="2">
+            <path d="M225 115h94v66h-94z"/><path d="M105 153h77v67h-77z"/>
+            <path d="M521 137h83v42h-26v48h-57z"/><path d="M233 385h71v58h-71z"/>
+            <path d="M602 319h102v67H602Z"/>
+          </g>
+          <g id="art"></g>
+          <g id="roads"></g>
+          <g id="arrows"></g>
+          <g id="labels" font-family="system-ui, sans-serif" font-weight="600" fill="#fff1ce"
+            stroke="#262720" stroke-width="3" paint-order="stroke" stroke-linejoin="round" pointer-events="none"></g>
+          <g id="preview" pointer-events="none"></g>
+        </svg>
+        <div id="map-note" class="map-note" aria-hidden="true"></div>
+        <output id="profiler" class="profiler" hidden></output>
+      </div>
+      <footer class="map-foot"><span id="message" class="map-message" role="status">Practice map ready</span><span>Paused</span></footer>
+    </section>
+  </main>
+  <input id="upload" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+  <dialog id="editor" aria-labelledby="dialog-title"></dialog>
+  <nav class="proto-picker" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Toolbox</button>
+    <button class="proto-picker-item">Split</button>
+    <button class="proto-picker-item">Insert</button>
+    <button class="proto-picker-item">Preview</button>
+  </nav>
+  <script>
+    const icons = {
+      tools: '<path d="m14 6 4-4 4 4-4 4M3 21l8-8m3-3 7 7-4 4L3 7V3h4l4 4"/>',
+      chevron: '<path d="m9 5 7 7-7 7"/>',
+      down: '<path d="m5 9 7 7 7-7"/>',
+      street: '<path d="M7 3 4 21M17 3l3 18M12 3v4m0 3v4m0 3v4"/>',
+      round: '<circle cx="12" cy="12" r="8"/><path d="m17 12-2 3M7 12l2-3m3-6v4m0 10v4"/>',
+      connect: '<circle cx="5" cy="17" r="2"/><path d="M7 17h4a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3h4m-3-3 3 3-3 3"/>',
+      rect: '<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M8 10h2m4 0h2m-8 4h2m4 0h2"/>',
+      polygon: '<path d="m3 9 8-5 9 3 1 11-11 3-6-4Z"/><circle cx="11" cy="4" r="1"/><circle cx="21" cy="18" r="1"/>',
+      image: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m4 17 5-5 3 3 4-5 4 5"/><circle cx="8" cy="8" r="1"/>',
+      time: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      chart: '<path d="M4 4v16h16M7 15l4-5 3 3 5-6"/>',
+      save: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
+      eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2"/>',
+      map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Zm6-3v15m6-12v15"/>',
+      settings: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/>',
+      info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>',
+    };
+    const icon = (name, extra = '') =>
+      `<svg class="icon ${extra}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+
+    const tools = {
+      street: ['Draw street', 'Street', 'Drag between the two ends.'],
+      round: ['Draw roundabout', 'Roundabout', 'Drag from the center to the inner edge.'],
+      connect: ['Connect streets', 'Connect streets', 'Click the street traffic leaves. Then click the street it enters.'],
+      rect: ['Draw rectangle building', 'Rectangle building', 'Drag from one corner to the opposite corner.'],
+      polygon: ['Draw custom building', 'Custom building', 'Click each corner, then close the shape.'],
+      image: ['Place building image', 'Building image', 'Choose an image and click the map to place it.'],
+      time: ['Set date and time', 'Date and time'],
+      chart: ['Edit hourly traffic', 'Hourly traffic'],
+      save: ['Save full map as PNG', 'Save PNG'],
+    };
+    const roads = ['street', 'round', 'connect'];
+    const buildings = ['rect', 'polygon', 'image'];
+    const scenario = ['time', 'chart'];
+    const byId = id => document.getElementById(id);
+    const map = byId('map');
+    const dialog = byId('editor');
+    const upload = byId('upload');
+    const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const svgNS = 'http://www.w3.org/2000/svg';
+    let state;
+    let active;
+    let gesture;
+    let revision = 0;
+
+    function action(id, { brief = false, tile = false, wide = false } = {}) {
+      const [title, short] = tools[id];
+      const pressed = [...roads, ...buildings].includes(id);
+      return `<button type="button" class="action ${tile ? 'tile' : ''} ${wide ? 'wide' : ''}"
+        data-tool="${id}" title="${title}" ${pressed ? `aria-pressed="${active?.id === id}"` : ''}>${icon(id)}
+        <span>${brief ? short : title}</span></button>`;
+    }
+    const rows = (ids, options) => ids.map(id => action(id, options)).join('');
+    const group = (label, content) => `<div class="group"><h3 class="caption">${label}</h3>${content}</div>`;
+    const folder = (label, image, content) => `<details class="folder"><summary>${icon(image)}${label}${icon('chevron', 'tail')}</summary><div class="group">${content}</div></details>`;
+    const setting = (id, label) =>
+      `<label class="check"><input type="checkbox" data-setting="${id}" ${state[id] ? 'checked' : ''}>${label}</label>`;
+    const size = () => `<label class="field field-inline" data-size ${state.streetNames || state.buildingNames ? '' : 'hidden'}>
+      Label size (px) <input type="number" min="1" max="48" step="1" required data-setting="size" value="${state.size}"></label>`;
+    function display() {
+      const value = Number(state.streetNames) + 2 * Number(state.buildingNames);
+      return `<div class="options">
+        <label class="field">Map labels<select data-setting="labels">
+          ${['Off', 'Street names', 'Building names', 'Streets and buildings'].map((label, i) =>
+            `<option value="${i}" ${value === i ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></label>${size()}${setting('arrows', 'Show connection arrows')}
+      </div>`;
+    }
+    function advanced() {
+      return `<details class="folder advanced"><summary>${icon('settings')}Advanced${icon('chevron', 'tail')}</summary>
+        <div class="group">${setting('profiler', 'Show profiler (F12)')}</div></details>`;
+    }
+    function toolboxSettings() {
+      return `${folder('Map display', 'eye', display())}
+        ${folder('Simulation', 'time', rows(scenario))}
+        ${action('save')}${advanced()}`;
+    }
+    function toolbox() {
+      return `<div class="tools">
+        ${group('Draw on the map', `<div class="tiles">
+          ${rows(['street', 'round', 'rect', 'polygon'], { tile: true, brief: true })}
+          ${action('connect', { tile: true, wide: true })}</div>`)}
+        ${action('image')}${toolboxSettings()}
+      </div>`;
+    }
+    const creationGroups = [
+      { label: 'Streets and links', icon: 'street', hint: 'Street, roundabout, connection', tools: roads },
+      { label: 'Buildings', icon: 'rect', hint: 'Rectangle, custom shape, image', tools: buildings },
+    ];
+    function toolTiles([first, second, extra]) {
+      return `<div class="tiles">${rows([first, second], { tile: true, brief: true })}
+        ${action(extra, { tile: true, wide: true })}</div>`;
+    }
+    function split() {
+      return `<div class="tools">
+        ${creationGroups.map(category => `<div class="group tile-group">
+          <h3 class="caption">${icon(category.icon)}${category.label}</h3>${toolTiles(category.tools)}</div>`).join('')}
+        ${toolboxSettings()}
+      </div>`;
+    }
+    function insert() {
+      return `<div class="tools">
+        ${group('Add to the map', creationGroups.map(category => `<details class="folder insert-group" name="insert-type">
+          <summary>${icon(category.icon)}<span>${category.label}<small>${category.hint}</small></span>${icon('chevron', 'tail')}</summary>
+          <div class="group">${toolTiles(category.tools)}</div></details>`).join(''))}
+        ${toolboxSettings()}
+      </div>`;
+    }
+
+    const gestures = {
+      street: {
+        shape: '<path d="M52 61 190 30l5 18L57 79Z"/>',
+        path: 'M54 70 193 39',
+        points: [[54, 70], [193, 39]],
+      },
+      round: {
+        shape: '<path fill-rule="evenodd" d="M88 54a36 36 0 1 0 72 0 36 36 0 1 0-72 0Zm10 0a26 26 0 1 1 52 0 26 26 0 1 1-52 0Z"/>',
+        path: 'M124 54h26',
+        points: [[124, 54], [150, 54]],
+      },
+      connect: {
+        shape: '<path d="M23 63h74v17H23zM149 27h74v17h-74z"/>',
+        path: 'M74 71h35q17 0 17-15v-5q0-15 16-15h35',
+        points: [[74, 71], [177, 36]],
+      },
+      rect: {
+        shape: '<rect x="69" y="25" width="110" height="58" rx="2"/>',
+        path: 'M69 25 179 83',
+        points: [[69, 25], [179, 83]],
+      },
+      polygon: {
+        shape: '<path d="M72 38 151 23 183 69 101 83Z"/>',
+        path: 'm72 38 79-15 32 46-82 14Z',
+        points: [[72, 38], [151, 23], [183, 69], [101, 83]],
+      },
+      image: {
+        shape: '<rect x="89" y="24" width="70" height="51" rx="3"/><path d="m94 67 15-15 13 9 14-18 18 21"/><circle cx="106" cy="38" r="4"/>',
+        path: 'M124 75v17',
+        points: [[124, 91]],
+      },
+    };
+    function gestureCard(id) {
+      const [title, , help] = tools[id];
+      const { shape, path, points } = gestures[id];
+      return `<h3>${title}</h3>
+        <svg class="gesture-art" aria-hidden="true" viewBox="0 0 248 108">
+          <defs><pattern id="gesture-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+            <path d="M16 0H0V16" fill="none" stroke="#b1bd91" stroke-opacity=".17"/>
+          </pattern></defs>
+          <rect width="248" height="108" fill="url(#gesture-grid)"/>
+          <g class="result-shape">${shape}</g><path class="gesture-path" d="${path}"/>
+          ${points.map(([x, y], index) => `<circle class="anchor" cx="${x}" cy="${y}" r="8.5"/>
+            <text class="number" x="${x}" y="${y}">${index + 1}</text>`).join('')}
+        </svg>
+        <p class="muted">${help}</p>
+        <button type="button" class="button primary" data-start="${id}">${id === 'image' ? 'Choose an image' : 'Start on the map'}</button>`;
+    }
+    function previewToolbox() {
+      const choices = [['street', 'Street'], ['round', 'Roundabout'], ['connect', 'Connection'],
+        ['rect', 'Rectangle'], ['polygon', 'Custom shape'], ['image', 'Image']];
+      return `<div class="tools">
+        ${group('Choose a tool to preview', `<div class="tiles gesture-tiles">
+          ${choices.map(([id, label]) => `<button type="button" class="action tile" data-gesture="${id}"
+            aria-pressed="${id === 'street'}" aria-controls="gesture-card">${icon(id)}<span>${label}</span></button>`).join('')}
+        </div>`)}
+        <div id="gesture-card" class="gesture-card">${gestureCard('street')}</div>
+        ${toolboxSettings()}
+      </div>`;
+    }
+
+    const variants = [toolbox, split, insert, previewToolbox];
+    const stage = document.getElementById('stage');
+    const picker = document.querySelector('.proto-picker');
+    const highlight = picker.querySelector('.proto-picker-highlight');
+    const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+    const replay = picker.querySelector('.proto-picker-replay');
+    let current = 0;
+
+    function moveHighlight() {
+      const el = items[current];
+      highlight.style.width = el.offsetWidth + 'px';
+      highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+    }
+
+    function mount(i) {
+      stage.innerHTML = '';
+      // Clear first, render next frame, so entrance animations re-run.
+      requestAnimationFrame(() => {
+        if (i !== current) return;
+        resetDemo();
+        stage.innerHTML = '<div id="mode" class="mode" hidden></div>' + variants[i]();
+        stage.closest('.sidebar').scrollTop = 0;
+        window.scrollTo(0, 0);
+      });
+    }
+
+    function setActive(i) {
+      if (i < 0 || i >= variants.length) return;
+      current = i;
+      items.forEach((el, j) => {
+        el.toggleAttribute('data-active', j === i);
+        if (j === i) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      });
+      moveHighlight();
+      const url = new URL(location);
+      url.searchParams.set('v', i + 1);
+      history.replaceState(null, '', url);
+      mount(i);
+    }
+
+    items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+    replay?.addEventListener('click', () => mount(current));
+    window.addEventListener('resize', moveHighlight);
+
+    document.addEventListener('keydown', (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= variants.length) setActive(num - 1);
+      else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+      else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+      else if (e.key === 'r' || e.key === 'R') mount(current);
+    });
+
+    stage.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const { tool, gesture: example, start } = button.dataset;
+      if (tool) useTool(tool);
+      if (example && button.getAttribute('aria-pressed') !== 'true') {
+        if (active) stopTool('Tool canceled');
+        revision++;
+        stage.querySelectorAll('[data-gesture]').forEach(el => el.setAttribute('aria-pressed', el === button));
+        byId('gesture-card').innerHTML = gestureCard(example);
+      }
+      if (start) {
+        useTool(start);
+        if (active) map.focus();
+      }
+      if (button.hasAttribute('data-cancel')) stopTool('Tool canceled');
+      if (button.hasAttribute('data-finish')) finishPolygon();
+    });
+
+    stage.addEventListener('input', ({ target }) => {
+      const key = target.dataset.setting;
+      if (!key) return;
+      if (key === 'size') {
+        if (target.validity.valid) state.size = Number(target.value);
+      } else if (key === 'labels') {
+        const mask = Number(target.value);
+        state.streetNames = Boolean(mask & 1);
+        state.buildingNames = Boolean(mask & 2);
+      } else {
+        state[key] = target.checked;
+      }
+      syncSettings();
+      drawScene();
+    });
+
+    function syncSettings() {
+      stage.querySelectorAll('[data-size]').forEach(el => {
+        el.hidden = !state.streetNames && !state.buildingNames;
+      });
+      stage.querySelectorAll('[data-setting]').forEach(el => {
+        if (el.type === 'checkbox') el.checked = state[el.dataset.setting];
+      });
+    }
+
+    function syncPressed() {
+      stage.querySelectorAll('[data-tool][aria-pressed]').forEach(el =>
+        el.setAttribute('aria-pressed', el.dataset.tool === active?.id));
+      const start = stage.querySelector('[data-start]');
+      if (start) start.disabled = start.dataset.start === active?.id;
+    }
+
+    function resetDemo() {
+      revision++;
+      if (dialog.open) dialog.close();
+      gesture = null;
+      active = null;
+      state = {
+        arrows: true, streetNames: false, buildingNames: false, profiler: false, size: 14,
+        day: 0, time: '08:30', hourly: true,
+        profiles: Array.from({ length: 7 }, (_, day) => Array.from({ length: 24 }, (_, hour) => {
+          if (hour < 6 || hour > 21) return .4;
+          if (day < 5 && ((hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 18))) return 1.5;
+          return 1;
+        })),
+        roads: [
+          { id: 'street', a: [47, 275], b: [392, 275], name: 'Campus Avenue' },
+          { id: 'street', a: [476, 275], b: [779, 275], name: 'East Access' },
+          { id: 'street', a: [434, 319], b: [434, 492], name: 'South Drive' },
+          { id: 'street', a: [434, 77], b: [434, 231], name: 'Library Road' },
+          { id: 'round', a: [434, 275], r: 42, name: 'Campus Circle' },
+        ],
+        buildings: [], links: [[0, 4], [4, 1]],
+      };
+      syncMode();
+      drawScene();
+      notice('Practice map ready');
+    }
+
+    function svg(parent, tag, attrs) {
+      const element = document.createElementNS(svgNS, tag);
+      for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);
+      parent.append(element);
+      return element;
+    }
+    function shape(parent, kind, attrs, style = {}) {
+      return svg(parent, kind, { ...attrs, ...style });
+    }
+    const span = (a, b) => ({ x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+    const center = ({ a, b }) => b ? a.map((value, i) => (value + b[i]) / 2) : a;
+    const points = values => values.map(point => point.join(',')).join(' ');
+    const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    function geometry(parent, item, style) {
+      const { id, a, b, r, vertices, href } = item;
+      if (id === 'street') return shape(parent, 'line', span(a, b), style);
+      if (id === 'round') return shape(parent, 'circle', { cx: a[0], cy: a[1], r }, { fill: 'none', ...style });
+      if (id === 'rect') return shape(parent, 'rect', {
+        x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]),
+      }, style);
+      if (id === 'image') return shape(parent, 'image', { x: a[0] - 53, y: a[1] - 38, width: 106, height: 76, href, ...style });
+      return shape(parent, 'polygon', { points: points(vertices) }, style);
+    }
+    function label(parent, name, [x, y]) {
+      svg(parent, 'text', { x, y, 'font-size': state.size, 'text-anchor': 'middle' }).textContent = name;
+    }
+    function drawScene() {
+      const roadLayer = byId('roads');
+      const art = byId('art');
+      const arrows = byId('arrows');
+      const labels = byId('labels');
+      [roadLayer, art, arrows, labels].forEach(el => el.replaceChildren());
+      state.roads.forEach((item, index) => {
+        const road = svg(roadLayer, 'g', { 'data-road': index, class: 'road' });
+        geometry(road, item, { stroke: index === active?.source ? '#f5e27b' : '#b6b19a', 'stroke-width': 25 });
+        geometry(road, item, { stroke: '#272a2c', 'stroke-width': 22, 'pointer-events': 'none' });
+        geometry(road, item, { stroke: '#d9d0aa', 'stroke-width': 1.2, 'stroke-dasharray': '6 5', 'pointer-events': 'none' });
+        if (state.streetNames) {
+          const [x, y] = center(item);
+          label(labels, item.name, [x, y - 17]);
+        }
+      });
+      state.buildings.forEach(item => {
+        geometry(art, item, { fill: '#b69b75', stroke: '#f0cf95', 'stroke-width': 2 });
+        if (state.buildingNames) label(labels, item.name, item.vertices?.[0] ?? center(item));
+      });
+      if (state.buildingNames) {
+        [['Science Center', 270, 145], ['Lab Annex', 145, 188], ['Library', 558, 163],
+          ['Field Station', 264, 417], ['Research Hall', 653, 356]].forEach(([name, x, y]) => label(labels, name, [x, y]));
+      }
+      if (state.arrows) state.links.forEach(([source, target]) => {
+        const a = center(state.roads[source]);
+        const b = center(state.roads[target]);
+        const middle = a.map((value, i) => (value + b[i]) / 2);
+        const offset = i => (b[i] - a[i]) / Math.max(1, distance(a, b)) * 13;
+        svg(arrows, 'line', {
+          ...span(middle.map((value, i) => value - offset(i)), middle.map((value, i) => value + offset(i))),
+          stroke: '#d7ef9d', 'stroke-width': 2, 'marker-end': 'url(#arrow)', 'pointer-events': 'none',
+        });
+      });
+      byId('clock').textContent = `${weekdays[state.day]} · ${state.time}`;
+      const profiler = byId('profiler');
+      profiler.hidden = !state.profiler;
+      profiler.textContent = `Preview · ${state.roads.length} streets · ${state.buildings.length + 5} buildings`;
+      drawPreview();
+    }
+
+    function notice(message) { byId('message').textContent = message; }
+
+    function syncMode() {
+      if (active) map.dataset.tool = active.id;
+      else delete map.dataset.tool;
+      const mode = byId('mode');
+      byId('map-note').textContent = active?.help ?? '';
+      if (!mode) return;
+      mode.hidden = !active;
+      if (!active) return;
+      mode.innerHTML = `<div class="mode-head">${icon(active.id)}<strong>${tools[active.id][0]}</strong></div>
+        <p>${active.help}</p><div class="mode-buttons">
+          ${active.id === 'polygon' && active.vertices.length >= 3 ? '<button class="button primary" data-finish>Finish shape</button>' : ''}
+          <button class="button" data-cancel>Cancel</button>
+        </div>`;
+      syncPressed();
+    }
+
+    function useTool(id) {
+      if (active?.id === id) return stopTool('Tool canceled');
+      if (active) stopTool();
+      revision++;
+      if (id === 'time') return editTime();
+      if (id === 'chart') return editProfiles();
+      if (id === 'save') return exportMap();
+      if (id === 'image') {
+        upload.value = '';
+        upload.click();
+        return;
+      }
+      const help = id === 'connect' ? 'Click the street traffic leaves.' : tools[id][2];
+      startTool(id, help);
+    }
+
+    function startTool(id, help, href) {
+      active = { id, help, href, vertices: [] };
+      syncMode();
+      notice(help);
+    }
+    function stopTool(message) {
+      const focusMode = byId('mode')?.contains(document.activeElement);
+      const id = active?.id;
+      active = null;
+      gesture = null;
+      syncMode();
+      syncPressed();
+      drawScene();
+      if (message) notice(message);
+      if (focusMode) {
+        const opener = stage.querySelector(`[data-tool="${id}"], [data-start="${id}"]`);
+        (opener?.getClientRects().length ? opener : map).focus();
+      }
+    }
+
+    function drawPreview() {
+      const preview = byId('preview');
+      preview.replaceChildren();
+      if (!active) return;
+      const { id, point, vertices, source, href } = active;
+      const style = { stroke: '#f8e37b', fill: '#f8e37b44', 'stroke-width': 2, 'stroke-dasharray': '5 4' };
+      if (gesture && point) {
+        const { from } = gesture;
+        geometry(preview, { id, a: from, b: point, r: distance(from, point) }, { ...style, ...(id === 'round' ? { fill: 'none' } : {}) });
+      } else if (id === 'polygon' && vertices.length) {
+        svg(preview, 'polyline', { points: points(point ? [...vertices, point] : vertices), ...style, fill: 'none' });
+        vertices.forEach(([cx, cy]) => svg(preview, 'circle', { cx, cy, r: 4, fill: '#f8e37b' }));
+      } else if (id === 'connect' && source !== undefined && point) {
+        svg(preview, 'line', { ...span(center(state.roads[source]), point), ...style });
+      } else if (id === 'image' && point) {
+        geometry(preview, { id, a: point, href }, { opacity: '.7' });
+      }
+      if (active.keyboard && point) {
+        const [x, y] = point;
+        svg(preview, 'path', { d: `M${x-8} ${y}h16m-8 -8v16`, stroke: '#f8e37b', 'stroke-width': 2 });
+      }
+    }
+
+    function mapPoint(event) {
+      const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(map.getScreenCTM().inverse());
+      return [Math.max(0, Math.min(820, p.x)), Math.max(0, Math.min(560, p.y))];
+    }
+    function endDrag(point) {
+      const from = gesture.from;
+      const id = active.id;
+      const r = distance(from, point);
+      gesture = null;
+      if (r < (id === 'round' ? 16 : 10) || (id === 'rect' && from.some((value, i) => Math.abs(value - point[i]) < 5))) {
+        notice('The shape is too small. Drag farther and try again.');
+        drawPreview();
+        return;
+      }
+      if (id === 'rect') {
+        state.buildings.push({ id, a: from, b: point, name: `Building ${state.buildings.length + 1}` });
+        stopTool('Rectangle building added');
+      } else {
+        state.roads.push({ id, a: from, b: id === 'street' ? point : undefined, r, name: `New ${tools[id][1].toLowerCase()} ${state.roads.length - 4}` });
+        stopTool(`${tools[id][1]} added`);
+      }
+    }
+    function finishPolygon() {
+      const vertices = active?.vertices;
+      if (!vertices || vertices.length < 3) return;
+      const area = vertices.reduce((sum, [x, y], i) => {
+        const [nextX, nextY] = vertices[(i + 1) % vertices.length];
+        return sum + x * nextY - y * nextX;
+      }, 0);
+      if (Math.abs(area) < 60) return notice('The shape needs an area. Add another corner.');
+      state.buildings.push({ id: 'polygon', vertices, name: `Building ${state.buildings.length + 1}` });
+      stopTool('Custom building added');
+    }
+    function placePoint(point, roadElement) {
+      if (active.id === 'polygon') {
+        if (active.vertices.length >= 3 && distance(point, active.vertices[0]) < 13) return finishPolygon();
+        if (active.vertices.some(vertex => distance(point, vertex) < 5)) return;
+        active.vertices.push(point);
+        if (active.vertices.length === 3) {
+          active.help = 'Add another corner, click the first corner, or select Finish shape.';
+          syncMode();
+          notice(active.help);
+        }
+        drawPreview();
+      } else if (active.id === 'connect') {
+        if (!roadElement) return notice('Click directly on a street to select it.');
+        const road = Number(roadElement.dataset.road);
+        if (active.source === undefined) {
+          active.source = road;
+          active.help = 'Now click the street traffic enters.';
+          syncMode();
+          drawScene();
+          notice(active.help);
+        } else if (road === active.source) {
+          notice('Choose a different street for the destination.');
+        } else if (state.links.some(([source, target]) => source === active.source && target === road)) {
+          notice('These streets already have a connection in that direction.');
+        } else {
+          state.links.push([active.source, road]);
+          stopTool('Street connection added');
+        }
+      } else if (active.id === 'image') {
+        state.buildings.push({ id: 'image', a: point, href: active.href, name: `Building ${state.buildings.length + 1}` });
+        stopTool('Building image placed');
+      }
+    }
+    const usesDrag = id => ['street', 'round', 'rect'].includes(id);
+    map.addEventListener('pointerdown', (e) => {
+      if (!active || e.button !== 0 || !e.isPrimary) return;
+      active.keyboard = false;
+      const point = mapPoint(e);
+      if (!usesDrag(active.id)) return placePoint(point, e.target.closest('[data-road]'));
+      gesture = { from: point, pointer: e.pointerId };
+      active.point = point;
+      map.setPointerCapture(e.pointerId);
+      drawPreview();
+    });
+    map.addEventListener('pointermove', (e) => {
+      if (!active || !e.isPrimary) return;
+      active.point = mapPoint(e);
+      active.keyboard = false;
+      drawPreview();
+    });
+    map.addEventListener('pointerup', (e) => {
+      if (gesture && e.pointerId === gesture.pointer) endDrag(mapPoint(e));
+    });
+    map.addEventListener('pointercancel', (e) => {
+      if (gesture && e.pointerId === gesture.pointer) {
+        gesture = null;
+        drawPreview();
+      }
+    });
+    map.addEventListener('keydown', (e) => {
+      if (!active || e.metaKey || e.ctrlKey || e.altKey) return;
+      const movements = { w: [0, -10], a: [-10, 0], s: [0, 10], d: [10, 0] };
+      const move = movements[e.key.toLowerCase()];
+      if (!move && e.key !== 'Enter') return;
+      e.preventDefault();
+      const [x, y] = active.point ?? [410, 280];
+      active.keyboard = true;
+      if (move) {
+        active.point = [Math.min(820, Math.max(0, x + move[0])), Math.min(560, Math.max(0, y + move[1]))];
+      } else if (usesDrag(active.id)) {
+        if (gesture) return endDrag([x, y]);
+        gesture = { from: [x, y] };
+      } else {
+        const p = new DOMPoint(x, y).matrixTransform(map.getScreenCTM());
+        placePoint([x, y], document.elementFromPoint(p.x, p.y)?.closest('[data-road]'));
+      }
+      drawPreview();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && active && !dialog.open) stopTool('Tool canceled');
+      if (event.key === 'F12' && !dialog.open) {
+        event.preventDefault();
+        state.profiler = !state.profiler;
+        syncSettings();
+        drawScene();
+      }
+    });
+
+    upload.addEventListener('change', async () => {
+      const file = upload.files[0];
+      if (!file) return;
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+        return notice('Choose a PNG, JPEG, or WebP image up to 5 MiB.');
+      }
+      const request = revision;
+      try {
+        const href = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const img = new Image();
+        img.src = href;
+        await img.decode();
+        if (revision !== request) return;
+        startTool('image', 'Click the map to place the building image.', href);
+      } catch {
+        if (revision === request) notice('The selected image could not be opened.');
+      }
+    });
+
+    function daySelect(day) {
+      return weekdays.map((name, i) => `<option value="${i}" ${i === day ? 'selected' : ''}>${name}</option>`).join('');
+    }
+    function openDialog(title, body, apply) {
+      dialog.innerHTML = `<form><h2 id="dialog-title">${title}</h2>${body}
+        <div class="dialog-buttons"><button type="button" class="button" data-close>Cancel</button>
+          <button class="button primary" type="submit">Apply</button></div></form>`;
+      dialog.querySelector('[data-close]').onclick = () => dialog.close();
+      dialog.querySelector('form').onsubmit = (e) => {
+        e.preventDefault();
+        apply();
+        dialog.close();
+        drawScene();
+      };
+      dialog.showModal();
+    }
+    function editTime() {
+      openDialog('Set date and time', `<p class="muted">Choose the day and time when the simulation starts.</p>
+        <label class="field">Day<select id="clock-day">${daySelect(state.day)}</select></label>
+        <label class="field">Start time<input type="time" id="clock-time" value="${state.time}" required></label>`, () => {
+        state.day = Number(byId('clock-day').value);
+        state.time = byId('clock-time').value;
+        notice('Scenario start time updated');
+      });
+    }
+    function editProfiles() {
+      const draft = state.profiles.map(day => [...day]);
+      let day = state.day;
+      openDialog('Edit hourly traffic', `<p class="muted">Use 1 for normal traffic, 0 for none, or 2 for twice as much.</p>
+        <label class="check"><input id="hourly" type="checkbox" ${state.hourly ? 'checked' : ''}>Use hourly traffic settings</label>
+        <label class="field">Day<select id="profile-day">${daySelect(day)}</select></label>
+        <div id="hours" class="dialog-grid"></div>`, () => {
+        state.profiles = draft;
+        state.hourly = byId('hourly').checked;
+        notice('Hourly traffic settings applied');
+      });
+      const hours = byId('hours');
+      const renderHours = () => {
+        hours.innerHTML = draft[day].map((value, hour) =>
+          `<label class="field">${String(hour).padStart(2, '0')}:00
+            <input aria-label="Traffic at ${String(hour).padStart(2, '0')}:00" type="number" min="0" max="3"
+              step="any" required data-hour="${hour}" value="${value}"></label>`).join('');
+      };
+      byId('profile-day').oninput = (e) => {
+        const invalid = hours.querySelector(':invalid');
+        if (invalid) {
+          e.target.value = day;
+          invalid.reportValidity();
+          return;
+        }
+        day = Number(e.target.value);
+        renderHours();
+      };
+      hours.oninput = ({ target }) => {
+        if (target.validity.valid) draft[day][Number(target.dataset.hour)] = Number(target.value);
+      };
+      renderHours();
+    }
+    async function exportMap() {
+      const request = revision;
+      const copy = map.cloneNode(true);
+      copy.setAttribute('width', 1640);
+      copy.setAttribute('height', 1120);
+      copy.querySelector('#preview').remove();
+      const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml;charset=utf-8' }));
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        if (revision !== request) return;
+        const canvas = document.createElement('canvas');
+        canvas.width = 1640;
+        canvas.height = 1120;
+        canvas.getContext('2d').drawImage(image, 0, 0);
+        const file = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (revision !== request) return;
+        if (!file) throw new Error('PNG unavailable');
+        const link = document.createElement('a');
+        const download = URL.createObjectURL(file);
+        link.href = download;
+        link.download = 'campus-access-study.png';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(download), 1000);
+        notice('Full map PNG downloaded');
+      } catch {
+        if (revision === request) notice('The map image could not be saved.');
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    byId('tools-heading').innerHTML = `${icon('tools')}Tools${icon('down', 'tail')}`;
+    document.querySelector('.neighbors').innerHTML = [
+      ['map', 'Map Constructor'], ['settings', 'Street Settings'], ['time', 'Scenario Settings'],
+      ['chart', 'Simulation Metrics'], ['eye', 'Customization'], ['info', 'About FLUVI'],
+    ].map(([name, title]) => `<div class="section-head">${icon(name)}${title}${icon('chevron', 'tail')}</div>`).join('');
+
+    const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+    setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+    // Enable the slide only after first paint, so load doesn't animate.
+    requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+  </script>
+</body>
+</html>
