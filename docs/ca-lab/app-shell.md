@@ -25,9 +25,9 @@ Parameter expansion does not interpret placeholders inside parameter values.
 
 ## Preferences
 
-Use the first button in the transport bar or press Alt+B to show or hide the
-control panel. Each section opens independently. Cell detection and Advanced
-settings stay below the scrollable list.
+Use the sidebar button above the map or press Alt+B to show or hide the control
+panel. Each section opens independently. Cell detection and Advanced settings
+stay below the scrollable list.
 
 The JSON file is `fluvi/preferences.json` below:
 

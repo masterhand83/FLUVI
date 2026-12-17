@@ -9,7 +9,8 @@ use crate::render::{
 use ca_app::map::{CellPickMode, MapInteraction};
 use ca_app::map_files::{self, FileResult};
 use ca_app::map_session::{MapSession, ResetPhase};
-use ca_app::shell::{Shell, config_path};
+use ca_app::shell::{APP_EDGE_PADDING, Shell, config_path};
+use ca_app::toolbar::Toolbar;
 use ca_app::transport::TransportControls;
 use ca_core::map_json::MapDocument;
 
@@ -602,97 +603,57 @@ impl App {
     }
 
     fn controls(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("controls").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                self.shell.sidebar_toggle(ui);
-                ui.separator();
-                ui.add_enabled_ui(
-                    self.smoke_frames.is_none()
-                        && self
-                            .session
-                            .as_ref()
-                            .expect("session")
-                            .document()
-                            .editing_street()
-                            .is_none(),
-                    |ui| {
-                        if ui
-                            .button(self.shell.tr(
-                                if self.playing {
-                                    "simulation.pause"
-                                } else {
-                                    "simulation.resume"
-                                },
-                                &[],
-                            ))
-                            .clicked()
-                        {
-                            if self.playing {
-                                self.playing = false;
-                            } else {
-                                let finished = self.inspector.finish(
-                                    ctx,
-                                    self.session.as_ref().expect("session").document(),
-                                );
-                                match finished {
-                                    Ok(edit) => {
-                                        if edit.is_none_or(|edit| self.edit_streets(edit)) {
-                                            if let Some(map) = &mut self.map {
-                                                map.finish_edits();
-                                            }
-                                            self.edit_pause.resume(&mut self.playing);
-                                            self.buildings.cancel();
-                                        }
-                                    }
-                                    Err(error) => self.shell.notify(
-                                        ca_app::shell::Severity::Warning,
-                                        ca_app::inspector::geometry_error_message(
-                                            &self.shell,
-                                            error,
-                                        ),
-                                    ),
-                                }
+        let actions = Toolbar {
+            shell: &mut self.shell,
+            transport: &mut self.transport,
+            rate: &mut self.rate,
+            enabled: self.smoke_frames.is_none()
+                && self
+                    .session
+                    .as_ref()
+                    .expect("session")
+                    .document()
+                    .editing_street()
+                    .is_none(),
+            playing: self.playing,
+            can_step: self.edit_pause.can_step(self.playing),
+        }
+        .show(ctx);
+        if actions.toggle_playback {
+            if self.playing {
+                self.playing = false;
+            } else {
+                let finished = self
+                    .inspector
+                    .finish(ctx, self.session.as_ref().expect("session").document());
+                match finished {
+                    Ok(edit) => {
+                        if edit.is_none_or(|edit| self.edit_streets(edit)) {
+                            if let Some(map) = &mut self.map {
+                                map.finish_edits();
                             }
+                            self.edit_pause.resume(&mut self.playing);
+                            self.buildings.cancel();
                         }
-                        if ui
-                            .add_enabled(
-                                self.edit_pause.can_step(self.playing),
-                                egui::Button::new(self.shell.tr("simulation.step", &[])),
-                            )
-                            .clicked()
-                        {
-                            self.step_ticket += 1;
-                        }
-                        ui.add(
-                            egui::Slider::new(&mut self.rate, 1.0..=60.0)
-                                .text(self.shell.tr("simulation.speed", &[])),
-                        );
-                    },
-                );
-                let mut action = None;
-                ui.add_enabled_ui(
-                    self.smoke_frames.is_none()
-                        && self
-                            .session
-                            .as_ref()
-                            .expect("session")
-                            .document()
-                            .editing_street()
-                            .is_none(),
-                    |ui| {
-                        action = self.transport.show_actions(ui, &self.shell);
-                    },
-                );
-                if let Some(action) = action
-                    && !self.commands.edit(Edit::Vehicles(action))
-                {
-                    self.shell.notify(
+                    }
+                    Err(error) => self.shell.notify(
                         ca_app::shell::Severity::Warning,
-                        self.shell.tr("shell.cellEditBusy", &[]),
-                    );
+                        ca_app::inspector::geometry_error_message(&self.shell, error),
+                    ),
                 }
-            });
-        });
+            }
+        }
+        if actions.step && self.edit_pause.can_step(self.playing) {
+            self.step_ticket += 1;
+        }
+        if let Some(action) = actions.vehicles
+            && !self.commands.edit(Edit::Vehicles(action))
+        {
+            self.shell.notify(
+                ca_app::shell::Severity::Warning,
+                self.shell.tr("shell.cellEditBusy", &[]),
+            );
+        }
     }
 
     fn control_panel(&mut self, ctx: &egui::Context) {
@@ -1396,8 +1357,8 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        self.controls(ctx);
         self.control_panel(ctx);
+        self.controls(ctx);
         if let Some(options) = self.metric_export_dialog.show(ctx, &self.shell) {
             self.start_metric_export(ctx, ca_app::metric_exports::Kind::Images, options);
         }
@@ -1415,7 +1376,10 @@ impl eframe::App for App {
         ) {
             self.select_metric_streets(included);
         }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        let mut status_frame = egui::Frame::side_top_panel(&ctx.style());
+        status_frame.inner_margin.bottom += APP_EDGE_PADDING;
+        let status_panel = egui::TopBottomPanel::bottom("status").frame(status_frame);
+        status_panel.show(ctx, |ui| {
             ui.label(format!(
                 "{} {}  |  {}  |  {} {:.1}  |  {}",
                 self.shell.tr("simulation.info.generation", &[]),
@@ -1438,7 +1402,8 @@ impl eframe::App for App {
                 }
             });
         });
-        egui::CentralPanel::default().show(ctx, |ui| {
+        let map_panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+        map_panel.show(ctx, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.map
                 .as_mut()

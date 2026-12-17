@@ -19,10 +19,14 @@ pub enum Icon {
     CellDetection,
     DarkMode,
     Sidebar,
+    Play,
+    Pause,
+    Step,
+    More,
 }
 
 impl Icon {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 19] = [
         Self::Expand,
         Self::Collapse,
         Self::About,
@@ -38,6 +42,10 @@ impl Icon {
         Self::CellDetection,
         Self::DarkMode,
         Self::Sidebar,
+        Self::Play,
+        Self::Pause,
+        Self::Step,
+        Self::More,
     ];
 
     fn data(self) -> icondata_core::Icon {
@@ -58,6 +66,10 @@ impl Icon {
             Self::CellDetection => RiGridDesignLine,
             Self::DarkMode => RiMoonWeatherLine,
             Self::Sidebar => RiSideBarSystemLine,
+            Self::Play => RiPlayMediaFill,
+            Self::Pause => RiPauseMediaFill,
+            Self::Step => RiSkipForwardMediaFill,
+            Self::More => RiMoreSystemLine,
         }
     }
 
@@ -139,6 +151,17 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, text: impl Into<egui::WidgetText>) 
         egui::Button::image_and_text(icon.image(ui.ctx()), text)
             .image_tint_follows_text_color(true),
     )
+}
+
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, enabled: bool) -> egui::Response {
+    let button = egui::Button::image(icon.image(ui.ctx()))
+        .image_tint_follows_text_color(true)
+        .min_size(egui::vec2(28., 0.));
+    let response = ui.add_enabled(enabled, button);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
+    response.on_hover_text(label).on_disabled_hover_text(label)
 }
 
 pub fn section_button(ui: &mut egui::Ui, icon: Icon, open: bool, text: String) -> egui::Response {

@@ -13,6 +13,8 @@ pub use preferences::config_path;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::{collections::VecDeque, io, path::PathBuf, time::Instant};
 
+pub const APP_EDGE_PADDING: i8 = 3;
+
 #[derive(Clone, Copy)]
 pub enum Severity {
     Success,

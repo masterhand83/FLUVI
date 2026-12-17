@@ -70,9 +70,13 @@ impl Shell {
         self.apply_theme(ctx);
         let mut prefs = self.preferences().clone();
         if prefs.sidebar_visible {
+            let mut frame = egui::Frame::side_top_panel(&ctx.style());
+            frame.inner_margin.top += super::APP_EDGE_PADDING;
+            frame.inner_margin.bottom += super::APP_EDGE_PADDING;
             egui::SidePanel::left("shell-sidebar")
                 .default_width(288.0)
                 .width_range(230.0..=400.0)
+                .frame(frame)
                 .show(ctx, |ui| {
                     egui::TopBottomPanel::bottom("shell-sidebar-settings")
                         .default_height(72.)

@@ -273,7 +273,9 @@ the same translated validation wording.
 
 The control panel owns drawing and connection display in Tools, map file actions
 in Map Constructor, and street selection/global generation in Street Settings.
-Pause, Resume, Step, Speed, Clear and Random Fill remain in the transport bar.
+The transport bar sits above the map, beside the control panel. Pause, Resume
+and Step use icons with localized tooltips. Speed, Clear, Random Fill and Fill
+density share the bar or move to a menu when the map pane is narrow.
 
 Focused checks: `cargo test -p ca-core --test street_inspector`,
 `cargo test -p ca-app --test street_inspector --test control_panel`, and

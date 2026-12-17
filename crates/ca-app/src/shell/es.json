@@ -485,7 +485,10 @@
   "shell.profiler": "F12: perfilador",
   "transport.clear": "Limpiar vehículos",
   "transport.fill": "Llenado aleatorio",
-  "transport.fillProbability": "Probabilidad de llenado",
+  "transport.fillProbability": "Densidad de llenado",
+  "transport.map": "MAPA",
+  "transport.vehicles": "Vehículos",
+  "transport.more": "Más controles",
   "transport.globalGeneration": "Generación global",
   "transport.generationProbability": "Probabilidad de generación"
 }

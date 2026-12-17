@@ -105,8 +105,9 @@ fn fill_slider_changes_the_fill_action_without_enabling_generation_override() {
     let mut controls = TransportControls::default();
     let ctx = egui::Context::default();
     frame(&mut controls, &ctx, vec![]);
-    frame(&mut controls, &ctx, vec![]);
-    // Keyboard order: Clear, Fill, fill-probability slider.
+    let (output, _) = frame(&mut controls, &ctx, vec![]);
+    assert!(text_rect(&output, "Densidad de llenado").is_positive());
+    // Keyboard order: Clear, Fill, Fill density.
     for _ in 0..3 {
         frame(&mut controls, &ctx, vec![key(egui::Key::Tab)]);
     }

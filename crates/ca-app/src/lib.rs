@@ -33,5 +33,6 @@ pub mod street_dialog;
 pub mod streets;
 pub mod themes;
 pub mod time;
+pub mod toolbar;
 pub mod transport;
 pub mod vertices;
