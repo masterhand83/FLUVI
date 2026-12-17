@@ -47,6 +47,7 @@ pub struct ToolStatus {
     pub building: Option<crate::buildings::Tool>,
     pub connecting: bool,
     pub profiler: bool,
+    pub playing: bool,
 }
 
 impl ControlPanel<'_> {
@@ -120,19 +121,12 @@ impl ControlPanel<'_> {
                         }
                     }
                     "metrics" => {
-                        let mut heat = self.vehicle_heat;
-                        if ui
-                            .checkbox(&mut heat, shell.tr("heatmap.vehicleMode", &[]))
-                            .changed()
-                        {
-                            action = Some(PanelAction::Metrics(
-                                crate::metrics::Action::VehicleHeat(heat),
-                            ));
-                        }
-                        if heat {
-                            ui.label(shell.tr("heatmap.legend", &[]));
-                        }
-                        if let Some(value) = self.metrics.show(ui, shell) {
+                        if let Some(value) = self.metrics.show(
+                            ui,
+                            shell,
+                            self.vehicle_heat,
+                            self.tool_status.playing,
+                        ) {
                             action = Some(PanelAction::Metrics(value));
                         }
                     }

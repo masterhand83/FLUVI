@@ -542,10 +542,13 @@ Focused checks: `cargo test -p ca-core --test virtual_time --test map_json`,
 
 ### Traffic metrics and road selection
 
-Open Metrics for five live charts and translated traffic observations. Use
-Select Metric Roads for the alphabetical checklist; Apply commits the draft,
-and Cancel retains the current selection. Use Select Metric Roads on Map to
-toggle streets without editing vehicles or geometry. Check solid green lines
+Open Simulation Metrics for five live value cards and charts. Select a card to
+enlarge its chart above the other four. The pause control shares the main
+simulation transport state. The information button shows measurement definitions
+and the latest traffic observation. Select the road count for the alphabetical
+checklist; Apply commits the draft, and Cancel retains the current selection.
+Use Tools → Choose roads on map to toggle streets without editing vehicles or
+geometry. Check solid green lines
 for included streets and broken red lines for excluded streets; Escape ends
 map selection.
 
@@ -565,9 +568,9 @@ Keep the complete numeric history in the simulation for exports.
 Use `ca-app::metrics::Delivery` to send points through the bounded chart channel
 without waiting. Retry unsent points from complete history on later frames.
 Render only the latest 50 points in `MetricsPanel`. Use `metrics/chart.rs` for
-distinct metric colours, latest-value titles, labelled time/value axes, and
-immediate hover readouts with sample markers. Fit each value axis to its visible
-minimum and maximum while always including a labelled zero baseline. Start
+distinct metric colours, labelled value axes, and immediate hover readouts with
+sample markers. Use one shared time caption below the five charts. Fit each
+value axis to its visible minimum and maximum and include a labelled zero baseline. Start
 positive-only graphs at zero; extend below zero for negative samples. Add 10%
 padding beyond nonzero extremes. Keep a nonzero range for
 flat or empty histories, and show enough axis decimals to distinguish small
@@ -659,7 +662,8 @@ See [campus-performance.md](campus-performance.md) for results and measurement l
 
 ### Metric exports
 
-Metrics has CSV, JSON (latest 50), and seven-PNG ZIP download buttons.
+Simulation Metrics → Tools → Export metrics has CSV, JSON (latest 50), and
+seven-PNG ZIP download buttons.
 Before a PNG export starts, the image-language modal asks for Spanish or English.
 Confirm starts the snapshot request; Cancel, Escape, and backdrop clicks discard
 the draft. Map and scenario-time resets close unconfirmed drafts. The language
@@ -723,7 +727,8 @@ Focused checks: `cargo test -p ca-app --test metric_exports --test metrics
 
 ### Complete Export ZIP
 
-Use Metrics → Complete Export (ZIP) to save the complete metric history, five
+Use Simulation Metrics → Tools → Export metrics → Complete Export (ZIP) to save
+the complete metric history, five
 charts under `graficas/`, summary, current map viewport, fresh heatmap, and native
 analysis in one archive. It uses the current UI language and saved export quality.
 File names and CSV/JSON data retain v1's Spanish format. In this archive, the
@@ -746,7 +751,8 @@ Focused checks: `cargo test -p ca-app --test complete_export` and
 
 ### Native metrics analyzer
 
-Use Metrics → Metrics Analyzer to load a metrics CSV or JSON export. The dialog
+Use Simulation Metrics → Tools → Analyze a saved file to load a metrics CSV or
+JSON export. The dialog
 has numeric results and three plot tabs: temporal, fundamental, and distributions.
 Save the current PNG or all three PNGs in a ZIP. File names, table columns,
 weekday identifiers, and traffic-state identifiers keep their legacy Spanish

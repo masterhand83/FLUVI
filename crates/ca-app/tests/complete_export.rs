@@ -129,25 +129,26 @@ fn complete_export_button_emits_one_action_and_is_disabled_during_export() {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    action = panel.show(ui, &shell);
+                    action = panel.show(ui, &shell, false, false);
                 });
             },
         );
         (output, action)
     };
     frame(&mut panel, vec![]);
-    let (output, _) = frame(&mut panel, vec![]);
-    let pos = output
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Exportación completa (ZIP)" => {
-                Some(t.pos + t.galley.size() * 0.5)
-            }
-            _ => None,
-        })
-        .expect("Complete Export button");
-    let click = |pressed| {
+    let pos = |output: &egui::FullOutput, label| {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect(label)
+    };
+    let click = |pos, pressed| {
         vec![
             Event::PointerMoved(pos),
             Event::PointerButton {
@@ -158,14 +159,20 @@ fn complete_export_button_emits_one_action_and_is_disabled_during_export() {
             },
         ]
     };
-    frame(&mut panel, click(true));
+    let (output, _) = frame(&mut panel, vec![]);
+    let heading = pos(&output, "Exportar métricas");
+    frame(&mut panel, click(heading, true));
+    let (opened, action) = frame(&mut panel, click(heading, false));
+    assert!(action.is_none());
+    let complete = pos(&opened, "Exportación completa (ZIP)");
+    frame(&mut panel, click(complete, true));
     assert!(matches!(
-        frame(&mut panel, click(false)).1,
+        frame(&mut panel, click(complete, false)).1,
         Some(Action::Export(Kind::Complete))
     ));
     panel.exporting = true;
-    frame(&mut panel, click(true));
-    assert!(frame(&mut panel, click(false)).1.is_none());
+    frame(&mut panel, click(complete, true));
+    assert!(frame(&mut panel, click(complete, false)).1.is_none());
 }
 
 #[test]

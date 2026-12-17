@@ -70,33 +70,25 @@ impl Metric {
     }
 }
 
-pub(super) fn show(ui: &mut egui::Ui, points: &[Point], metric: Metric, shell: &Shell) {
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    points: &[Point],
+    metric: Metric,
+    shell: &Shell,
+    height: f32,
+) {
     let colour = metric.colour(ui.visuals().dark_mode);
-    ui.colored_label(
-        colour,
-        egui::RichText::new(shell.tr(metric.key(), &[])).strong(),
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
     );
-    if let Some(&latest) = points.last() {
-        ui.label(shell.tr(
-            "metrics.latestValue",
-            &[("value", &metric.formatted(latest))],
-        ));
-    }
-    ui.small(shell.tr(metric.axis_key(), &[]));
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 144.), egui::Sense::hover());
     let painter = ui.painter();
     let text = ui.visuals().text_color();
     let axis = egui::Stroke::new(1_f32, ui.visuals().weak_text_color());
     let grid = egui::Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color);
-    let font = egui::FontId::proportional(10.);
+    let font = egui::FontId::proportional(9.);
     let (minimum, maximum) = metric.range(points);
-    let middle = if minimum < 0. && maximum > 0. {
-        0.
-    } else {
-        (minimum + maximum) * 0.5
-    };
-    let tick_values = [minimum, middle, maximum];
+    let tick_values = [minimum, 0., maximum];
     let tick_labels = tick_values.map(|value| metric.tick_label(value));
     let label_width = tick_labels
         .iter()
@@ -106,10 +98,10 @@ pub(super) fn show(ui: &mut egui::Ui, points: &[Point], metric: Metric, shell: &
                 .size()
                 .x
         })
-        .fold(36_f32, f32::max);
+        .fold(19_f32, f32::max);
     let plot = egui::Rect::from_min_max(
-        rect.min + egui::vec2(label_width + 8., 8.),
-        rect.max - egui::vec2(8., 44.),
+        rect.min + egui::vec2(label_width + 6., 8.),
+        rect.max - egui::vec2(5., 8.),
     );
     let value_y = |value: f64| {
         plot.bottom() - ((value - minimum) / (maximum - minimum)) as f32 * plot.height()
@@ -125,8 +117,11 @@ pub(super) fn show(ui: &mut egui::Ui, points: &[Point], metric: Metric, shell: &
             value_y(metric.value(point)),
         )
     };
-    painter.rect_filled(plot, 0., ui.visuals().extreme_bg_color);
-    for (value, label) in tick_values.into_iter().zip(tick_labels) {
+    painter.rect_filled(rect, 4., ui.visuals().extreme_bg_color);
+    for (index, (value, label)) in tick_values.into_iter().zip(tick_labels).enumerate() {
+        if value == 0. && index != 1 {
+            continue;
+        }
         let y = value_y(value);
         painter.line_segment(
             [egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)],
@@ -148,91 +143,49 @@ pub(super) fn show(ui: &mut egui::Ui, points: &[Point], metric: Metric, shell: &
             text,
         );
     }
-    painter.line_segment([plot.left_top(), plot.left_bottom()], axis);
-    painter.line_segment([plot.left_bottom(), plot.right_bottom()], axis);
-    painter.text(
-        egui::pos2(plot.center().x, rect.bottom() - 2.),
-        egui::Align2::CENTER_BOTTOM,
-        shell.tr("metrics.axis.time", &[]),
-        font.clone(),
-        text,
-    );
     if points.is_empty() {
         return;
-    }
-    // Leave room for full HH:MM:SS labels, including the edge-aligned labels.
-    let ticks = ((plot.width() / 90.).floor() as usize + 1)
-        .clamp(2, 6)
-        .min(points.len());
-    for tick in 0..ticks {
-        let index = if ticks == 1 {
-            0
-        } else {
-            tick * (points.len() - 1) / (ticks - 1)
-        };
-        let x = position(index, points[index]).x;
-        painter.line_segment(
-            [
-                egui::pos2(x, plot.bottom()),
-                egui::pos2(x, plot.bottom() + 4.),
-            ],
-            axis,
-        );
-        let align = if ticks == 1 {
-            egui::Align2::CENTER_TOP
-        } else if tick == 0 {
-            egui::Align2::LEFT_TOP
-        } else if tick == ticks - 1 {
-            egui::Align2::RIGHT_TOP
-        } else {
-            egui::Align2::CENTER_TOP
-        };
-        painter.text(
-            egui::pos2(x, plot.bottom() + 6.),
-            align,
-            points[index].clock.numeric(),
-            font.clone(),
-            text,
-        );
     }
     let path: Vec<_> = points
         .iter()
         .enumerate()
         .map(|(i, &p)| position(i, p))
         .collect();
-    if path.len() == 1 {
-        painter.circle_filled(path[0], 3., colour);
-    } else {
-        painter.add(egui::Shape::line(path, egui::Stroke::new(1_f32, colour)));
+    if path.len() > 1 {
+        painter
+            .with_clip_rect(plot)
+            .add(egui::Shape::line(path, egui::Stroke::new(1_f32, colour)));
     }
-    if let Some(pointer) = response.hover_pos() {
-        let index = (((pointer.x - plot.left()) / plot.width()).clamp(0., 1.)
+    let hovered = response.hover_pos().map(|pointer| {
+        (((pointer.x - plot.left()) / plot.width()).clamp(0., 1.)
             * points.len().saturating_sub(1) as f32)
-            .round() as usize;
+            .round() as usize
+    });
+    let index = hovered.unwrap_or(points.len() - 1);
+    let marker = position(index, points[index]);
+    painter.line_segment(
+        [
+            egui::pos2(marker.x, plot.top()),
+            egui::pos2(marker.x, plot.bottom()),
+        ],
+        egui::Stroke::new(0.75_f32, axis.color),
+    );
+    painter.circle_filled(marker, if hovered.is_some() { 4. } else { 2. }, colour);
+    if hovered.is_some() {
         let point = points[index];
-        let marker = position(index, point);
-        painter.line_segment(
-            [
-                egui::pos2(marker.x, plot.top()),
-                egui::pos2(marker.x, plot.bottom()),
-            ],
-            egui::Stroke::new(1_f32, colour),
+        let label = painter.layout_no_wrap(
+            format!("{} · {}", point.clock.numeric(), metric.formatted(point)),
+            font,
+            text,
         );
-        painter.circle_filled(marker, 4., colour);
-        ui.label(
-            egui::RichText::new(format!(
-                "{} · {}",
-                point.clock.numeric(),
-                metric.formatted(point)
-            ))
-            .color(colour),
-        );
+        let anchor = egui::Align2::RIGHT_TOP
+            .anchor_size(rect.right_top() + egui::vec2(-4., 2.), label.size());
+        painter.rect_filled(anchor.expand(2.), 3., ui.visuals().window_fill());
+        painter.galley(anchor.min, label, text);
         response.show_tooltip_ui(|ui| {
             for line in metric.tooltip(point, shell.translator()) {
                 ui.label(line);
             }
         });
-    } else {
-        ui.label(egui::RichText::new(shell.tr("metrics.hoverHint", &[])).weak());
     }
 }

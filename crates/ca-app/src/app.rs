@@ -620,28 +620,7 @@ impl App {
         }
         .show(ctx);
         if actions.toggle_playback {
-            if self.playing {
-                self.playing = false;
-            } else {
-                let finished = self
-                    .inspector
-                    .finish(ctx, self.session.as_ref().expect("session").document());
-                match finished {
-                    Ok(edit) => {
-                        if edit.is_none_or(|edit| self.edit_streets(edit)) {
-                            if let Some(map) = &mut self.map {
-                                map.finish_edits();
-                            }
-                            self.edit_pause.resume(&mut self.playing);
-                            self.buildings.cancel();
-                        }
-                    }
-                    Err(error) => self.shell.notify(
-                        ca_app::shell::Severity::Warning,
-                        ca_app::inspector::geometry_error_message(&self.shell, error),
-                    ),
-                }
-            }
+            self.toggle_playback(ctx);
         }
         if actions.step && self.edit_pause.can_step(self.playing) {
             self.step_ticket += 1;
@@ -653,6 +632,31 @@ impl App {
                 ca_app::shell::Severity::Warning,
                 self.shell.tr("shell.cellEditBusy", &[]),
             );
+        }
+    }
+
+    fn toggle_playback(&mut self, ctx: &egui::Context) {
+        if self.playing {
+            self.playing = false;
+            return;
+        }
+        let finished = self
+            .inspector
+            .finish(ctx, self.session.as_ref().expect("session").document());
+        match finished {
+            Ok(edit) => {
+                if edit.is_none_or(|edit| self.edit_streets(edit)) {
+                    if let Some(map) = &mut self.map {
+                        map.finish_edits();
+                    }
+                    self.edit_pause.resume(&mut self.playing);
+                    self.buildings.cancel();
+                }
+            }
+            Err(error) => self.shell.notify(
+                ca_app::shell::Severity::Warning,
+                ca_app::inspector::geometry_error_message(&self.shell, error),
+            ),
         }
     }
 
@@ -678,6 +682,7 @@ impl App {
                 building: self.buildings.tool(),
                 connecting: self.connection_draft.active(),
                 profiler: self.profiler,
+                playing: self.playing,
             },
             enabled: self.smoke_frames.is_none(),
             files_ready: self.file_job.is_none()
@@ -734,6 +739,7 @@ impl App {
                 }
             }
             Some(PanelAction::Metrics(action)) => match action {
+                ca_app::metrics::Action::TogglePlayback => self.toggle_playback(ctx),
                 ca_app::metrics::Action::Analyzer => self.analyzer.open(),
                 ca_app::metrics::Action::Export(kind) => {
                     if self.metric_export_job.is_none() {

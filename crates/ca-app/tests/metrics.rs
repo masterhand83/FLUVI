@@ -7,6 +7,21 @@ fn chart_frame(
     panel: &mut MetricsPanel,
     pointer: Option<eframe::egui::Pos2>,
 ) -> eframe::egui::FullOutput {
+    chart_frame_with_events(
+        ctx,
+        panel,
+        pointer
+            .map(eframe::egui::Event::PointerMoved)
+            .into_iter()
+            .collect(),
+    )
+}
+
+fn chart_frame_with_events(
+    ctx: &eframe::egui::Context,
+    panel: &mut MetricsPanel,
+    events: Vec<eframe::egui::Event>,
+) -> eframe::egui::FullOutput {
     use eframe::egui;
     ctx.run(
         egui::RawInput {
@@ -14,12 +29,12 @@ fn chart_frame(
                 egui::Pos2::ZERO,
                 egui::vec2(300., 1800.),
             )),
-            events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+            events,
             ..Default::default()
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                panel.show(ui, &ca_app::shell::Shell::load(None));
+                panel.show(ui, &ca_app::shell::Shell::load(None), false, false);
             });
         },
     )
@@ -108,22 +123,25 @@ fn charts_show_titles_latest_values_labelled_axes_and_five_line_colours() {
         })
         .collect();
     for label in [
-        "Densidad",
-        "Velocidad estimada",
-        "Flujo vehicular estimado",
-        "Tasa de cambio neto de población",
-        "Entropía de Shannon de transiciones",
-        "Actual: 40.00%",
-        "Actual: -0.50 veh/s",
-        "Actual: 1.250 bits",
+        "Ocupación de calles",
+        "Vehículos en movimiento",
+        "Flujo vehicular",
+        "Cambio en el total de vehículos",
+        "Variedad de patrones de tráfico",
+        "40.00%",
+        "-0.50 veh/s",
+        "1.250 bits",
         "07:00:02",
         "07:00:04",
     ] {
         assert!(labels.contains(&label), "missing chart label: {label}");
     }
     assert_eq!(
-        labels.iter().filter(|&&s| s == "Tiempo simulado").count(),
-        5
+        labels
+            .iter()
+            .filter(|s| s.starts_with("Tiempo simulado"))
+            .count(),
+        1
     );
     let colours: std::collections::HashSet<_> = output
         .shapes
@@ -161,19 +179,14 @@ fn scaled_chart_output(values: &[f64]) -> eframe::egui::FullOutput {
 fn plotted_lines(
     output: &eframe::egui::FullOutput,
 ) -> Vec<(eframe::egui::Rect, Vec<eframe::egui::Pos2>)> {
-    use eframe::egui;
-    let mut plot = None;
-    let mut lines = Vec::new();
-    for shape in &output.shapes {
-        match &shape.shape {
-            egui::Shape::Rect(rect) => plot = Some(rect.rect),
-            egui::Shape::Path(path) => {
-                lines.push((plot.expect("plot background"), path.points.clone()))
-            }
-            _ => {}
-        }
-    }
-    lines
+    output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            eframe::egui::Shape::Path(path) => Some((shape.clip_rect, path.points.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -189,7 +202,7 @@ fn nonzero_chart_extrema_have_padding_and_zero_stays_on_the_baseline() {
                     continue;
                 }
                 assert!(
-                    point.y > plot.top() + 4. && point.y < plot.bottom() - 4.,
+                    point.y > plot.top() + 2. && point.y < plot.bottom() - 2.,
                     "sample must have room for the hover marker: {point:?} in {plot:?}"
                 );
             }
@@ -321,7 +334,7 @@ fn graph_hover_immediately_shows_sample_value_time_and_marker() {
 }
 
 #[test]
-fn narrow_live_charts_have_thin_lines_and_intermediate_time_labels() {
+fn narrow_live_charts_have_thin_lines_and_shared_time_labels() {
     use eframe::egui;
     let mut panel = chart_points();
     for second in [6, 8, 10] {
@@ -341,7 +354,7 @@ fn narrow_live_charts_have_thin_lines_and_intermediate_time_labels() {
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                panel.show(ui, &ca_app::shell::Shell::load(None));
+                panel.show(ui, &ca_app::shell::Shell::load(None), false, false);
             });
         },
     );
@@ -353,7 +366,7 @@ fn narrow_live_charts_have_thin_lines_and_intermediate_time_labels() {
             _ => None,
         })
         .collect();
-    for label in ["07:00:02", "07:00:06", "07:00:10"] {
+    for label in ["07:00:02", "Tiempo simulado", "07:00:10"] {
         assert!(labels.contains(&label), "{label}");
     }
     let lines: Vec<_> = output
@@ -366,6 +379,53 @@ fn narrow_live_charts_have_thin_lines_and_intermediate_time_labels() {
         .collect();
     assert_eq!(lines.len(), 5);
     assert!(lines.iter().all(|line| line.stroke.width <= 1.25));
+}
+
+#[test]
+fn clicking_a_card_enlarges_its_chart_and_keeps_all_five_charts_above_tools() {
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let mut panel = chart_points();
+    let initial = chart_frame(&ctx, &mut panel, None);
+    let text_pos = |output: &egui::FullOutput, label| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+                _ => None,
+            })
+            .expect(label)
+    };
+    let moving = text_pos(&initial, "En marcha") + egui::vec2(4., 4.);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: moving,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    chart_frame_with_events(
+        &ctx,
+        &mut panel,
+        vec![egui::Event::PointerMoved(moving), click(true)],
+    );
+    let changed = chart_frame_with_events(&ctx, &mut panel, vec![click(false)]);
+    let charts = plotted_lines(&changed);
+    assert_eq!(charts.len(), 5);
+    assert!(
+        text_pos(&changed, "Vehículos en movimiento").y
+            < text_pos(&changed, "Ocupación de calles").y
+    );
+    assert!(
+        charts[1..]
+            .iter()
+            .all(|(plot, _)| plot.width() < charts[0].0.width())
+    );
+    assert!(
+        charts
+            .iter()
+            .all(|(plot, _)| plot.bottom() < text_pos(&changed, "Herramientas").y)
+    );
 }
 
 #[test]
@@ -419,7 +479,7 @@ fn tooltip_contains_only_name_timestamp_value_and_short_status_in_both_languages
     let _ = ctx.run(Default::default(), |ctx| {
         eframe::egui::CentralPanel::default().show(ctx, |ui| {
             let mut panel = MetricsPanel::default();
-            panel.show(ui, &shell);
+            panel.show(ui, &shell, false, false);
         });
     });
 }

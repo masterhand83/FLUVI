@@ -112,21 +112,23 @@ impl Shell {
                             ui.spacing_mut().item_spacing.y = 6.;
                             for (index, section) in sections {
                                 let title = self.tr(&format!("sidebar.heading.{section}"), &[]);
-                                if icons::section_button(
+                                let header = icons::section_button(
                                     ui,
                                     Icon::section(section).expect("sidebar section icon"),
                                     prefs.panels_open[index],
                                     title,
-                                )
-                                .clicked()
-                                {
+                                );
+                                if header.clicked() {
                                     prefs.panels_open[index] = !prefs.panels_open[index];
+                                    if section == "metrics" && prefs.panels_open[index] {
+                                        header.scroll_to_me(Some(egui::Align::TOP));
+                                    }
                                 }
                                 if prefs.panels_open[index] {
-                                    let margin = if section == "tools" {
-                                        egui::Margin::symmetric(4, 4)
-                                    } else {
-                                        egui::Margin::symmetric(12, 6)
+                                    let margin = match section {
+                                        "tools" => egui::Margin::symmetric(4, 4),
+                                        "metrics" => egui::Margin::symmetric(7, 8),
+                                        _ => egui::Margin::symmetric(12, 6),
                                     };
                                     let mut body =
                                         egui::Frame::new().inner_margin(margin).begin(ui);

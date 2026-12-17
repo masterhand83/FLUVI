@@ -9,6 +9,7 @@ use eframe::egui;
 
 use crate::shell::{Shell, Translator};
 mod chart;
+mod panel;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Packet {
@@ -45,8 +46,9 @@ impl Delivery {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Metric {
+    #[default]
     Density,
     NetChange,
     Speed,
@@ -108,6 +110,7 @@ impl Metric {
 }
 
 pub enum Action {
+    TogglePlayback,
     Analyzer,
     Export(crate::metric_exports::Kind),
     Heatmap,
@@ -118,6 +121,9 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct MetricsPanel {
+    focused: Metric,
+    show_definitions: bool,
+    show_exports: bool,
     pub exporting: bool,
     pub export_progress: Option<crate::job_progress::Snapshot>,
     history: Vec<Point>,
@@ -173,59 +179,6 @@ impl MetricsPanel {
     pub fn open_checklist(&mut self) {
         self.picking = false;
         self.draft = Some(self.included.clone());
-    }
-
-    pub fn show(&mut self, ui: &mut egui::Ui, shell: &Shell) -> Option<Action> {
-        let mut action = None;
-        for kind in [
-            crate::metric_exports::Kind::Csv,
-            crate::metric_exports::Kind::Json,
-            crate::metric_exports::Kind::Images,
-            crate::metric_exports::Kind::Complete,
-        ] {
-            if ui
-                .add_enabled(
-                    !self.exporting && !self.history.is_empty(),
-                    egui::Button::new(shell.tr(kind.key(), &[])),
-                )
-                .clicked()
-            {
-                action = Some(Action::Export(kind));
-            }
-        }
-        if let Some(progress) = self.export_progress {
-            progress.show(ui, shell);
-        } else if self.exporting {
-            ui.label(shell.tr("metrics.export.busy", &[]));
-        }
-        if ui.button(shell.tr("heatmap.title", &[])).clicked() {
-            action = Some(Action::Heatmap);
-        }
-        if ui.button(shell.tr("analyzer.title", &[])).clicked() {
-            action = Some(Action::Analyzer);
-        }
-        if ui.button(shell.tr("metrics.selectRoads", &[])).clicked() {
-            action = Some(Action::Checklist);
-        }
-        if ui
-            .selectable_label(self.picking, shell.tr("metrics.pickMap", &[]))
-            .clicked()
-        {
-            action = Some(Action::Map);
-        }
-        if self.picking {
-            ui.label(shell.tr("metrics.pickHint", &[]));
-        }
-        if let Some(&point) = self.history.last() {
-            ui.strong(shell.tr(point.status().key(), &[]));
-            ui.label(shell.tr(point.status().observation_key(), &[]));
-        } else {
-            ui.label(shell.tr("metrics.noData", &[]));
-        }
-        for metric in Metric::ALL {
-            chart::show(ui, self.live(), metric, shell);
-        }
-        action
     }
 
     pub fn dialog(
