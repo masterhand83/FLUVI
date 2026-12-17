@@ -135,6 +135,16 @@ impl Theme {
         } else {
             egui::Visuals::light()
         };
+        v.popup_shadow = egui::epaint::Shadow {
+            offset: [2, 3],
+            blur: 0,
+            spread: 0,
+            color: Color32::from_black_alpha(if dark { 56 } else { 16 }),
+        };
+        v.window_shadow = egui::epaint::Shadow {
+            offset: [3, 5],
+            ..v.popup_shadow
+        };
         let color = |key: &str, fallback| self.colors.get(key).copied().unwrap_or(fallback);
         v.panel_fill = color("background", v.panel_fill);
         v.window_fill = color("surface", v.window_fill);

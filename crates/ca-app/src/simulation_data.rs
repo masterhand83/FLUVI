@@ -77,13 +77,7 @@ impl Inspector {
         let width = WIDTH.min((map.width() - 2. * EDGE).max(1.));
         let frame = egui::Frame::popup(&ctx.style())
             .inner_margin(12)
-            .corner_radius(7)
-            .shadow(egui::epaint::Shadow {
-                offset: [0, 6],
-                blur: 20,
-                spread: 0,
-                color: egui::Color32::from_black_alpha(76),
-            });
+            .corner_radius(7);
         let inner_width = (width - frame.total_margin().sum().x).max(1.);
         let height = (map.bottom() - button.rect.bottom() - GAP - EDGE).max(1.);
         let panel = egui::Popup::from_response(&button)
