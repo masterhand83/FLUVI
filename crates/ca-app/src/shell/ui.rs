@@ -25,8 +25,9 @@ impl Shell {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), visible, &label)
         });
-        let response =
-            response.on_hover_text(format!("{label} ({})", ui.ctx().format_shortcut(&shortcut)));
+        let response = response.on_hover_ui(|ui| {
+            crate::tooltip::card(ui, &label, &ui.ctx().format_shortcut(&shortcut));
+        });
         let shortcut_pressed = ui.input_mut(|input| {
             let mut pressed = false;
             input.events.retain(|event| {

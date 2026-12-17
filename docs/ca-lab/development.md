@@ -101,7 +101,9 @@ Use the same centers and axes for input and GPU display.
 
 `ca-app::map::MapInteraction` handles mouse drag, wheel zoom, pixel-trackpad pan,
 Ctrl-scroll/trackpad pinch zoom, single-touch drag, and two-finger pan/pinch.
-The saved cell-detection setting controls `Name : index` hover text, not clicks.
+The saved cell-detection setting controls the hover card, independently of clicks.
+The card shows the street name and one-based lane and cell numbers. The
+`MapFrame` tooltip field retains the zero-based `Name : index` format.
 The reusable frame callback reads bounded channels: latest view/control state
 and a separate ordered cell-edit queue. A full edit queue gives a warning rather
 than silently discarding a click. Paused edits upload before that frame's paint;

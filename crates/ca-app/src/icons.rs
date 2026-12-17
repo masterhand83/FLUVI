@@ -288,7 +288,8 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, enabled: bool) ->
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
     });
-    response.on_hover_text(label).on_disabled_hover_text(label)
+    let show = |ui: &mut egui::Ui| crate::tooltip::title(ui, label);
+    response.on_hover_ui(show).on_disabled_hover_ui(show)
 }
 
 pub fn section_button(ui: &mut egui::Ui, icon: Icon, open: bool, text: String) -> egui::Response {

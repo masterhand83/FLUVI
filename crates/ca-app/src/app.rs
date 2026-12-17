@@ -1488,7 +1488,7 @@ impl eframe::App for App {
                 .map
                 .as_mut()
                 .expect("map installed with render resources")
-                .show(ui, self.shell.preferences().cell_detection);
+                .show_with_shell(ui, &self.shell);
             self.reference.input(
                 ui,
                 self.session.as_ref().expect("session").document(),

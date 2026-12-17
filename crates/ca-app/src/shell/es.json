@@ -266,6 +266,7 @@
   "parking.ui.entry": "Entrada",
   "parking.ui.exit": "Salida",
   "parking.ui.street": "Selecciona una calle",
+  "map.cellDetail": "Carril {{lane}} · Celda {{cell}}",
   "parking.ui.lane": "Carril",
   "parking.ui.cell": "Celda",
   "parking.ui.apply": "Aplicar estacionamiento",

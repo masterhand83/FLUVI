@@ -528,7 +528,7 @@ impl BuildingEditor {
                 egui::PopupAnchor::Pointer,
             )
             .show(|ui| {
-                ui.label(&building.label);
+                crate::tooltip::title(ui, &building.label);
             });
         }
     }
@@ -607,7 +607,12 @@ fn fields(ui: &mut egui::Ui, building: &mut Building, shell: &Shell) -> bool {
                 .selected(building.palette_index() == Some(index));
             if ui
                 .add(button)
-                .on_hover_text(shell.tr(&format!("buildings.{}", names[index]), &[]))
+                .on_hover_ui(|ui| {
+                    crate::tooltip::title(
+                        ui,
+                        &shell.tr(&format!("buildings.{}", names[index]), &[]),
+                    );
+                })
                 .clicked()
             {
                 building.color = (*color).into();

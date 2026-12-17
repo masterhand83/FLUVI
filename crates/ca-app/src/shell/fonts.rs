@@ -334,7 +334,7 @@ impl Shell {
                     }
                 })
                 .response
-                .on_hover_text(&labels[slot]);
+                .on_hover_ui(|ui| crate::tooltip::title(ui, &labels[slot]));
         }
         ui.small(self.tr("fonts.description", &[]));
     }

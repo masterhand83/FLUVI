@@ -266,6 +266,7 @@
   "parking.ui.entry": "Entrance",
   "parking.ui.exit": "Exit",
   "parking.ui.street": "Select street",
+  "map.cellDetail": "Lane {{lane}} · Cell {{cell}}",
   "parking.ui.lane": "Lane",
   "parking.ui.cell": "Cell",
   "parking.ui.apply": "Apply parking",

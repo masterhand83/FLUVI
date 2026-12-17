@@ -183,9 +183,8 @@ pub(super) fn show(
         painter.rect_filled(anchor.expand(2.), 3., ui.visuals().window_fill());
         painter.galley(anchor.min, label, text);
         response.show_tooltip_ui(|ui| {
-            for line in metric.tooltip(point, shell.translator()) {
-                ui.label(line);
-            }
+            let [title, time, value, status] = metric.tooltip(point, shell.translator());
+            crate::tooltip::card(ui, &title, &format!("{time}\n{value}\n{status}"));
         });
     }
 }

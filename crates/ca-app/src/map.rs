@@ -493,6 +493,23 @@ impl MapInteraction {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, detect: bool) -> MapFrame {
+        self.show_map(ui, detect, None)
+    }
+
+    pub fn show_with_shell(&mut self, ui: &mut egui::Ui, shell: &crate::shell::Shell) -> MapFrame {
+        self.show_map(
+            ui,
+            shell.preferences().cell_detection,
+            Some(shell.translator()),
+        )
+    }
+
+    fn show_map(
+        &mut self,
+        ui: &mut egui::Ui,
+        detect: bool,
+        translator: Option<&crate::shell::Translator>,
+    ) -> MapFrame {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         let pointer = ui.input(|i| i.pointer.clone());
@@ -906,13 +923,23 @@ impl MapInteraction {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
         let tooltip = hit.filter(|_| detect).and_then(|cell| {
-            self.names
-                .get(cell.street)
-                .map(|name| format!("{name} : {}", cell.index))
+            let name = self.names.get(cell.street)?;
+            response.on_hover_ui_at_pointer(|ui| {
+                let detail = if let Some(tr) = translator {
+                    tr.tr(
+                        "map.cellDetail",
+                        &[
+                            ("lane", &(cell.lane + 1).to_string()),
+                            ("cell", &(cell.index + 1).to_string()),
+                        ],
+                    )
+                } else {
+                    cell.index.to_string()
+                };
+                crate::tooltip::card(ui, name, &detail);
+            });
+            Some(format!("{name} : {}", cell.index))
         });
-        if let Some(text) = &tooltip {
-            response.on_hover_text_at_pointer(text);
-        }
         if !ui.input(|i| i.pointer.any_down()) {
             self.touch_gesture = false;
             self.drawing_gesture = false;

@@ -69,7 +69,7 @@ impl MetricsPanel {
             let width = ui.available_width() - 38.;
             if ui
                 .add_sized([width, 32.], tool_button(ui, Icon::Road, &roads))
-                .on_hover_text(shell.tr("metrics.selectRoads", &[]))
+                .on_hover_ui(|ui| crate::tooltip::title(ui, &shell.tr("metrics.selectRoads", &[])))
                 .clicked()
             {
                 action = Some(Action::Checklist);
@@ -89,7 +89,10 @@ impl MetricsPanel {
                     &label,
                 )
             });
-            if response.on_hover_text(label).clicked() {
+            if response
+                .on_hover_ui(|ui| crate::tooltip::title(ui, &label))
+                .clicked()
+            {
                 self.show_definitions = !self.show_definitions;
             }
         });
@@ -372,11 +375,9 @@ fn metric_card(
     painter.galley(egui::pos2(x + 16., y), name, name_color);
     painter.galley(egui::pos2(x, value_y), value, color);
     response
-        .on_hover_text(format!(
-            "{}\n{}",
-            shell.tr(metric.key(), &[]),
-            shell.tr(help, &[])
-        ))
+        .on_hover_ui(|ui| {
+            crate::tooltip::card(ui, &shell.tr(metric.key(), &[]), &shell.tr(help, &[]))
+        })
         .clicked()
 }
 
@@ -398,7 +399,7 @@ fn metric_chart(
         text.size(11.).weak()
     };
     ui.add(egui::Label::new(text).truncate())
-        .on_hover_text(format!("{title} · {}", shell.tr(metric.axis_key(), &[])));
+        .on_hover_ui(|ui| crate::tooltip::card(ui, &title, &shell.tr(metric.axis_key(), &[])));
     chart::show(ui, points, metric, shell, height);
 }
 
@@ -438,12 +439,14 @@ fn history_caption(ui: &mut egui::Ui, shell: &Shell, points: &[Point]) {
         painter.text(anchor, align, label, font.clone(), color);
     }
     let status = last.status();
-    response.on_hover_text(format!(
-        "{}\n{}\n{}",
-        time,
-        shell.tr(status.key(), &[]),
-        shell.tr(status.observation_key(), &[]),
-    ));
+    response.on_hover_ui(|ui| {
+        let detail = format!(
+            "{}\n{}",
+            shell.tr(status.key(), &[]),
+            shell.tr(status.observation_key(), &[])
+        );
+        crate::tooltip::card(ui, &time, &detail);
+    });
 }
 
 fn tool_button<'a>(ui: &egui::Ui, icon: Icon, label: &'a str) -> egui::Button<'a> {

@@ -34,5 +34,6 @@ pub mod streets;
 pub mod themes;
 pub mod time;
 pub mod toolbar;
+mod tooltip;
 pub mod transport;
 pub mod vertices;

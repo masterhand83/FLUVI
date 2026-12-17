@@ -291,6 +291,59 @@ fn inspector_delete_opens_the_shared_confirmation_and_cancel_keeps_data() {
 }
 
 #[test]
+fn building_hover_card_expands_from_short_to_long_name() {
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let mut editor = BuildingEditor::default();
+    let mut map = MapDocument::empty();
+    let name = "Centro Cultural Jaime Torres Bodet";
+    for (x, label) in [(100., "A"), (400., name)] {
+        let mut building = Building::rectangle([x, 250.], [60., 60.]);
+        building.label = label.into();
+        map.add_building(building).unwrap();
+    }
+    let mut interaction = ca_app::map::MapInteraction::new([100., 100.], &[], vec![]);
+    let mut hover = |x| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400., 400.),
+                )),
+                events: vec![egui::Event::PointerMoved(egui::pos2(x, 200.))],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let frame = interaction.show(ui, false);
+                        editor.paint(ui, &map, frame.rect, frame.view, [0., 0.], |_| {});
+                    });
+            },
+        )
+    };
+    hover(80.);
+    text_rect(&hover(80.), "A");
+    hover(320.);
+    let output = hover(320.);
+    let text = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+            _ => None,
+        })
+        .expect("building name on hover");
+    assert!(
+        text.galley.rows.len() <= 2,
+        "wrapped to {} rows",
+        text.galley.rows.len()
+    );
+    assert_eq!(text.galley.job.sections[0].format.font_id.size, 19.);
+}
+
+#[test]
 fn native_square_drag_does_not_pan_or_start_bulk_selection() {
     use ca_app::map::MapInteraction;
     use eframe::egui;

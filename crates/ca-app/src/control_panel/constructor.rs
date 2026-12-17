@@ -54,7 +54,7 @@ impl ControlPanel<'_> {
                         let button = egui::Button::image_and_text(image, text);
                         if ui
                             .add_sized([width, 30.], button)
-                            .on_hover_text(shell.tr(title, &[]))
+                            .on_hover_ui(|ui| crate::tooltip::title(ui, &shell.tr(title, &[])))
                             .clicked()
                         {
                             action = Some(value);
