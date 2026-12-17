@@ -677,7 +677,7 @@ mod tests {
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let document = ca_core::map_json::MapDocument::parse(
             r#"{"calles":[
-            {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+            {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0,"probabilidadSaltoDeCarril":0}]}"#,
         )
         .unwrap();
         let scene = TrafficScene::from_document(&document);

@@ -1,7 +1,7 @@
 struct WorldView { origin: vec2<f32>, span: vec2<f32> }
 struct Tile {
     center: vec2<f32>, axis: vec2<f32>,
-    offset: u32, street_type: u32, direction: u32, lane_and_arrow: u32
+    offset: u32, street_type: u32, direction: u32, heat_lane: u32
 }
 struct HeatLane { offset: u32, length: u32, periodic: u32, padding: u32 }
 override HEAT_MODE: bool = false;
@@ -19,7 +19,7 @@ struct Vertex {
     @location(3) @interpolate(flat) appearance: u32,
 }
 fn heat_colour(tile: Tile) -> vec3<f32> {
-    let lane = heat_lanes[tile.lane_and_arrow >> 1u];
+    let lane = heat_lanes[tile.heat_lane];
     let physical = tile.offset - lane.offset;
     var start = physical - min(physical, 2u);
     let end = min(physical + 3u, lane.length);
@@ -46,9 +46,7 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
         vec2<f32>(0,1),vec2<f32>(1,0),vec2<f32>(1,1));
     let uv = corners[index];
     let tile = tiles[instance];
-    let arrow = (tile.lane_and_arrow & 1u) == 1u;
-    let size = select(1.0, 1.4, arrow);
-    let p = tile.center + tile.axis * (uv.x-0.5) * size
+    let p = tile.center + tile.axis * (uv.x-0.5)
         + vec2<f32>(-tile.axis.y,tile.axis.x) * (uv.y-0.5);
     var out: Vertex;
     out.position = vec4<f32>(((p-view.origin)/view.span) * vec2<f32>(2,-2) + vec2<f32>(-1,1),0,1);
@@ -56,17 +54,15 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
     out.instance = instance;
     out.heat_colour = vec3<f32>(0);
     out.appearance = 0u;
-    if !arrow {
-        let packed = cells[tile.offset];
-        let value = packed & 255u;
-        if value >= 1u && value <= 6u {
-            if HEAT_MODE {
-                out.heat_colour = heat_colour(tile);
-            } else {
-                out.appearance = packed >> 16u;
-                let tint = vehicle_colour((out.appearance-1u) % 6u + 1u);
-                out.heat_colour = round(tint * 255.0) / 255.0;
-            }
+    let packed = cells[tile.offset];
+    let value = packed & 255u;
+    if value >= 1u && value <= 6u {
+        if HEAT_MODE {
+            out.heat_colour = heat_colour(tile);
+        } else {
+            out.appearance = packed >> 16u;
+            let tint = vehicle_colour((out.appearance-1u) % 6u + 1u);
+            out.heat_colour = round(tint * 255.0) / 255.0;
         }
     }
     return out;
@@ -142,13 +138,6 @@ fn fs_main(in: Vertex) -> @location(0) vec4<f32> {
     let tile = tiles[in.instance];
     let x = in.uv.x;
     let y = in.uv.y;
-    if (tile.lane_and_arrow & 1u) == 1u {
-        let dx = (x-0.5)*1.4*select(-1.0,1.0,tile.direction == 1u);
-        let dy = abs(y-0.5);
-        if !((abs(dx)<0.5 && dy<0.055) ||
-             (dx>0.0 && dx<0.5 && abs(dy-(0.5-dx)*0.55)<0.07)) { discard; }
-        return vec4<f32>(0.7,0.8,0.9,1);
-    }
     var colour = vec3<f32>(0.085,0.10,0.13);
     let packed = cells[tile.offset];
     let value = packed & 255u;

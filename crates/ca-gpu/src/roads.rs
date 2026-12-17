@@ -52,9 +52,9 @@ pub struct RoadAppearance {
 impl Default for RoadAppearance {
     fn default() -> Self {
         Self {
-            surface: [22, 26, 33],
-            edges: [140, 154, 168],
-            dividers: [230; 3],
+            surface: [48, 48, 74],
+            edges: [119, 116, 152],
+            dividers: [239, 234, 255],
             resolution: RoadResolution::Balanced,
         }
     }
@@ -68,18 +68,29 @@ struct Vertex {
     half_width: f32,
     distance: f32,
     role: u32,
-    dashed: u32,
 }
-const _: () = assert!(size_of::<Vertex>() == 28);
+const _: () = assert!(size_of::<Vertex>() == 24);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Colors {
-    values: [[f32; 4]; 3],
+    values: [[f32; 4]; 4],
 }
 impl From<RoadAppearance> for Colors {
     fn from(appearance: RoadAppearance) -> Self {
+        // The divider picker overrides both kinds of paint.
+        let solid = if appearance.dividers == RoadAppearance::default().dividers {
+            [255, 207, 156]
+        } else {
+            appearance.dividers
+        };
         Self {
-            values: [appearance.surface, appearance.edges, appearance.dividers].map(|rgb| {
+            values: [
+                appearance.surface,
+                appearance.edges,
+                appearance.dividers,
+                solid,
+            ]
+            .map(|rgb| {
                 [
                     rgb[0] as f32 / 255.,
                     rgb[1] as f32 / 255.,
@@ -90,7 +101,7 @@ impl From<RoadAppearance> for Colors {
         }
     }
 }
-const _: () = assert!(size_of::<Colors>() == 48);
+const _: () = assert!(size_of::<Colors>() == 64);
 
 pub(crate) struct RoadDisplay {
     pipeline: wgpu::RenderPipeline,
@@ -156,10 +167,10 @@ impl RoadDisplay {
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 28,
+                    array_stride: size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32,
-                        2 => Float32, 3 => Float32, 4 => Uint32, 5 => Uint32],
+                        2 => Float32, 3 => Float32, 4 => Uint32],
                 }],
             },
             fragment: Some(wgpu::FragmentState {
@@ -184,7 +195,7 @@ impl RoadDisplay {
             colors,
             vertices: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("empty road vertices"),
-                size: 28,
+                size: size_of::<Vertex>() as u64,
                 usage: wgpu::BufferUsages::VERTEX,
                 mapped_at_creation: false,
             }),
@@ -283,11 +294,27 @@ impl RoadDisplay {
                 } else {
                     1
                 };
+                let street = &scene.document().model().streets()[id];
+                let length = centers[0].len();
+                let markers = if placement.roundabout.is_some() {
+                    [length / 4, 3 * length / 4]
+                } else if length < 4 {
+                    [length / 2; 2]
+                } else {
+                    [0, length - 1]
+                };
+                let markers = if markers[0] == markers[1] {
+                    &markers[..1]
+                } else {
+                    &markers[..]
+                };
+                let arrow_vertices = 6 * markers.len() * centers.len();
                 let sampler = Sampler {
                     path: &path,
                     lanes,
                     error,
-                    limit: limit.saturating_sub(vertices.len()) / (6 * (lanes as usize + 2)),
+                    limit: limit.saturating_sub(vertices.len() + arrow_vertices)
+                        / (6 * (lanes as usize + 2)),
                 };
                 for part in 0..segments {
                     sampler.subdivide(
@@ -302,22 +329,39 @@ impl RoadDisplay {
                     half: lanes * 0.5,
                     fringe,
                     role: 0,
-                    dashed: false,
                     shift: std::array::from_fn(|i| {
                         scene.shift()[i] + preview.map_or(0., |p| p.translation[i])
                     }),
                 };
                 surface.append(&mut vertices, &path, &samples);
+                // Keep paint in street order, below vehicles and overlapping streets.
+                for lane in 0..centers.len() {
+                    let reverse =
+                        street.lane_direction(lane) == ca_core::traffic::LaneDirection::Reverse;
+                    for &index in markers {
+                        append_arrow(
+                            &mut vertices,
+                            centers[lane][index],
+                            axes[lane][index],
+                            surface.shift,
+                            reverse,
+                        );
+                    }
+                }
                 for lane in 0..=lanes as usize {
                     let outer = lane == 0 || lane == lanes as usize;
+                    let dashed = street.lane_divider_dashed(lane).unwrap_or(false);
                     Ribbon {
                         lane: lane as f32,
                         half: 0.04,
                         fringe,
-                        role: if outer { 1 } else { 2 },
-                        dashed: scene.document().model().streets()[id]
-                            .lane_divider_dashed(lane)
-                            .unwrap_or(false),
+                        role: if outer {
+                            1
+                        } else if dashed {
+                            2
+                        } else {
+                            3
+                        },
                         shift: surface.shift,
                     }
                     .append(&mut vertices, &path, &samples);
@@ -327,7 +371,7 @@ impl RoadDisplay {
             self.vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("retained continuous road vertices"),
                 contents: if vertices.is_empty() {
-                    &[0; 28]
+                    &[0; size_of::<Vertex>()]
                 } else {
                     bytemuck::cast_slice(&vertices)
                 },
@@ -354,6 +398,34 @@ impl RoadDisplay {
             }
         }
     }
+}
+
+// Local coordinates fit the Fine chevron inside the physical lane cell.
+fn append_arrow(
+    out: &mut Vec<Vertex>,
+    center: [f32; 2],
+    axis: [f32; 2],
+    shift: [f32; 2],
+    reverse: bool,
+) {
+    let vertex = |x: f32, y: f32| {
+        let along = if reverse { -x } else { x };
+        Vertex {
+            point: [
+                center[0] + shift[0] + along * axis[0] - y * axis[1],
+                center[1] + shift[1] + along * axis[1] + y * axis[0],
+            ],
+            across: y,
+            half_width: 0.,
+            distance: x,
+            role: 4,
+        }
+    };
+    let a = vertex(-0.36, -0.32);
+    let b = vertex(0.36, -0.32);
+    let c = vertex(-0.36, 0.32);
+    let d = vertex(0.36, 0.32);
+    out.extend([a, b, c, c, b, d]);
 }
 
 struct Sampler<'a, 'b> {
@@ -398,7 +470,6 @@ struct Ribbon {
     half: f32,
     fringe: f32,
     role: u32,
-    dashed: bool,
     shift: [f32; 2],
 }
 
@@ -409,7 +480,6 @@ impl Ribbon {
             half,
             fringe,
             role,
-            dashed,
             shift,
         } = *self;
         let mut distance = 0.;
@@ -426,7 +496,6 @@ impl Ribbon {
                 half_width: half,
                 distance: distance + if end == 0 { 0. } else { length },
                 role,
-                dashed: u32::from(dashed),
             };
             out.extend([
                 vertex(0, -1.),

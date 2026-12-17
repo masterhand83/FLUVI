@@ -6,7 +6,7 @@ fn live_geometry_preview_uses_road_colors_and_restores_the_original_on_cancel() 
     use ca_core::camera::WorldView;
     let document = MapDocument::parse(
         r#"{"calles":[
-        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0,"probabilidadSaltoDeCarril":0}]}"#,
     )
     .unwrap();
     let scene = TrafficScene::from_document(&document);
@@ -85,7 +85,7 @@ fn live_map_paints_each_road_color_after_paused_appearance_updates() {
     use ca_core::camera::WorldView;
     let document = MapDocument::parse(
         r#"{"calles":[
-        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0,"probabilidadSaltoDeCarril":0}]}"#,
     )
     .unwrap();
     let scene = TrafficScene::from_document(&document);

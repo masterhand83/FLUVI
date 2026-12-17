@@ -59,7 +59,7 @@ fn bezier_boundaries_remain_renderable_at_high_zoom() {
                         .as_chunks::<4>()
                         .0
                         .iter()
-                        .any(|p| p[..3] == [22, 26, 33])
+                        .any(|p| p[..3] == [48, 48, 74])
                 );
             }
         }
@@ -276,7 +276,7 @@ fn curved_divider_dashes_keep_visible_gaps_and_solid_opposing_lines() {
                 if probability == 0. {
                     assert_eq!(gaps, 0, "{zoom} {resolution:?}");
                 }
-                // At 0.25× each 0.6-cell gap is nine pixels wide.
+                // At 0.25× each 0.58-cell gap is about nine pixels wide.
                 if probability > 0. && zoom <= 4. {
                     assert!(gaps > 5, "{zoom} {resolution:?}");
                 }
@@ -331,7 +331,7 @@ fn divider_pixels_follow_probability_and_lane_direction_edits_without_a_tick() {
             .unwrap();
         let white = |x: usize, y: usize| image.rgba[(y * 1200 + x) * 4] > 200;
         assert!(white(130, 200), "painted section");
-        assert_eq!(white(220, 200), probability == 0., "same-direction gap");
+        assert_eq!(white(185, 200), probability == 0., "same-direction gap");
         for x in 120..1080 {
             assert!(white(x, 300), "opposing divider at x={x}");
         }
@@ -351,11 +351,11 @@ fn divider_pixels_follow_probability_and_lane_direction_edits_without_a_tick() {
         .read_on_worker(&device)
         .unwrap();
     assert!(
-        image.rgba[(200 * 1200 + 220) * 4] > 200,
+        image.rgba[(200 * 1200 + 185) * 4] > 200,
         "new opposing boundary is solid"
     );
     assert!(
-        image.rgba[(300 * 1200 + 220) * 4] < 50,
+        image.rgba[(300 * 1200 + 185) * 4] < 100,
         "new same-direction boundary is dashed"
     );
 }
@@ -365,7 +365,7 @@ fn independent_road_colors_appear_in_surface_outer_edge_and_internal_boundary() 
     use ca_gpu::RoadAppearance;
     let document = MapDocument::parse(
         r#"{"calles":[
-        {"nombre":"Straight","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0}]}"#,
+        {"nombre":"Straight","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0,"probabilidadSaltoDeCarril":0}]}"#,
     )
     .unwrap();
     let scene = TrafficScene::from_document(&document);
@@ -476,7 +476,8 @@ fn circular_surface_has_no_cell_tile_gaps() {
                 ((x as f32 + 0.5 - 300.).powi(2) + (y as f32 + 0.5 - 300.).powi(2)).sqrt() / 60.;
             if (2.15..2.85).contains(&radius) || (3.15..3.85).contains(&radius) {
                 let p = &image.rgba[(y * 600 + x) * 4..][..3];
-                holes += usize::from(p[0] > 80 && p[1] > 100 && p[2] > 140);
+                // White direction arrows are paint. Only the sky should be absent.
+                holes += usize::from(p == &image.rgba[..3]);
             }
         }
     }

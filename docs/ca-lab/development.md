@@ -49,8 +49,18 @@ Customization has global road edge, surface, and lane-divider color controls.
 Advanced settings → Graphics has a separate Road resolution control:
 Performance (1 output pixel curve error), Balanced (default, 0.5 pixels), and
 Quality (0.25 pixels). These settings are session-only. New/Open retain them;
-restart restores surface `#161A21`, edges `#8C9AA8`, dividers `#E6E6E6`, and
-Balanced. Map JSON and native preference files do not store road appearance.
+restart restores the Fine surface `#30304A`, edges `#777498`, divider paint
+`#EFEAFF`, and Balanced. The default solid stripe is `#FFCF9C`. A custom
+divider color applies to both solid and dashed stripes. Map JSON and native
+preference files do not store road appearance.
+
+Fine uses road-aligned grain at 18 or more pixels per cell. The road mesh
+includes contrasting chevrons inside the first and last cells of each lane,
+one central marker for streets shorter than four cells, and two markers a
+half turn apart on rings. Vehicles and later streets cover this paint.
+The comparison page remains in `prototypes/road-styles/` (Fine is `?v=2`).
+Set `FLUVI_ROAD_VIEWS` to an output folder for the `road_views` GPU test to
+save `fine.rgba` (1161 × 416, RGBA8) for comparison with the mixed-lane view.
 
 `ca-core::geometry::RoadPath` supplies display-only lane boundaries from existing
 street geometry. It does not change cells, lane widths, or hit areas.
@@ -657,7 +667,8 @@ vehicle tiles, then sends a flat color to the fragment shader. A tile uses six
 vertices, so its window can be evaluated six times. Density is not calculated
 per pixel.
 Static lane bounds use 16 bytes per lane; existing 32-byte tile instances retain
-their size, with the lane ID packed above the arrow bit. Both modes share traffic
+their size, with the lane ID in the final word. Road arrows are part of the
+retained street mesh. Both modes share traffic
 uploads, geometry, and draw ranges. The coalesced view/control channel changes display mode
 without allocating resources or repacking traffic.
 

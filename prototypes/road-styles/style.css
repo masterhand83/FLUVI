@@ -1,0 +1,39 @@
+@font-face{font-family:Oxanium;src:url(../../crates/ca-app/assets/fonts/Oxanium.ttf)}
+:root{color-scheme:dark;background:#211e2c;color:#faf4ff;font:15px/1.4 Oxanium,sans-serif}
+body,h1,h2,p{margin:0}
+main{max-width:1380px;margin:auto;padding:4vh 4vw 90px}
+header,.bar,label,.zoom,article{display:flex;align-items:center;gap:12px}
+dialog{background:#211e2c;border:1px solid #50465f;border-radius:12px;padding:12px}
+dialog::backdrop{background:#100e19cc}
+dialog form{text-align:right}
+dialog img{display:block;max-width:88vw;max-height:78vh}
+header{justify-content:space-between;flex-wrap:wrap;margin-bottom:20px}
+h1{font-size:clamp(32px,4vw,52px);line-height:1.1;letter-spacing:-.04em}
+small{font-size:11px;color:#f0a9e4;letter-spacing:.14em;font-weight:700}
+section{background:#282435;border:1px solid #50465f;border-radius:16px;overflow:hidden}
+.bar{padding:14px 20px;gap:12px 24px;flex-wrap:wrap}
+label{gap:8px;cursor:pointer}
+label:has(#traffic){margin-left:auto}
+input{accent-color:#f0a9e4;margin:0}
+#degrees{width:42px;font-variant-numeric:tabular-nums}
+[hidden]{display:none}
+button,select{font:inherit;font-weight:600;color:inherit;cursor:pointer;padding:8px 13px;background:#322b42;border:1px solid #50465f;border-radius:8px}
+main button:hover,select:hover{border-color:#f0a9e4}
+.zoom{gap:5px}
+.map{position:relative;background-color:#a6c7dc;background-image:radial-gradient(#627c913d 1px,transparent 1px);background-size:20px 20px}
+canvas{display:block;width:100%;height:clamp(285px,min(55vh,92vh - 320px),760px);cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.zoom,#scale{position:absolute;bottom:14px;right:14px}
+#scale{left:14px;right:auto;background:#211e2ce6;border-radius:6px;padding:7px 10px;font-size:13px}
+article{padding:20px 24px;gap:28px;min-height:68px}
+article div{min-width:140px}
+p{color:#c9bdd6;flex:1}
+strong{color:#faf4ff}
+@media(max-width:780px){
+  article{display:grid;gap:8px;padding:16px}
+  .bar{padding:12px;gap:12px}
+  label:has(#traffic){margin-left:0}
+  main{padding-top:16px}
+  canvas{height:42vh}
+  #angle{width:96px}
+}

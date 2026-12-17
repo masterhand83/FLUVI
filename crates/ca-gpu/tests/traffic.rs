@@ -72,6 +72,18 @@ fn inlay_disruptions_fill_flood_cells_and_keep_other_road_edges_clear() {
         )
         .unwrap(),
     );
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
+    display.set_view(
+        &queue,
+        WorldView {
+            origin: scene.shift(),
+            span: [36., 14.],
+        },
+    );
+    let clean = render_display(&device, &queue, &display);
     for (index, mark) in [
         Disruption::LaneBlock,
         Disruption::Flood,
@@ -105,23 +117,16 @@ fn inlay_disruptions_fill_flood_cells_and_keep_other_road_edges_clear() {
         ))
         .unwrap();
     assert!(scene.publish_edits());
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    let display = ca_gpu::TrafficDisplay::new(&device, &scene, wgpu::TextureFormat::Rgba8Unorm);
-    display.set_view(
-        &queue,
-        WorldView {
-            origin: scene.shift(),
-            span: [36., 14.],
-        },
-    );
+    display.upload(&queue, &scene);
     let bytes = render_display(&device, &queue, &display);
     for (x, y) in [(0.06, 0.06), (0.92, 0.92)] {
-        let road = pixel(&bytes, 6. + x, y);
         assert_eq!(pixel(&bytes, 1. + x, y), [53, 73, 86, 255]);
         for index in [0., 2., 3., 4., 5.] {
-            assert_eq!(pixel(&bytes, index + x, y), road, "cell {index}");
+            assert_eq!(
+                pixel(&bytes, index + x, y),
+                pixel(&clean, index + x, y),
+                "cell {index}"
+            );
         }
     }
     // These points were inside the prototype's patch, but outside the sprites.
@@ -131,9 +136,9 @@ fn inlay_disruptions_fill_flood_cells_and_keep_other_road_edges_clear() {
         (4., 0.50, 0.75),
         (5., 0.25, 0.48),
     ] {
-        assert_eq!(pixel(&bytes, index + x, y), pixel(&bytes, 6. + x, y));
+        assert_eq!(pixel(&bytes, index + x, y), pixel(&clean, index + x, y));
     }
-    assert_ne!(pixel(&bytes, 2.30, 0.30), pixel(&bytes, 6.30, 0.30));
+    assert_ne!(pixel(&bytes, 2.30, 0.30), pixel(&clean, 2.30, 0.30));
     for (x, y, expected) in [
         (0.36, 0.36, [248, 222, 177, 255]), // barrier stripe
         (1.31, 0.36, [143, 191, 216, 255]), // flood crest
@@ -706,10 +711,13 @@ fn storage_buffer_display_matches_known_vehicle_colours_and_lane_arrows() {
     }
     assert!(pixel(20.25, 2.6)[0] > 230, "special cell white body");
     assert!(pixel(20.5, 2.5)[0] < 20, "special cell diagonal");
-    assert!(pixel(1.3, 2.61)[0] > 150);
-    assert!(pixel(0.7, 2.61)[0] < 20);
-    assert!(pixel(0.7, 3.61)[0] > 150);
-    assert!(pixel(1.3, 3.61)[0] < 20);
+    for y in [2.5, 3.5] {
+        assert!(pixel(1.3, y)[0] < 20, "no arrow outside the street");
+    }
+    assert!(pixel(2.65, 2.5)[0] > 200);
+    assert!(pixel(2.35, 2.5)[0] < 90);
+    assert!(pixel(2.35, 3.5)[0] > 200);
+    assert!(pixel(2.65, 3.5)[0] < 90);
     assert!(pixel(7.5, 4.5)[0] < 20, "gap between streets");
 }
 
@@ -746,14 +754,14 @@ fn transformed_display_shows_paused_edits_in_the_first_paint_and_running_edits_a
     display.upload(&queue, &scene);
     let bytes = render_display(&device, &queue, &display);
     assert!(
-        pixel(&bytes, 3.0, 3.0)[0] < 30,
+        pixel(&bytes, 3.0, 3.0)[0] < 80,
         "paused removal appears in first paint"
     );
     scene.toggle_vehicle(cell, false);
     display.upload(&queue, &scene);
     let bytes = render_display(&device, &queue, &display);
     assert!(
-        pixel(&bytes, 3.0, 3.0)[0] < 30,
+        pixel(&bytes, 3.0, 3.0)[0] < 80,
         "running edit is not packed yet"
     );
     scene.tick();

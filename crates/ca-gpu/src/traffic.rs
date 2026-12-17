@@ -51,11 +51,10 @@ struct TrafficTile {
     offset: u32,
     street_type: u32,
     direction: u32,
-    /// Low bit marks an arrow. Upper bits index the static heat lane metadata.
-    lane_and_arrow: u32,
+    heat_lane: u32,
 }
 const _: () = assert!(size_of::<TrafficTile>() == 32);
-const _: () = assert!(std::mem::offset_of!(TrafficTile, lane_and_arrow) == 28);
+const _: () = assert!(std::mem::offset_of!(TrafficTile, heat_lane) == 28);
 
 pub struct TrafficScene {
     road_revision: u64,
@@ -232,21 +231,7 @@ impl TrafficScene {
                         offset: layout.offset + index as u32,
                         street_type: layout.street_type,
                         direction: layout.direction,
-                        lane_and_arrow: ((lane_start + lane) as u32) << 1,
-                    });
-                }
-                if document.layout()[id].roundabout.is_some() {
-                    continue;
-                }
-                for (index, distance) in [(0, -1.5), (centers.len() - 1, 1.5)] {
-                    let axis = axes[id][lane][index];
-                    tiles.push(TrafficTile {
-                        center: std::array::from_fn(|i| centers[index][i] + axis[i] * distance),
-                        axis,
-                        offset: 0,
-                        street_type: layout.street_type,
-                        direction: layout.direction,
-                        lane_and_arrow: (((lane_start + lane) as u32) << 1) | 1,
+                        heat_lane: (lane_start + lane) as u32,
                     });
                 }
             }
@@ -509,12 +494,6 @@ impl TrafficScene {
                 }
                 self.tiles[tile].center = *center;
                 self.tiles[tile].axis = *axis;
-                tile += 1;
-            }
-            for (index, distance) in [(0, -1.5), (centers.len() - 1, 1.5)] {
-                self.tiles[tile].center =
-                    std::array::from_fn(|i| centers[index][i] + axes[index][i] * distance);
-                self.tiles[tile].axis = axes[index];
                 tile += 1;
             }
             let layout = &mut self.lanes[self.street_lanes[street].start + lane];

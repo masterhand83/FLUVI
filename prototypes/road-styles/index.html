@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Road surfaces · FLUVI v2</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="../simulation-data/picker.css">
+<main>
+  <header>
+    <div><small>FLUVI V2 &nbsp; / &nbsp; MAP STUDIES</small><h1>Road surfaces</h1></div>
+    <button type="button" id="compare">Compare Fine with the native render</button>
+  </header>
+  <section>
+    <div class="bar">
+      <label>View <select id="view">
+        <option value="4">Mixed lanes</option><option value="3">Opposing lanes</option><option value="0">Campus · Bátiz</option>
+        <option value="1">Roundabout</option><option value="2">Bézier corner</option>
+      </select></label>
+      <label id="bend">Vertex <input type="range" min="-60" max="60" step="3" value="-33" id="angle"><output id="degrees"></output></label>
+      <label><input type="checkbox" id="traffic" checked> Sample cars</label>
+      <label><input type="checkbox" id="directions" checked> Arrows</label>
+      <label id="experiment" hidden><input type="checkbox" id="dashes" checked> Dashed divider (preview)</label>
+    </div>
+    <div class="map">
+      <canvas aria-label="Road preview. Drag to pan or use the zoom buttons."></canvas>
+      <div class="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">+</button></div>
+      <output id="scale"></output>
+    </div>
+    <article id="stage"></article>
+  </section>
+</main>
+<dialog aria-label="Fine road comparison">
+  <form method="dialog"><button>Close</button></form>
+  <img src="fine-comparison.png" alt="Fine on the same four-lane bend. Playwright prototype above, native GPU capture below.">
+</dialog>
+<nav class="proto-picker" aria-label="Prototype variants">
+  <span class="proto-picker-highlight" aria-hidden="true"></span>
+  <button class="proto-picker-item" data-active aria-current="true">Pixel</button>
+  <button class="proto-picker-item">Fine</button>
+  <button class="proto-picker-item">Chunk</button>
+  <button class="proto-picker-item">Rails</button>
+  <button class="proto-picker-item">Grid</button>
+</nav>
+<script type="module" src="main.js"></script>
+</html>
