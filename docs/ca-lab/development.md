@@ -145,15 +145,14 @@ The test demo connects both lane directions across its three streets.
 topology changes. `ca-app::connections::ConnectionOverlays` transforms them with
 the same view as the GPU map, clips them to the map panel, and draws after the
 map callback. The toolbar checkbox hides all arrows without changing transfers.
-Visibility is session-only and starts on. Its checkbox is in the control panel's
-Tools section.
+Visibility is session-only and starts on. Its checkbox is in Tools → Map display.
 
 Focused checks: `cargo test -p ca-core --test connections` and
 `cargo test -p ca-app --test connection_overlays`.
 
 ### Map-first connection drafts
 
-Use Tools → Create Connection, then click the source and destination streets.
+Use Tools → Connect streets, then click the source and destination streets.
 The fixed panel at the map's top-left edits a separate draft. Select the type
 before or after picking streets. Linear links are green, incorporation links
 are orange, and probabilistic links are purple, in both previews and saved arrows.
@@ -219,10 +218,10 @@ Focused checks: `cargo test -p ca-app --test saved_connections --test connection
 
 ### Map-first street drawing and deletion
 
-Use Draw Street, then drag on empty map space. The preview shows the quantized
+Use Tools → Street, then drag on empty map space. The preview shows the quantized
 one-lane footprint and cell count. Escape cancels. A completed street is selected;
 Delete (Supr) removes the selected street without confirmation. Text input and
-vertex mode keep keyboard priority. With Draw Street off, map drags still pan.
+vertex mode keep keyboard priority. When street drawing is off, map drags still pan.
 
 `ca-core::streets::StreetDraft` supplies the shared preview/commit geometry.
 `MapDocument::delete_street` removes owned links and remaps surviving indices.
@@ -310,7 +309,7 @@ Focused checks: `cargo test -p ca-core --test bulk_streets --test street_creatio
 
 ### Roundabout streets
 
-Use Draw Roundabout, then drag from the center to the inner radius. The live
+Use Tools → Roundabout, then drag from the center to the inner radius. The live
 preview shows the derived cell count. Invalid geometry shows a translated
 reason. Escape cancels. Select a roundabout and drag its yellow inner-radius
 handle to resize it; the inspector shows read-only radius and cell count.
@@ -396,8 +395,8 @@ Focused checks: `cargo test -p ca-app --test map_interaction` and
 
 ### Rectangular and polygonal buildings
 
-Use Tools → Draw Rectangular Building for a corner-to-corner drag. Use Shift or
-Square Lock to draw a square. Use Draw Polygonal Building to place vertices;
+Use Tools → Rectangle building for a corner-to-corner drag. Use Shift or
+Square Lock to draw a square. Use Custom building to place vertices;
 click the first vertex, press Enter, or select Finish to close the polygon.
 Use Escape or Cancel to discard a draft.
 
@@ -474,7 +473,7 @@ Focused checks: `cargo test -p ca-core -p ca-app --test parking` and
 
 ### Image buildings
 
-Use Tools → Upload Image Building, select a PNG, JPEG, or WebP file of at most
+Use Tools → Place building image, select a PNG, JPEG, or WebP file of at most
 5 MiB, then click the map to place it. The initial maximum dimension is 120
 saved v1 world pixels. Image corner handles and inspector dimensions keep the
 aspect ratio. The image inspector hides the color palette and has Replace Image.
@@ -506,7 +505,7 @@ Focused checks: `cargo test -p ca-core -p ca-app --test building_images` and
 
 ### Virtual clock and hourly profiles
 
-Tools → Set Scenario Date and Time opens a weekday/time draft with a localized
+Tools → Simulation → Set date and time opens a weekday/time draft with a localized
 preview. Apply uses the ordered render edit queue, clears vehicles and waiting
 flags, resets generation and FPS, and installs the clock without a tick. It keeps
 the map, blockers, generation settings, and pause state. Register UI feature
@@ -520,7 +519,7 @@ hour before generation, then advances time after traffic. Manual steps use the
 same path. Forecasts find the first change greater than 0.3 across the actual
 weekly calendar; disabled profiles supply 1 and no forecast.
 
-Tools → Hourly Traffic Profiles edits a separate 7 × 24 draft. Dot-decimal values
+Tools → Simulation → Edit hourly traffic opens a separate 7 × 24 draft. Dot-decimal values
 must be in 0–3. Presets, copy-to-all, and selected/weekday/weekend/all default
 restoration do not change live profiles until Apply. Escape or Close discards
 the draft. A full command queue retains the draft with a warning.
@@ -808,7 +807,7 @@ Focused checks: `cargo test -p ca-core -p ca-app --test reference_images` and
 
 ### Whole-map PNG and viewport capture
 
-Use Tools → Save Whole Map PNG. Capture runs while traffic and camera input
+Use Tools → Save full map as PNG. Capture runs while traffic and camera input
 continue. One request copies the render-owned document after ordered edits and
 the current tick batch. A bounded channel transfers it to a worker. GPU setup,
 image decoding, readback, PNG encoding, and the native save dialog run there.

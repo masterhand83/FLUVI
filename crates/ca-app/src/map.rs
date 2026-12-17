@@ -234,6 +234,9 @@ impl MapInteraction {
     pub fn drawing(&self) -> bool {
         self.drawing
     }
+    pub fn roundabout_drawing(&self) -> bool {
+        self.roundabout_drawing
+    }
     pub fn selected(&self) -> Option<usize> {
         self.selected
     }
@@ -255,29 +258,6 @@ impl MapInteraction {
             self.clear_bulk();
         }
         self.selected = street;
-    }
-
-    pub fn show_tools(&mut self, ui: &mut egui::Ui, shell: &crate::shell::Shell) {
-        let mut drawing = self.drawing;
-        if ui
-            .selectable_label(
-                drawing && !self.roundabout_drawing,
-                shell.tr("streetDrawing.button", &[]),
-            )
-            .clicked()
-        {
-            drawing = !drawing || self.roundabout_drawing;
-            self.set_drawing(drawing);
-        }
-        if ui
-            .selectable_label(
-                self.roundabout_drawing,
-                shell.tr("roundaboutDrawing.button", &[]),
-            )
-            .clicked()
-        {
-            self.set_roundabout_drawing(!self.roundabout_drawing);
-        }
     }
 
     pub fn finish_edits(&mut self) {

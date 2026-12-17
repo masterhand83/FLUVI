@@ -1,4 +1,6 @@
 //! Non-transport tools live in their control-panel sections.
+mod tools;
+
 use crate::{
     connections::ConnectionOverlays, map::MapInteraction, shell::Shell,
     transport::TransportControls,
@@ -24,6 +26,7 @@ pub enum PanelAction {
     Open,
     Save,
     New,
+    Profiler(bool),
 }
 
 pub struct ControlPanel<'a> {
@@ -36,8 +39,16 @@ pub struct ControlPanel<'a> {
     pub saved_connections: &'a mut crate::connections::SavedConnections,
     pub transport: &'a mut TransportControls,
     pub scenarios: &'a mut crate::scenarios::ScenarioControls,
+    pub tool_status: ToolStatus,
     pub enabled: bool,
     pub files_ready: bool,
+}
+
+#[derive(Default)]
+pub struct ToolStatus {
+    pub building: Option<crate::buildings::Tool>,
+    pub connecting: bool,
+    pub profiler: bool,
 }
 
 impl ControlPanel<'_> {
@@ -133,43 +144,7 @@ impl ControlPanel<'_> {
                         }
                     }
                     "tools" => {
-                        self.labels.show_tools(ui, shell);
-                        if ui
-                            .add_enabled(
-                                self.files_ready,
-                                egui::Button::new(shell.tr("capture.button", &[])),
-                            )
-                            .clicked()
-                        {
-                            action = Some(PanelAction::Screenshot);
-                        }
-                        if ui.button(shell.tr("buildings.upload", &[])).clicked() {
-                            action = Some(PanelAction::UploadBuildingImage);
-                        }
-                        for (tool, key) in [
-                            (crate::buildings::Tool::Rectangle, "buildings.rectangle"),
-                            (crate::buildings::Tool::Polygon, "buildings.polygon"),
-                        ] {
-                            if ui.button(shell.tr(key, &[])).clicked() {
-                                action = Some(PanelAction::BuildingTool(tool));
-                            }
-                        }
-                        if ui.button(shell.tr("clock.setTime", &[])).clicked() {
-                            action = Some(PanelAction::ScenarioTime);
-                        }
-                        if ui.button(shell.tr("clock.profiles", &[])).clicked() {
-                            action = Some(PanelAction::Profiles);
-                        }
-                        if ui.button(shell.tr("connectionDraft.button", &[])).clicked() {
-                            action = Some(PanelAction::Connection);
-                        }
-                        if let Some(map) = &mut self.map {
-                            map.show_tools(ui, shell);
-                        }
-                        if let Some(connections) = &mut self.connections {
-                            connections.show_toggle(ui, shell);
-                        }
-                        ui.label(shell.tr("shell.profiler", &[]));
+                        action = self.show_tools(ui, shell);
                     }
                     "constructor" => {
                         if ui.button(shell.tr("reference.title", &[])).clicked() {

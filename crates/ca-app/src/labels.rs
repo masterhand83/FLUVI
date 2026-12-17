@@ -64,30 +64,51 @@ impl Labels {
     }
 
     pub fn show_tools(&mut self, ui: &mut egui::Ui, shell: &Shell) {
-        egui::ComboBox::from_id_salt("map-labels")
-            .selected_text(shell.tr(self.visibility.key(), &[]))
-            .show_ui(ui, |ui| {
-                for value in [
-                    Visibility::Off,
-                    Visibility::Streets,
-                    Visibility::Buildings,
-                    Visibility::Both,
-                ] {
-                    ui.selectable_value(&mut self.visibility, value, shell.tr(value.key(), &[]));
+        let label = ui.label(egui::RichText::new(shell.tr("labels.title", &[])).weak());
+        ui.scope(|ui| {
+            ui.spacing_mut().button_padding = egui::vec2(8., 9.);
+            let visuals = ui.visuals_mut();
+            let inactive = &mut visuals.widgets.inactive;
+            inactive.weak_bg_fill = visuals.extreme_bg_color;
+            inactive.corner_radius = 5.into();
+            inactive.bg_stroke = egui::Stroke::new(1_f32, visuals.window_stroke.color);
+            egui::ComboBox::from_id_salt("map-labels")
+                .width(ui.available_width())
+                .selected_text(shell.tr(self.visibility.key(), &[]))
+                .show_ui(ui, |ui| {
+                    ui.spacing_mut().button_padding.y = 2.;
+                    for value in [
+                        Visibility::Off,
+                        Visibility::Streets,
+                        Visibility::Buildings,
+                        Visibility::Both,
+                    ] {
+                        ui.selectable_value(
+                            &mut self.visibility,
+                            value,
+                            shell.tr(value.key(), &[]),
+                        );
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        });
+        if self.visibility != Visibility::Off {
+            ui.horizontal(|ui| {
+                let label = ui.label(shell.tr("labels.size", &[]));
+                let input =
+                    ui.add(egui::TextEdit::singleline(&mut self.size_input).desired_width(49.));
+                if input.labelled_by(label.id).changed() {
+                    let input = self.size_input.clone();
+                    self.invalid_size = self.set_font_size(&input).is_err();
                 }
-            })
-            .response
-            .on_hover_text(shell.tr("labels.title", &[]));
-        ui.label(shell.tr("labels.size", &[]));
-        if ui.text_edit_singleline(&mut self.size_input).changed() {
-            let input = self.size_input.clone();
-            self.invalid_size = self.set_font_size(&input).is_err();
-        }
-        if self.invalid_size {
-            ui.colored_label(
-                egui::Color32::LIGHT_RED,
-                shell.tr("labels.invalidSize", &[]),
-            );
+            });
+            if self.invalid_size {
+                ui.colored_label(
+                    egui::Color32::LIGHT_RED,
+                    shell.tr("labels.invalidSize", &[]),
+                );
+            }
         }
     }
 

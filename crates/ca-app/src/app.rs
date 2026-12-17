@@ -657,7 +657,7 @@ impl App {
     }
 
     fn control_panel(&mut self, ctx: &egui::Context) {
-        use ca_app::control_panel::{ControlPanel, PanelAction};
+        use ca_app::control_panel::{ControlPanel, PanelAction, ToolStatus};
         let scenario_settings = (
             self.scenarios.mode,
             self.scenarios.rain_active,
@@ -674,6 +674,11 @@ impl App {
             saved_connections: &mut self.saved_connections,
             transport: &mut self.transport,
             scenarios: &mut self.scenarios,
+            tool_status: ToolStatus {
+                building: self.buildings.tool(),
+                connecting: self.connection_draft.active(),
+                profiler: self.profiler,
+            },
             enabled: self.smoke_frames.is_none(),
             files_ready: self.file_job.is_none()
                 && self.capture_job.is_none()
@@ -681,10 +686,12 @@ impl App {
                 && !self.scenario_exchange.busy(),
         }
         .show_at(ctx, &mut self.shell, self.progress.clock);
-        if action
-            .as_ref()
-            .is_some_and(|a| !matches!(a, PanelAction::Metrics(_) | PanelAction::Screenshot))
-            || self.map.as_ref().is_some_and(|map| map.drawing())
+        if action.as_ref().is_some_and(|a| {
+            !matches!(
+                a,
+                PanelAction::Metrics(_) | PanelAction::Screenshot | PanelAction::Profiler(_)
+            )
+        }) || self.map.as_ref().is_some_and(|map| map.drawing())
         {
             self.metrics.picking = false;
         }
@@ -701,6 +708,7 @@ impl App {
             self.buildings.select(None);
         }
         match action {
+            Some(PanelAction::Profiler(enabled)) => self.profiler = enabled,
             Some(PanelAction::Background(background)) => {
                 if self.commands.edit(Edit::Background(background)) {
                     self.session

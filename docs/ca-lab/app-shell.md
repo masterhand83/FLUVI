@@ -56,6 +56,12 @@ their accent color. UI text uses medium weight and section titles use semibold.
 Selected system fonts use the nearest available weights. Expanded
 sections add padding around the existing controls. Header clicks and keyboard
 activation retain the saved, independent open state of each section.
+
+Tools has two groups of drawing tiles: Streets and links, and Buildings.
+Map display contains label and arrow controls. Simulation contains the start
+time and hourly traffic profiles. Save full map as PNG is a separate action.
+Advanced contains the profiler switch; F12 operates the same switch.
+
 Advanced settings opens a modal with a Graphics section. Export quality saves
 immediately and controls metric PNG resolution/sampling and the separate heatmap
 preview. It does not change the main simulation map.

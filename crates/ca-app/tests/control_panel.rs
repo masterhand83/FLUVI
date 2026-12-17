@@ -3,6 +3,75 @@ use ca_core::map_json::MapDocument;
 use eframe::egui;
 
 #[test]
+fn tools_show_two_rows_of_tiles_and_keep_display_settings_collapsed_until_opened() {
+    let ctx = egui::Context::default();
+    let mut shell = Shell::load(None);
+    let document = MapDocument::empty();
+    let mut labels = Default::default();
+    let mut render = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100., 850.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                ControlPanel {
+                    labels: &mut labels,
+                    vehicle_heat: false,
+                    metrics: &mut Default::default(),
+                    document: &document,
+                    map: None,
+                    connections: None,
+                    saved_connections: &mut Default::default(),
+                    transport: &mut Default::default(),
+                    scenarios: &mut Default::default(),
+                    tool_status: Default::default(),
+                    enabled: true,
+                    files_ready: true,
+                }
+                .show(ctx, &mut shell);
+            },
+        )
+    };
+    let text = |output: &egui::FullOutput, label: &str| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    };
+    render(vec![]);
+    let closed = render(vec![]);
+    let street = text(&closed, "Calle").unwrap();
+    let roundabout = text(&closed, "Glorieta").unwrap();
+    let rectangle = text(&closed, "Edificio rectangular").unwrap();
+    let polygon = text(&closed, "Edificio irregular").unwrap();
+    assert!(street.x < roundabout.x && (street.y - roundabout.y).abs() < 2.);
+    assert!(rectangle.x < polygon.x && (rectangle.y - polygon.y).abs() < 2.);
+    assert!(street.y < rectangle.y);
+    assert!(text(&closed, "Etiquetas del mapa").is_none());
+
+    let display = text(&closed, "Vista del mapa").unwrap();
+    let pointer_button = |pressed| egui::Event::PointerButton {
+        pos: display,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(vec![
+        egui::Event::PointerMoved(display),
+        pointer_button(true),
+    ]);
+    let open = render(vec![pointer_button(false)]);
+    assert!(text(&open, "Etiquetas del mapa").unwrap().y > display.y);
+}
+
+#[test]
 fn customization_shows_presets_and_previews_the_current_virtual_time() {
     let path =
         std::env::temp_dir().join(format!("fluvi-customization-{}.json", std::process::id()));
@@ -39,6 +108,7 @@ fn customization_shows_presets_and_previews_the_current_virtual_time() {
                     saved_connections: &mut Default::default(),
                     transport: &mut Default::default(),
                     scenarios: &mut Default::default(),
+                    tool_status: Default::default(),
                     enabled: true,
                     files_ready: true,
                 }
@@ -112,6 +182,7 @@ fn map_files_are_inside_the_constructor_section_not_a_top_toolbar() {
                     saved_connections: &mut Default::default(),
                     transport: &mut transport,
                     scenarios: &mut Default::default(),
+                    tool_status: Default::default(),
                     enabled: true,
                     files_ready: true,
                 }

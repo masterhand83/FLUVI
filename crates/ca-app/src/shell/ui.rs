@@ -123,9 +123,13 @@ impl Shell {
                                     prefs.panels_open[index] = !prefs.panels_open[index];
                                 }
                                 if prefs.panels_open[index] {
-                                    let mut body = egui::Frame::new()
-                                        .inner_margin(egui::Margin::symmetric(12, 6))
-                                        .begin(ui);
+                                    let margin = if section == "tools" {
+                                        egui::Margin::symmetric(4, 4)
+                                    } else {
+                                        egui::Margin::symmetric(12, 6)
+                                    };
+                                    let mut body =
+                                        egui::Frame::new().inner_margin(margin).begin(ui);
                                     {
                                         let ui = &mut body.content_ui;
                                         ui.spacing_mut().item_spacing.y = 8.;

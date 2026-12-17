@@ -142,6 +142,10 @@ impl BuildingEditor {
         self.tool.is_some() || self.drag.is_some() || self.image_job.is_some()
     }
 
+    pub fn tool(&self) -> Option<Tool> {
+        self.tool
+    }
+
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }

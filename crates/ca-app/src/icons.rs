@@ -1,4 +1,4 @@
-//! Remix icons are images, not font glyphs. All UI features share this adapter.
+//! UI icons share one texture cache for Remix and bundled drawing symbols.
 use eframe::egui;
 use std::collections::HashMap;
 
@@ -23,10 +23,19 @@ pub enum Icon {
     Pause,
     Step,
     More,
+    Road,
+    Roundabout,
+    Connection,
+    RectangleBuilding,
+    PolygonBuilding,
+    BuildingImage,
+    Eye,
+    Time,
+    Download,
 }
 
 impl Icon {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 28] = [
         Self::Expand,
         Self::Collapse,
         Self::About,
@@ -46,11 +55,28 @@ impl Icon {
         Self::Pause,
         Self::Step,
         Self::More,
+        Self::Road,
+        Self::Roundabout,
+        Self::Connection,
+        Self::RectangleBuilding,
+        Self::PolygonBuilding,
+        Self::BuildingImage,
+        Self::Eye,
+        Self::Time,
+        Self::Download,
     ];
 
-    fn data(self) -> icondata_core::Icon {
+    fn svg_parts(self) -> (&'static str, &'static str, &'static str) {
         use icondata_ri::*;
-        match self {
+        fn outline(body: &'static str) -> (&'static str, &'static str, &'static str) {
+            (
+                "0 0 24 24",
+                body,
+                r#"fill="none" stroke="white" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round""#,
+            )
+        }
+
+        let data: icondata_core::Icon = match self {
             Self::Expand => RiArrowRightSArrowsLine,
             Self::Collapse => RiArrowDownSArrowsLine,
             Self::About => RiInformationSystemLine,
@@ -70,7 +96,41 @@ impl Icon {
             Self::Pause => RiPauseMediaFill,
             Self::Step => RiSkipForwardMediaFill,
             Self::More => RiMoreSystemLine,
-        }
+            Self::Eye => RiEyeSystemLine,
+            Self::Time => RiTimeSystemLine,
+            Self::Download => RiDownload2SystemLine,
+            Self::Road => return outline(r#"<path d="M7 3 4 21M17 3l3 18M12 3v4m0 3v4m0 3v4"/>"#),
+            Self::Roundabout => {
+                return outline(
+                    r#"<circle cx="12" cy="12" r="8"/><path d="m17 12-2 3M7 12l2-3m3-6v4m0 10v4"/>"#,
+                );
+            }
+            Self::Connection => {
+                return outline(
+                    r#"<circle cx="5" cy="17" r="2"/><path d="M7 17h4a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3h4m-3-3 3 3-3 3"/>"#,
+                );
+            }
+            Self::RectangleBuilding => {
+                return outline(
+                    r#"<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M8 10h2m4 0h2m-8 4h2m4 0h2"/>"#,
+                );
+            }
+            Self::PolygonBuilding => {
+                return outline(
+                    r#"<path d="m3 9 8-5 9 3 1 11-11 3-6-4Z"/><circle cx="11" cy="4" r="1"/><circle cx="21" cy="18" r="1"/>"#,
+                );
+            }
+            Self::BuildingImage => {
+                return outline(
+                    r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m4 17 5-5 3 3 4-5 4 5"/><circle cx="8" cy="8" r="1"/>"#,
+                );
+            }
+        };
+        (
+            data.view_box.unwrap_or("0 0 24 24"),
+            data.data,
+            r#"fill="white" color="white""#,
+        )
     }
 
     pub fn section(section: &str) -> Option<Self> {
@@ -86,17 +146,15 @@ impl Icon {
         }
     }
 
-    /// Rasterize trusted bundled paths once. White pixels are tinted at paint time.
+    /// Rasterize trusted icon paths once. White pixels are tinted at paint time.
     /// A fixed 4x backing size stays sharp across normal desktop display scales.
     pub fn rasterize(self) -> egui::ColorImage {
-        let data = self.data();
+        let (view_box, body, paint) = self.svg_parts();
         let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="{}" fill="white" color="white">{}</svg>"##,
-            data.view_box.unwrap_or("0 0 24 24"),
-            data.data,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="{view_box}" {paint}>{body}</svg>"#,
         );
         let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
-            .expect("valid bundled Remix icon");
+            .expect("valid bundled icon");
         let mut pixmap = resvg::tiny_skia::Pixmap::new(64, 64).expect("small icon image");
         resvg::render(
             &tree,
