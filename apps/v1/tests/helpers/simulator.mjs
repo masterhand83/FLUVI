@@ -67,7 +67,7 @@ function baselineInitScript({ seed, usePixi, freezeFrames, languagePreference, s
 	}
 }
 
-async function launchBrowser() {
+async function launchBrowser(browserArgs = []) {
 	const executablePath = findChrome()
 	if (!executablePath) {
 		throw new Error("No Chrome/Chromium found. Set CHROME_PATH to the browser binary.")
@@ -77,7 +77,7 @@ async function launchBrowser() {
 		executablePath,
 		userDataDir,
 		headless: "new",
-		args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--window-size=1440,900"],
+		args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--window-size=1440,900", ...browserArgs],
 	})
 	return {
 		browser,
@@ -96,9 +96,10 @@ export async function openSimulator({
 	languagePreference,
 	storageFailureKey,
 	navigatorLanguage,
+	browserArgs,
 } = {}) {
 	const server = await startStaticServer(V1_ROOT)
-	const { browser, close: closeBrowser } = await launchBrowser()
+	const { browser, close: closeBrowser } = await launchBrowser(browserArgs)
 	const page = await browser.newPage()
 	// La emulación táctil debe activarse antes de navegar: cambiarla después
 	// hace que Chrome reinicie el renderer y recargue la página.

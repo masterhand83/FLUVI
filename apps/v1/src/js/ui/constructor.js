@@ -70,8 +70,10 @@ function placedReference(source, image, previous, savedPlacement, display) {
     };
 }
 
-function loadReferenceImage(source) {
+function loadReferenceImage(source, linked) {
     const image = new Image();
+    // Permite exportar los enlaces autorizados sin contaminar el lienzo.
+    if (linked) image.crossOrigin = 'anonymous';
     return new Promise((resolve, reject) => {
         image.onload = () => resolve(image);
         image.onerror = () => reject(new Error(tr('referenceImage.loadFailed')));
@@ -115,7 +117,7 @@ window.setReferenceImage = async function (data) {
     }
     let image;
     try {
-        image = await loadReferenceImage(url || dataUrl);
+        image = await loadReferenceImage(url || dataUrl, Boolean(url));
     } catch (error) {
         if (!url) throw error;
         return; // The linked reference and its marker remain at the saved position.

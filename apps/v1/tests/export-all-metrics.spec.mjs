@@ -41,8 +41,7 @@ function openExport(sampleCount) {
         addEventListener(_, listener) { listener(); },
         getElementById: id => id === 'btnExportarTodo' ? button
             : id === 'statusPanel' ? panel
-                : id === 'simuladorCanvas' ? mapCanvas
-                    : id.endsWith('Chart') ? canvas() : null,
+                : id.endsWith('Chart') ? canvas() : null,
         createElement: type => type === 'canvas' ? canvas() : { style: {}, click() {}, remove() {}, setAttribute() {} },
         body: { appendChild() {}, removeChild() {} }
     };
@@ -59,6 +58,7 @@ function openExport(sampleCount) {
     }
     const window = {
         calles: [], addEventListener() {}, JSZip, Chart, tr, USE_PIXI: false,
+        mapScreenshot: { capture: () => mapCanvas },
         construirMetricasCSV: null, construirMetricasJSON: null,
         analizarMetricasParaExportacion: async () => ({
             estadisticas: { columns: ['index', 'Densidad'], rows: [['mean', 1]] },

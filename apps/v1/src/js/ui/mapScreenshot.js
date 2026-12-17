@@ -89,25 +89,23 @@
     }
 
     function includeStreet(bounds, calle) {
-        if (!calle) return false;
-        if (includeRoundaboutStreet(bounds, calle)) return true;
+        if (!calle || includeRoundaboutStreet(bounds, calle)) return;
         const cellSize = Number(window.celda_tamano) || 5;
         const lanes = Math.max(0, Number(calle.carriles) || 0);
         const cells = Math.max(0, Number(calle.tamano) || 0);
         const curved = Boolean(calle.esCurva || calle.bezierControls);
         if (curved && lanes > 0 && cells > 0 && includeStreetCells(bounds, calle, lanes, cells, cellSize)) {
-            return true;
+            return;
         }
         includeRectangularStreet(bounds, calle, lanes, cells, cellSize);
-        return true;
     }
 
     function includeBuilding(bounds, edificio) {
-        if (!edificio) return false;
+        if (!edificio) return;
         if (edificio.geometryType === 'polygon') {
             const vertices = Array.isArray(edificio.vertices) ? edificio.vertices : [];
             for (const point of vertices) includePoint(bounds, Number(point?.x), Number(point?.y));
-            return vertices.length > 0;
+            return;
         }
         includeRotatedRect(
             bounds,
@@ -117,28 +115,30 @@
             Number(edificio.height) || 100,
             Number(edificio.angle) || 0
         );
-        return true;
     }
 
     function includeReferenceImage(bounds) {
         const reference = window.referenceImage;
-        if (!reference || reference.visible === false) return false;
+        if (!reference || reference.visible === false) return;
         const width = Number(reference.width) || 0;
         const height = Number(reference.height) || 0;
-        if (!(width > 0) || !(height > 0)) return false;
+        if (!(width > 0) || !(height > 0)) return;
         const x = Number(reference.x) || 0;
         const y = Number(reference.y) || 0;
         includeRotatedRect(bounds, x + width / 2, y + height / 2, width, height, Number(reference.rotation) || 0);
-        return true;
     }
 
     function boundsContent({ padding = DEFAULT_PADDING } = {}) {
         const bounds = emptyBounds();
-        let hasContent = false;
-        for (const calle of window.calles || []) hasContent = includeStreet(bounds, calle) || hasContent;
-        for (const edificio of window.edificios || []) hasContent = includeBuilding(bounds, edificio) || hasContent;
-        hasContent = includeReferenceImage(bounds) || hasContent;
-        if (!hasContent || !Number.isFinite(bounds.minX) || !Number.isFinite(bounds.minY)) return null;
+        for (const calle of window.calles || []) includeStreet(bounds, calle);
+        for (const edificio of window.edificios || []) includeBuilding(bounds, edificio);
+        includeReferenceImage(bounds);
+        const background = pixiCaptureContext()?.scene.getLayer('background').getLocalBounds();
+        if (background?.width > 0 && background.height > 0) {
+            includePoint(bounds, background.x, background.y);
+            includePoint(bounds, background.x + background.width, background.y + background.height);
+        }
+        if (!Number.isFinite(bounds.minX) || !Number.isFinite(bounds.minY)) return null;
 
         const safePadding = Math.max(0, Number(padding) || 0);
         return {
@@ -274,7 +274,16 @@
         const bounds = boundsContent({
             padding: options.padding === undefined ? DEFAULT_PADDING : options.padding
         });
-        if (!bounds) throw new Error(text('notifications.map.screenshotEmpty'));
+        if (!bounds) {
+            if (!options.allowEmpty) throw new Error(text('notifications.map.screenshotEmpty'));
+            const output = document.createElement('canvas');
+            output.width = 1;
+            output.height = 1;
+            const context = output.getContext('2d');
+            context.fillStyle = backgroundCss();
+            context.fillRect(0, 0, output.width, output.height);
+            return output;
+        }
         const viewport = exportViewport(bounds, options.maxDimension || DEFAULT_MAX_DIMENSION);
         const pixi = pixiCaptureContext();
         return pixi

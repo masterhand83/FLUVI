@@ -181,34 +181,6 @@
         ));
     }
 
-    // Captura exactamente la vista actual del mapa, sin el minimapa ni los
-    // controles DOM. En Pixi se lee el framebuffer recién renderizado porque
-    // el contexto no conserva el búfer de dibujo entre tareas.
-    function mapImage() {
-        const canvas = document.getElementById('simuladorCanvas');
-        const pixi = window.pixiApp;
-        if (window.USE_PIXI && pixi?.app?.renderer?.extract && window.PIXI?.Rectangle) {
-            try {
-                const renderer = pixi.app.renderer;
-                renderer.render(pixi.app.stage);
-                const width = Math.max(1, Math.round(renderer.width / renderer.resolution));
-                const height = Math.max(1, Math.round(renderer.height / renderer.resolution));
-                return renderer.extract.canvas(undefined, new window.PIXI.Rectangle(0, 0, width, height));
-            } catch (error) {
-                console.warn('No se pudo extraer la vista Pixi; se usará el lienzo visible:', error);
-            }
-        }
-        if (!canvas) throw new Error('No se encontró el lienzo del mapa');
-        if (window.USE_PIXI && pixi?.app?.renderer && pixi.app.stage) {
-            try { pixi.app.renderer.render(pixi.app.stage); } catch { /* usar el lienzo tal cual */ }
-        }
-        const image = document.createElement('canvas');
-        image.width = canvas.width;
-        image.height = canvas.height;
-        image.getContext('2d').drawImage(canvas, 0, 0);
-        return image;
-    }
-
     function dataUrlBlob(dataUrl) {
         if (typeof dataUrl !== 'string') throw new Error('Imagen de Python inválida');
         const separator = dataUrl.indexOf(',');
@@ -314,7 +286,7 @@
                 ([name, unit, source, metric]) => [name, chartImage(source(), name, unit, metric)]
             );
             const summary = summaryImage();
-            const map = mapImage();
+            const map = window.mapScreenshot.capture({ allowEmpty: true });
             const heatmap = heatmapImage();
 
             labelElement.textContent = imageText('metrics.export.allPython');
