@@ -39,13 +39,13 @@ fn complete_zip_matches_v1_names_and_uses_all_samples() {
             .collect(),
         document,
         included: 3,
-        viewport: None,
+        map_renderer: None,
     };
     let context = Context {
         time: snapshot.document.time().clone(),
         export_date: "2026-11-26T12:34:56.789Z".into(),
     };
-    let viewport = ca_app::capture::encode_png(&ca_gpu::CapturedImage {
+    let map_png = ca_app::capture::encode_png(&ca_gpu::CapturedImage {
         pixels: [2, 1],
         rgba: vec![20, 40, 60, 255, 80, 100, 120, 255],
     })
@@ -53,7 +53,7 @@ fn complete_zip_matches_v1_names_and_uses_all_samples() {
     let prepared = CompleteExport::prepare(
         &snapshot,
         &context,
-        &viewport,
+        &map_png,
         ImageOptions {
             language: Language::English,
             quality: ExportQuality::Performance,
@@ -86,7 +86,7 @@ fn complete_zip_matches_v1_names_and_uses_all_samples() {
     assert_eq!(json["metadata"]["totalDataPoints"], 55);
     assert_eq!(json["metrics"]["density"].as_array().unwrap().len(), 55);
     assert!(String::from_utf8_lossy(&files["metricas.csv"]).contains("Total de Mediciones: 55"));
-    assert_eq!(files["mapa_actual.png"], viewport);
+    assert_eq!(files["mapa_actual.png"], map_png);
     let report: serde_json::Value =
         serde_json::from_slice(&files["analisis_metricas.json"]).unwrap();
     assert_eq!(report["language"], "en");
@@ -194,7 +194,7 @@ fn analyzer_failure_keeps_base_files_and_gives_a_translated_warning() {
             population: 4,
         }],
         included: 3,
-        viewport: None,
+        map_renderer: None,
     };
     let context = Context {
         time: snapshot.document.time().clone(),
@@ -203,7 +203,7 @@ fn analyzer_failure_keeps_base_files_and_gives_a_translated_warning() {
     let prepared = CompleteExport::prepare(
         &snapshot,
         &context,
-        b"frozen viewport",
+        b"frozen map",
         ImageOptions {
             quality: ExportQuality::Performance,
             ..Default::default()
@@ -228,7 +228,7 @@ fn analyzer_failure_keeps_base_files_and_gives_a_translated_warning() {
         files["analisis_python_error.txt"],
         b"forced analyzer failure"
     );
-    assert_eq!(files["mapa_actual.png"], b"frozen viewport");
+    assert_eq!(files["mapa_actual.png"], b"frozen map");
     for name in [
         "metricas.csv",
         "metricas.json",

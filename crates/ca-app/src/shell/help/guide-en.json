@@ -35,7 +35,7 @@
     "intro": "Open Metrics to see live density, vehicle flow, speed, rate of change, and Shannon entropy.",
     "steps": [
       "Use Select Metric Roads to choose which streets contribute to the charts. Open Density heatmap to see local vehicle density across the map.",
-      "Export CSV to save the complete history or JSON to save the latest 50 samples. Use Complete Export (ZIP) to save the data, charts, map view, heatmap, and analysis together.",
+      "Export CSV to save the complete history or JSON to save the latest 50 samples. Use Complete Export (ZIP) to save the data, charts, full map image, heatmap, and analysis together.",
       "Open the metrics analyzer and select an exported CSV or JSON. The Temporal tab shows changes over time. The Fundamental tab compares traffic measures. The Distributions tab shows histograms and box plots.",
       "In the analyzer, save the selected chart as PNG or export all three charts together as ZIP."
     ]

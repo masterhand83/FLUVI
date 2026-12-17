@@ -94,7 +94,7 @@ impl CallbackTrait for BackgroundCallback {
 /// Only view/control state is coalesced. Cell edits retain FIFO order.
 struct MetricExportRequest {
     sender: Sender<ca_app::metric_exports::Snapshot>,
-    viewport: Option<(WorldView, [u32; 2])>,
+    kind: ca_app::metric_exports::Kind,
 }
 
 struct RoadControls {
@@ -208,10 +208,10 @@ impl Commands {
     pub fn export_metrics(
         &self,
         sender: Sender<ca_app::metric_exports::Snapshot>,
-        viewport: Option<(WorldView, [u32; 2])>,
+        kind: ca_app::metric_exports::Kind,
     ) -> bool {
         self.metric_exports
-            .try_send(MetricExportRequest { sender, viewport })
+            .try_send(MetricExportRequest { sender, kind })
             .is_ok()
     }
     pub fn capture(&self, snapshot: Sender<ca_app::capture::Snapshot>) -> bool {
@@ -516,7 +516,7 @@ impl Resources {
         // Complete Export freezes the last completed tick, not the next batch.
         // Standalone metric exports retain their existing post-tick boundary.
         let export_after_tick = match self.requests.metric_exports.try_recv() {
-            Ok(export) if export.viewport.is_some() => {
+            Ok(export) if matches!(export.kind, ca_app::metric_exports::Kind::Complete) => {
                 self.export_metrics(export, device, queue);
                 None
             }
@@ -560,12 +560,9 @@ impl Resources {
             // The worker owns all capture allocations and GPU waits. Clone only on
             // a user request; never change the simulation or the display uniform.
             let _ = sender.try_send(ca_app::capture::Snapshot {
-                road_appearance: self.road_appearance,
                 document: self.scene.document().clone(),
                 shift: self.scene.shift(),
-                style: request.vehicle_style,
-                device: device.clone(),
-                queue: queue.clone(),
+                renderer: self.map_renderer(device, queue),
             });
         }
         if let Some(export) = export_after_tick {
@@ -600,6 +597,19 @@ impl Resources {
 }
 
 impl Resources {
+    fn map_renderer(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> ca_app::capture::MapRenderer {
+        ca_app::capture::MapRenderer {
+            road_appearance: self.road_appearance,
+            style: self.request.vehicle_style,
+            device: device.clone(),
+            queue: queue.clone(),
+        }
+    }
+
     fn export_metrics(
         &self,
         export: MetricExportRequest,
@@ -617,17 +627,8 @@ impl Resources {
                 .iter()
                 .filter(|&&v| v)
                 .count(),
-            viewport: export
-                .viewport
-                .map(|(view, pixels)| ca_app::metric_exports::Viewport {
-                    road_appearance: self.road_appearance,
-                    view,
-                    pixels,
-                    shift: self.scene.shift(),
-                    style: self.request.vehicle_style,
-                    device: device.clone(),
-                    queue: queue.clone(),
-                }),
+            map_renderer: matches!(export.kind, ca_app::metric_exports::Kind::Complete)
+                .then(|| self.map_renderer(device, queue)),
         });
     }
 }
@@ -710,13 +711,13 @@ mod tests {
             let (tx, rx) = bounded(1);
             assert!(commands.capture(tx));
             let (export_tx, export_rx) = bounded(1);
-            assert!(commands.export_metrics(export_tx, Some((view, [1200, 400]))));
+            assert!(commands.export_metrics(export_tx, ca_app::metric_exports::Kind::Complete));
             resources.prepare(&device, &queue);
             let snapshot = rx.try_recv().unwrap();
-            assert_eq!(snapshot.road_appearance, appearance);
+            assert_eq!(snapshot.renderer.road_appearance, appearance);
             assert_eq!(snapshot.document.to_json(), document.to_json());
             let export = export_rx.try_recv().unwrap();
-            assert_eq!(export.viewport.unwrap().road_appearance, appearance);
+            assert_eq!(export.map_renderer.unwrap().road_appearance, appearance);
             assert_eq!(resources.request.playing, playing);
             assert_eq!(resources.progress.generation, 0);
             let image = ca_app::capture::capture_viewport(snapshot, view, [1200, 400]).unwrap();
@@ -727,32 +728,59 @@ mod tests {
     }
 
     #[test]
-    fn complete_export_snapshot_keeps_history_map_and_viewport_after_later_ticks() {
+    fn complete_export_snapshot_keeps_the_full_map_after_later_ticks() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use ca_app::capture::{capture_whole_map, encode_png};
+        use ca_app::metric_exports::Kind;
+
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-        let scene = TrafficScene::from_document(&ca_core::map_json::MapDocument::demo());
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="magenta"/></svg>"#;
+        let reference = STANDARD.encode(svg);
+        let document = ca_core::map_json::MapDocument::parse(&format!(
+            r##"{{
+                "calles":[
+                    {{"nombre":"Near","tipo":"conexion","tamano":10,"carriles":1,"x":0,"y":0}},
+                    {{"nombre":"Far","tipo":"conexion","tamano":10,"carriles":1,"x":150,"y":0}}
+                ],
+                "imagenReferencia":{{
+                    "dataUrl":"data:image/svg+xml;base64,{reference}",
+                    "x":100,"y":0,"width":10,"height":10,"visible":true,"opacity":1
+                }},
+                "configuracionTiempo":{{"horaActual":0,"minutoActual":0,"segundoActual":0}}
+            }}"##,
+        ))
+        .unwrap();
+        let scene = TrafficScene::from_document(&document);
+        let shift = scene.shift();
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let display = TrafficDisplay::new(&device, &scene, format);
         let (commands, requests) = command_channel();
         let (events, _) = bounded(2);
         let mut resources = Resources::new(scene, display, events, requests, format);
         let view = WorldView {
-            origin: [3., 4.],
-            span: [20., 10.],
+            origin: shift,
+            span: [4., 2.],
         };
+        assert!(commands.edit(Edit::Background(
+            ca_core::map_background::MapBackground::Custom([57, 165, 124])
+        )));
         assert!(commands.send(
             Paint {
                 playing: false,
                 step_ticket: 1,
+                view,
                 ..resources.request
             },
             None
         ));
+        let (capture_tx, capture_rx) = bounded(1);
+        assert!(commands.capture(capture_tx));
         resources.prepare(&device, &queue);
         let (tx, rx) = bounded(1);
-        assert!(commands.export_metrics(tx, Some((view, [80, 40]))));
+        assert!(commands.export_metrics(tx, Kind::Complete));
         assert!(commands.send(
             Paint {
                 playing: false,
@@ -764,10 +792,19 @@ mod tests {
         resources.prepare(&device, &queue);
         let snapshot = rx.try_recv().unwrap();
         assert_eq!(snapshot.history.len(), 1);
-        let viewport = snapshot.viewport.as_ref().unwrap();
-        assert_eq!(viewport.view, view);
-        assert_eq!(viewport.pixels, [80, 40]);
-        let image = viewport.capture(&snapshot.document).unwrap();
+        let image = snapshot.capture_map_png().unwrap();
+        let pixels = image::load_from_memory(&image).unwrap().into_rgba8();
+        assert!(
+            pixels.pixels().any(|p| p.0 == [255, 0, 255, 255]),
+            "the reference image outside the viewer must appear in the export"
+        );
+        assert!(
+            pixels.width() > 1500,
+            "the far street must fit in the export"
+        );
+        assert_eq!(pixels.get_pixel(0, 0).0, [26, 74, 56, 255]);
+        let standalone = capture_whole_map(capture_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(encode_png(&standalone).unwrap(), image);
         let json = snapshot.document.to_json();
         assert!(commands.send(
             Paint {
@@ -785,7 +822,7 @@ mod tests {
         assert_eq!(resources.scene.metrics().history().len(), 3);
         assert_eq!(snapshot.history.len(), 1);
         assert_eq!(snapshot.document.to_json(), json);
-        assert_eq!(viewport.capture(&snapshot.document).unwrap(), image);
+        assert_eq!(snapshot.capture_map_png().unwrap(), image);
     }
 
     #[test]

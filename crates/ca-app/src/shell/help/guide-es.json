@@ -35,7 +35,7 @@
     "intro": "Abre Métricas para ver la densidad, el flujo vehicular, la velocidad, la tasa de cambio y la entropía de Shannon en tiempo real.",
     "steps": [
       "Selecciona las calles que se incluirán en las gráficas. Abre el mapa de calor de densidad para ver la densidad local de vehículos en todo el mapa.",
-      "Exporta un CSV para guardar el historial completo o un JSON para guardar las últimas 50 muestras. Usa la exportación completa (ZIP) para guardar los datos, las gráficas, la vista del mapa, el mapa de calor y el análisis juntos.",
+      "Exporta un CSV para guardar el historial completo o un JSON para guardar las últimas 50 muestras. Usa la exportación completa (ZIP) para guardar los datos, las gráficas, la imagen del mapa completo, el mapa de calor y el análisis juntos.",
       "Abre el analizador de métricas y selecciona un CSV o JSON exportado. La pestaña Temporal muestra cambios en el tiempo. La pestaña Fundamental compara las métricas. La pestaña Distribuciones muestra histogramas y diagramas de caja.",
       "En el analizador, guarda la gráfica seleccionada como PNG o exporta las tres gráficas en un ZIP."
     ]

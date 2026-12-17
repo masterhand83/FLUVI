@@ -50,10 +50,10 @@ impl SaveResult {
                 tracing::warn!(%error, "metric export failed");
                 (
                     Severity::Error,
-                    if error == "metrics.export.empty" {
-                        "metrics.export.empty"
-                    } else {
-                        "metrics.export.failed"
+                    match error.as_str() {
+                        "metrics.export.empty" => "metrics.export.empty",
+                        "capture.referenceUnavailable" => "capture.referenceUnavailable",
+                        _ => "metrics.export.failed",
                     },
                 )
             }
@@ -155,14 +155,9 @@ pub fn start_save(
                     ),
                     Kind::Complete => {
                         worker_progress.set(15, Stage::Images);
-                        let viewport = snapshot
-                            .viewport
-                            .as_ref()
-                            .ok_or("Missing export viewport")?
-                            .capture(&snapshot.document)?;
-                        let prepared = super::CompleteExport::prepare(
-                            &snapshot, &context, &viewport, options,
-                        )?;
+                        let map_png = snapshot.capture_map_png()?;
+                        let prepared =
+                            super::CompleteExport::prepare(&snapshot, &context, &map_png, options)?;
                         worker_progress.set(65, Stage::Analyzing);
                         let archive = prepared.finish()?;
                         analysis_error = archive.analysis_error;

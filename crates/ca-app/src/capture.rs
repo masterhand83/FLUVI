@@ -32,9 +32,13 @@ impl Drop for CapturePermit {
 }
 
 pub struct Snapshot {
-    pub road_appearance: ca_gpu::RoadAppearance,
     pub document: MapDocument,
     pub shift: [f32; 2],
+    pub renderer: MapRenderer,
+}
+
+pub struct MapRenderer {
+    pub road_appearance: ca_gpu::RoadAppearance,
     pub style: VehicleStyle,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -84,45 +88,64 @@ pub fn encode_png(image: &CapturedImage) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
-/// Export seam for F11.4. `view` uses the snapshot's original shifted camera.
-/// Call on a worker. No native dialog, camera mutation, or simulation step.
+/// Worker capture of an exact world rectangle using the original shifted camera.
 pub fn capture_viewport(
     snapshot: Snapshot,
-    view: WorldView,
+    mut view: WorldView,
     pixels: [u32; 2],
 ) -> Result<CapturedImage, String> {
-    render(snapshot, Some((view, pixels)))
-}
-
-pub fn capture_whole_map(snapshot: Snapshot) -> Result<CapturedImage, String> {
-    render(snapshot, None)
-}
-
-fn render(
-    snapshot: Snapshot,
-    viewport: Option<(WorldView, [u32; 2])>,
-) -> Result<CapturedImage, String> {
-    let scene = TrafficScene::from_document(&snapshot.document);
-    let plan = if let Some((mut view, pixels)) = viewport {
+    snapshot.renderer.render(&snapshot.document, |scene| {
         for i in 0..2 {
             view.origin[i] += scene.shift()[i] - snapshot.shift[i];
         }
         CapturePlan::viewport(view, pixels)
-    } else {
-        CapturePlan::whole_map(&scene)
+    })
+}
+
+pub fn capture_whole_map(snapshot: Snapshot) -> Result<CapturedImage, String> {
+    snapshot
+        .renderer
+        .render(&snapshot.document, CapturePlan::whole_map)
+}
+
+impl MapRenderer {
+    pub(crate) fn export_png(&self, document: &MapDocument) -> Result<Vec<u8>, String> {
+        let image = self.render(document, |scene| {
+            CapturePlan::whole_map(scene).or_else(|| {
+                // Street deletion can leave metric history and a background-only map.
+                let span = scene.extent().map(|size| size as f32);
+                let scale = (2400. / span[0].max(span[1])).min(40.);
+                CapturePlan::viewport(
+                    WorldView {
+                        origin: [0.; 2],
+                        span,
+                    },
+                    span.map(|size| (size * scale).round().max(1.) as u32),
+                )
+            })
+        })?;
+        encode_png(&image)
     }
-    .ok_or_else(|| "capture.empty".to_owned())?;
-    let images = artwork(&snapshot.document, scene.shift())?;
-    Capture::start_with_appearance(
-        &snapshot.device,
-        &snapshot.queue,
-        &scene,
-        plan,
-        snapshot.style,
-        &images,
-        snapshot.road_appearance,
-    )?
-    .read_on_worker(&snapshot.device)
+
+    fn render(
+        &self,
+        document: &MapDocument,
+        plan: impl FnOnce(&TrafficScene) -> Option<CapturePlan>,
+    ) -> Result<CapturedImage, String> {
+        let scene = TrafficScene::from_document(document);
+        let plan = plan(&scene).ok_or_else(|| "capture.empty".to_owned())?;
+        let images = artwork(document, scene.shift())?;
+        Capture::start_with_appearance(
+            &self.device,
+            &self.queue,
+            &scene,
+            plan,
+            self.style,
+            &images,
+            self.road_appearance,
+        )?
+        .read_on_worker(&self.device)
+    }
 }
 
 fn artwork(document: &MapDocument, shift: [f32; 2]) -> Result<Vec<CaptureImage>, String> {

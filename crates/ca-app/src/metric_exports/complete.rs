@@ -34,7 +34,7 @@ impl CompleteExport {
     pub fn prepare(
         snapshot: &Snapshot,
         context: &Context,
-        viewport_png: &[u8],
+        map_png: &[u8],
         options: ImageOptions,
     ) -> Result<Self, String> {
         let csv = build_csv(&snapshot.history, context).content;
@@ -42,7 +42,7 @@ impl CompleteExport {
         let mut zip = Archive::new(Cursor::new(Vec::new()));
         add(&mut zip, "metricas.csv", csv.as_bytes())?;
         add(&mut zip, "metricas.json", json.as_bytes())?;
-        add(&mut zip, "mapa_actual.png", viewport_png)?;
+        add(&mut zip, "mapa_actual.png", map_png)?;
         write_images(
             &snapshot.history,
             &snapshot.document,

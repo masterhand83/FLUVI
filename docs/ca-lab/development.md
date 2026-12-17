@@ -76,7 +76,7 @@ Rejected cache keys retain the previous mesh without allocating or retrying on
 unchanged frames. Geometry-handle and Bézier previews use a separate retained
 road ribbon through the same shader; editor outlines remain a UI overlay.
 The view/control channel publishes appearance while paused without a traffic tick.
-Whole-map PNG and Complete Export viewport snapshots freeze the same appearance;
+Whole-map PNG and Complete Export snapshots freeze the same appearance;
 captures use their own output pixel dimensions for road quality.
 
 Focused checks: `cargo test -p ca-core --test road_path --test lane_dividers`,
@@ -748,15 +748,15 @@ Focused checks: `cargo test -p ca-app --test metric_exports --test metrics
 
 Use Simulation Metrics → Tools → Export metrics → Complete Export (ZIP) to save
 the complete metric history, five
-charts under `graficas/`, summary, current map viewport, fresh heatmap, and native
+charts under `graficas/`, summary, full map (`mapa_actual.png`), fresh heatmap, and native
 analysis in one archive. It uses the current UI language and saved export quality.
 File names and CSV/JSON data retain v1's Spanish format. In this archive, the
 fundamental plot keeps v1's `diagrama_fundamental.png` name; the separate analyzer
 dialog retains `diagramas_fundamentales.png`.
 
 One bounded render request copies the document and complete history after ordered
-edits, before the next tick batch. The request freezes the camera rectangle and
-physical pixel size.
+edits, before the next tick batch. The map PNG fits the whole map with its saved
+background and visible reference image, regardless of the camera position or zoom.
 `metric_exports::CompleteExport::prepare` encodes all base artifacts on the export
 worker before `finish` starts analysis. Later ticks, camera moves, and map replacement
 cannot change those artifacts. No live chart or heatmap dialog state is used.
@@ -857,11 +857,10 @@ and a 16 MiB input limit. Raster decoding has a 64 MiB allocation limit and an
 cannot read local files through image links. GPU polling is non-waiting, including
 on the worker, so it does not hold a GPU fence lock while live frames submit.
 
-`ca-app::capture::capture_viewport` is the worker-only export seam for F11.4.
-Pass the physical pixel dimensions and the original shifted `WorldView` with
-the snapshot. It retains that rectangle even if rebuilding the capture scene
-chooses a different display shift. Captures contain map content, not editor
-handles, dialogs, or other UI controls.
+Complete Export uses the same whole-map fit as the standalone PNG. If metric
+history remains after the last street is removed, Complete Export can also render
+a background-only map. Captures contain map content without editor handles,
+dialogs, or other UI controls.
 
 Focused checks: `cargo test -p ca-app -p ca-gpu --test capture`.
 
