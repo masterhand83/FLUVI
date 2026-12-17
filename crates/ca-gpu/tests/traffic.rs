@@ -58,7 +58,7 @@ fn scenario_commands_publish_while_paused_and_keep_floods_when_rain_stops() {
 }
 
 #[test]
-fn scenario_textures_are_visible_and_different_from_vehicle_colours() {
+fn inlay_disruptions_fill_flood_cells_and_keep_other_road_edges_clear() {
     use ca_core::{
         camera::WorldView,
         cell_index::CellRef,
@@ -66,7 +66,11 @@ fn scenario_textures_are_visible_and_different_from_vehicle_colours() {
         map_json::MapDocument,
     };
     let mut scene = TrafficScene::from_document(
-        &MapDocument::parse(r#"{"calles":[{"nombre":"A","tipo":"conexion","tamano":6}]}"#).unwrap(),
+        &MapDocument::parse(
+            r#"{"calles":[{"nombre":"A","tipo":"conexion","tamano":7},
+                {"nombre":"B","tipo":"conexion","tamano":1,"x":5,"y":15,"angulo":180}]}"#,
+        )
+        .unwrap(),
     );
     for (index, mark) in [
         Disruption::LaneBlock,
@@ -90,6 +94,16 @@ fn scenario_textures_are_visible_and_different_from_vehicle_colours() {
             ))
             .unwrap();
     }
+    scene
+        .disrupt(ScenarioAction::Paint(
+            CellRef {
+                street: 1,
+                lane: 0,
+                index: 0,
+            },
+            Disruption::Worker,
+        ))
+        .unwrap();
     assert!(scene.publish_edits());
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -103,19 +117,37 @@ fn scenario_textures_are_visible_and_different_from_vehicle_colours() {
         },
     );
     let bytes = render_display(&device, &queue, &display);
-    let flood = pixel(&bytes, 1.5, 0.5);
-    assert!(flood[2] > 150 && flood[0] < 100, "{flood:?}");
-    let pothole = pixel(&bytes, 2.5, 0.5);
-    assert!(pothole[..3].iter().all(|&c| c < 70), "{pothole:?}");
-    let worker = pixel(&bytes, 3.5, 0.55);
-    assert!(
-        worker[0] > 200 && worker[1] > 80 && worker[2] < 80,
-        "{worker:?}"
-    );
-    let tree = pixel(&bytes, 4.5, 0.4);
-    assert!(tree[1] > 100 && tree[0] < 80, "{tree:?}");
-    let cone = pixel(&bytes, 5.5, 0.65);
-    assert!(cone[0] > 200 && cone[1] < 180 && cone[2] < 80, "{cone:?}");
+    for (x, y) in [(0.06, 0.06), (0.92, 0.92)] {
+        let road = pixel(&bytes, 6. + x, y);
+        assert_eq!(pixel(&bytes, 1. + x, y), [53, 73, 86, 255]);
+        for index in [0., 2., 3., 4., 5.] {
+            assert_eq!(pixel(&bytes, index + x, y), road, "cell {index}");
+        }
+    }
+    // These points were inside the prototype's patch, but outside the sprites.
+    for (index, x, y) in [
+        (0., 0.50, 0.25),
+        (3., 0.20, 0.50),
+        (4., 0.50, 0.75),
+        (5., 0.25, 0.48),
+    ] {
+        assert_eq!(pixel(&bytes, index + x, y), pixel(&bytes, 6. + x, y));
+    }
+    assert_ne!(pixel(&bytes, 2.30, 0.30), pixel(&bytes, 6.30, 0.30));
+    for (x, y, expected) in [
+        (0.36, 0.36, [248, 222, 177, 255]), // barrier stripe
+        (1.31, 0.36, [143, 191, 216, 255]), // flood crest
+        (2.47, 0.48, [24, 28, 28, 255]),    // pothole interior
+        (3.47, 0.41, [248, 222, 177, 255]), // worker face
+        (4.31, 0.36, [145, 183, 135, 255]), // fallen canopy
+        (4.69, 0.53, [141, 96, 69, 255]),   // exposed root
+        (5.46, 0.41, [255, 241, 211, 255]), // cone band
+    ] {
+        assert_eq!(pixel(&bytes, x, y), expected, "sprite at ({x}, {y})");
+    }
+    // A reversed road presents the same helmet and boots in screen order.
+    assert_eq!(pixel(&bytes, 0.47, 2.25), [236, 194, 105, 255]);
+    assert_eq!(pixel(&bytes, 0.42, 2.69), [72, 98, 118, 255]);
 }
 
 #[test]

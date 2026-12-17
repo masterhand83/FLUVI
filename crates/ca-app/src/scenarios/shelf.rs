@@ -237,14 +237,7 @@ pub(super) fn brushes(
     mode: Option<Disruption>,
 ) -> Option<Disruption> {
     use Disruption::{Cone, Flood, LaneBlock, Pothole, Tree, Worker};
-    let brushes = [
-        (LaneBlock, Icon::LaneBlock, [219, 148, 104]),
-        (Flood, Icon::Flood, [143, 191, 216]),
-        (Pothole, Icon::Pothole, [185, 166, 135]),
-        (Worker, Icon::Worker, [236, 194, 105]),
-        (Tree, Icon::Tree, [145, 183, 135]),
-        (Cone, Icon::Cone, [236, 194, 105]),
-    ];
+    let brushes = [LaneBlock, Flood, Pothole, Worker, Tree, Cone];
     let gap = 6.;
     let columns = if ui.available_width() < 222. { 2 } else { 3 };
     let width = (ui.available_width() + gap) / columns as f32 - gap;
@@ -255,7 +248,7 @@ pub(super) fn brushes(
             ui.horizontal(|ui| {
                 let tiles: Vec<_> = row
                     .iter()
-                    .map(|&(brush, icon, [r, g, b])| {
+                    .map(|&brush| {
                         let name = shell.tr(super::texture_key(brush), &[]);
                         let label = ui.painter().layout(
                             name,
@@ -263,13 +256,13 @@ pub(super) fn brushes(
                             ui.visuals().text_color(),
                             width - 8.,
                         );
-                        (brush, icon, Color32::from_rgb(r, g, b), label)
+                        (brush, label)
                     })
                     .collect();
-                let height = tiles.iter().fold(74., |height: f32, (_, _, _, label)| {
+                let height = tiles.iter().fold(74., |height: f32, (_, label)| {
                     height.max(57. + label.size().y)
                 });
-                for (brush, icon, color, label) in tiles {
+                for (brush, label) in tiles {
                     let selected = mode == Some(brush);
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
@@ -303,7 +296,7 @@ pub(super) fn brushes(
                     );
                     let preview =
                         Rect::from_min_size(rect.min + vec2(4., 5.), vec2(width - 8., 42.));
-                    swatch(ui, preview, icon, color);
+                    swatch(ui, preview, brush);
                     painter.galley(
                         pos2(
                             rect.center().x - label.size().x * 0.5,
@@ -325,29 +318,36 @@ pub(super) fn brushes(
     clicked
 }
 
-fn swatch(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
+fn swatch(ui: &egui::Ui, rect: Rect, brush: Disruption) {
     let p = ui.painter();
     p.rect_filled(rect, 4., Color32::from_rgb(35, 40, 36));
     let road = rect.shrink2(vec2(1., 5.));
     p.rect(
         road,
         0.,
-        Color32::from_rgb(61, 65, 64),
+        Color32::from_rgb(37, 41, 43),
         Stroke::new(1_f32, Color32::from_rgb(122, 124, 111)),
         StrokeKind::Inside,
     );
-    let y = road.center().y;
-    let line = Stroke::new(1_f32, Color32::from_rgb(185, 182, 162));
-    for dash in 0..(road.width() / 13.).ceil() as u32 {
-        let x = road.left() + dash as f32 * 13.;
-        p.line_segment([pos2(x, y), pos2((x + 8.).min(road.right()), y)], line);
-    }
-    let mark = Rect::from_center_size(rect.center(), vec2(30., 26.));
-    let ink = Color32::from_rgb(21, 23, 20);
-    p.rect(mark, 4., color, Stroke::new(1_f32, ink), StrokeKind::Inside);
-    icon.image(ui.ctx())
-        .tint(ink)
-        .paint_at(ui, Rect::from_center_size(mark.center(), vec2(20., 20.)));
+    let ctx = ui.ctx();
+    let id = egui::Id::new(("disruption art", brush as u8));
+    let cached = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id));
+    let texture = cached.unwrap_or_else(|| {
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [ca_gpu::DISRUPTION_ART_SIZE; 2],
+            ca_gpu::disruption_art(brush),
+        );
+        let texture = ctx.load_texture(
+            format!("disruption-{brush:?}"),
+            image,
+            egui::TextureOptions::NEAREST,
+        );
+        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    let size = egui::Vec2::splat(road.height() - 2.);
+    egui::Image::new((texture.id(), size))
+        .paint_at(ui, Rect::from_center_size(road.center(), size));
 }
 
 pub(super) fn rule(

@@ -884,15 +884,18 @@ over v1's minimum-one exception when the rounded target is zero.
 
 Scenario edits use the ordered render queue and publish immediately, paused or
 running, without an extra tick. The packed GPU cell keeps the traffic value in
-the low byte and the texture ID in the next byte. Procedural textures distinguish
-all six marks. Screen-space rain particles run while random rain or flood paint
-is active; they do not change cells. Map replacement resets the scenario controls,
-rain switch, and instant-flood percentage.
+the low byte and the texture ID in the next byte. The traffic shader and the
+brush previews share one pixel-art palette and set of images. Flood covers the
+full cell. Potholes retain a small tinted patch. Lane blocks, workers, fallen
+trees, and cones leave the surrounding asphalt visible. Screen-space rain
+particles run while random rain or flood paint is active; they do not change
+cells. Map replacement resets the scenario controls, rain switch, and
+instant-flood percentage.
 
 Focused checks: `cargo test -p ca-core --test disruptions`,
 `cargo test -p ca-app --test scenarios --test map_interaction --test control_panel`,
 `cargo test -p ca-app --bin ca-app disruption_commands`, and
-`cargo test -p ca-gpu --test traffic scenario_`.
+`cargo test -p ca-gpu --test traffic`.
 
 ### Random accidents
 

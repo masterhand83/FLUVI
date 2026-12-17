@@ -663,6 +663,11 @@ impl TrafficDisplay {
             },
             usage: wgpu::BufferUsages::STORAGE,
         });
+        let disruption_art = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("scenario disruption art"),
+            contents: crate::disruption_art::ATLAS.as_flattened(),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let [width, height] = scene.extent();
         let dims = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("traffic view dimensions"),
@@ -681,6 +686,7 @@ impl TrafficDisplay {
                 entry(1, fragment, read),
                 entry(2, fragment, read),
                 entry(3, wgpu::ShaderStages::VERTEX, read),
+                entry(4, wgpu::ShaderStages::FRAGMENT, read),
             ],
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -702,6 +708,10 @@ impl TrafficDisplay {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: heat_lanes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: disruption_art.as_entire_binding(),
                 },
             ],
         });
@@ -736,12 +746,15 @@ impl TrafficDisplay {
                     module: &shader,
                     entry_point: Some("fs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("HEAT_MODE", f64::from(heat))],
+                        constants: &[
+                            ("HEAT_MODE", f64::from(heat)),
+                            ("DISRUPTION_ART_SIZE", crate::DISRUPTION_ART_SIZE as f64),
+                        ],
                         ..Default::default()
                     },
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: None,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
