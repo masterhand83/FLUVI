@@ -245,7 +245,8 @@ impl Icon {
     }
 
     pub fn image(self, ctx: &egui::Context) -> egui::Image<'static> {
-        let cache_id = egui::Id::new("remix-icons");
+        let glow = crate::themes::glow::enabled(ctx);
+        let cache_id = egui::Id::new(("remix-icons", glow));
         let cached = ctx.data_mut(|data| {
             data.get_temp_mut_or_default::<IconTextures>(cache_id)
                 .0
@@ -254,9 +255,13 @@ impl Icon {
         });
         let texture = cached.unwrap_or_else(|| {
             // load_texture also locks the context. Never call it inside data_mut.
+            let mut image = self.rasterize();
+            if glow {
+                crate::themes::glow::soften_icon_edges(&mut image);
+            }
             let texture = ctx.load_texture(
                 format!("remix-{self:?}"),
-                self.rasterize(),
+                image,
                 egui::TextureOptions::LINEAR,
             );
             ctx.data_mut(|data| {

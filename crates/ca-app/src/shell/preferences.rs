@@ -15,6 +15,7 @@ pub struct Preferences {
     pub dark_mode: bool,
     pub reduce_motion: bool,
     pub theme: String,
+    pub synthwave_glow: bool,
     pub ui_font: String,
     pub label_font: String,
     pub export_quality: ExportQuality,
@@ -30,6 +31,7 @@ impl Default for Preferences {
             dark_mode: false,
             reduce_motion: false,
             theme: "default".into(),
+            synthwave_glow: true,
             ui_font: String::new(),
             label_font: String::new(),
             export_quality: ExportQuality::Balance,
@@ -90,6 +92,7 @@ impl Preferences {
             ("sidebar_visible", &mut prefs.sidebar_visible),
             ("cell_detection", &mut prefs.cell_detection),
             ("dark_mode", &mut prefs.dark_mode),
+            ("synthwave_glow", &mut prefs.synthwave_glow),
             ("reduce_motion", &mut prefs.reduce_motion),
         ] {
             if let Some(value) = object.get(key) {
@@ -128,6 +131,7 @@ impl Preferences {
             "dark_mode": self.dark_mode,
             "reduce_motion": self.reduce_motion,
             "theme": self.theme,
+            "synthwave_glow": self.synthwave_glow,
             "ui_font": self.ui_font,
             "label_font": self.label_font,
             "export_quality": self.export_quality.code(),

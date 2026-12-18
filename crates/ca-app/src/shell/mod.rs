@@ -283,6 +283,40 @@ mod tests {
     }
 
     #[test]
+    fn synthwave_glow_is_exclusive_and_saved() {
+        let path = std::env::temp_dir().join(format!("fluvi-glow-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"language":"en","theme":"synthwave-84"}"#).unwrap();
+        let mut shell = Shell::load(Some(path.clone()));
+        let ctx = eframe::egui::Context::default();
+        frame(&mut shell, &ctx, vec![]);
+        let output = frame(&mut shell, &ctx, vec![]);
+        click(
+            &mut shell,
+            &ctx,
+            text_rect(&output, "Advanced settings").unwrap(),
+        );
+        let output = frame(&mut shell, &ctx, vec![]);
+        let glowing_border = |output: &eframe::egui::FullOutput| {
+            output.shapes.iter().any(|s| {
+                matches!(&s.shape,
+                eframe::egui::Shape::Rect(r) if r.blur_width > 0. && !r.stroke.is_empty())
+            })
+        };
+        assert!(glowing_border(&output));
+        click(&mut shell, &ctx, text_rect(&output, "Neon glow").unwrap());
+        assert!(!glowing_border(&frame(&mut shell, &ctx, vec![])));
+        assert!(!Shell::load(Some(path.clone())).preferences().synthwave_glow);
+        let mut prefs = shell.preferences().clone();
+        prefs.synthwave_glow = true;
+        prefs.theme = "synthwave-84-light".into();
+        shell.set_preferences(prefs).unwrap();
+        let output = frame(&mut shell, &ctx, vec![]);
+        assert!(!glowing_border(&output));
+        assert!(text_rect(&output, "Neon glow").is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn reduce_motion_defaults_off_for_old_and_invalid_preferences() {
         let path = std::env::temp_dir().join(format!(
             "fluvi-reduce-motion-load-{}.json",

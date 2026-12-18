@@ -152,9 +152,16 @@ pub(super) fn show(
         .map(|(i, &p)| position(i, p))
         .collect();
     if path.len() > 1 {
-        painter
-            .with_clip_rect(plot)
-            .add(egui::Shape::line(path, egui::Stroke::new(1_f32, colour)));
+        let series = painter.with_clip_rect(plot);
+        if crate::themes::glow::enabled(ui.ctx()) {
+            for (width, opacity) in [(6_f32, 0.09), (3., 0.22)] {
+                series.add(egui::Shape::line(
+                    path.clone(),
+                    egui::Stroke::new(width, colour.gamma_multiply(opacity)),
+                ));
+            }
+        }
+        series.add(egui::Shape::line(path, egui::Stroke::new(1_f32, colour)));
     }
     let hovered = response.hover_pos().map(|pointer| {
         (((pointer.x - plot.left()) / plot.width()).clamp(0., 1.)

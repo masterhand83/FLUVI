@@ -212,7 +212,13 @@ impl Shell {
             .iter()
             .find(|theme| theme.id == self.preferences().theme)
             .unwrap_or(&self.themes[0]);
-        ctx.set_visuals(theme.visuals(self.preferences().dark_mode));
+        let visuals = theme.visuals(self.preferences().dark_mode);
+        crate::themes::glow::configure(
+            ctx,
+            &visuals,
+            theme.id == crate::themes::glow::THEME && self.preferences().synthwave_glow,
+        );
+        ctx.set_visuals(visuals);
         let animation_time = if self.preferences().reduce_motion {
             0.0
         } else {
@@ -314,6 +320,12 @@ impl Shell {
                                         );
                                     });
                                 self.theme_ui(ui, &mut prefs);
+                                if prefs.theme == crate::themes::glow::THEME {
+                                    ui.checkbox(
+                                        &mut prefs.synthwave_glow,
+                                        self.tr("theme.glow", &[]),
+                                    );
+                                }
                                 ui.add_enabled_ui(prefs.theme == "default", |ui| {
                                     icons::checkbox(
                                         ui,

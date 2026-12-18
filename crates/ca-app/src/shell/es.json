@@ -538,6 +538,7 @@
   "sidebar.heading.metrics": "Métricas de la Simulación",
   "sidebar.heading.customization": "Personalización",
   "theme.label": "Tema",
+  "theme.glow": "Resplandor de neón",
   "theme.description": "Cambia solo la interfaz, no la simulación. El modo oscuro se aplica a Default.",
   "theme.import": "Importar tema (JSON)",
   "theme.export": "Guardar tema como (JSON)",

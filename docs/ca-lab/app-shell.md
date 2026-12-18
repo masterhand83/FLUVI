@@ -79,6 +79,8 @@ of the theme and does not change system or toolkit scroll physics.
 
 Advanced settings → App settings → Theme selects Default, Monokai, Gruvbox,
 Retro, Nord, Dracula, Rosé Pine, Synthwave '84, Paper, or Obsidian.
+Only Synthwave '84 shows **Neon glow** in **Advanced settings → App settings**.
+It is on by default. The app saves the switch separately from the theme file.
 Each palette has light and dark choices in the list (Paper starts light and
 has a Paper Dark entry; Default uses its light/dark switch).
 Selection saves immediately and applies before frame widgets.

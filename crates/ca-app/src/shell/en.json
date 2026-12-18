@@ -538,6 +538,7 @@
   "sidebar.heading.metrics": "Simulation Metrics",
   "sidebar.heading.customization": "Customization",
   "theme.label": "Theme",
+  "theme.glow": "Neon glow",
   "theme.description": "Changes the UI only, not the simulation. Dark mode applies to Default.",
   "theme.import": "Import theme (JSON)",
   "theme.export": "Save theme as (JSON)",
