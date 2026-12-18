@@ -80,25 +80,27 @@ impl Inspector {
             .corner_radius(7);
         let inner_width = (width - frame.total_margin().sum().x).max(1.);
         let height = (map.bottom() - button.rect.bottom() - GAP - EDGE).max(1.);
-        let panel = egui::Popup::from_response(&button)
-            .open_bool(&mut self.open)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .align(egui::RectAlign::BOTTOM_END)
-            .align_alternatives(&[])
-            .gap(GAP)
-            .width(width)
-            .frame(frame)
-            .show(|ui| {
-                ui.set_width(inner_width);
-                // A popup area starts with its previous size. Give the scroll
-                // area room to grow when the technical details are opened.
-                ui.set_max_height((height - frame.total_margin().sum().y).max(1.));
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        contents(ui, shell, &title, &self.time, readings, &mut self.technical);
-                    });
-            });
+        let panel = ca_app::animation::instant(ctx, || {
+            egui::Popup::from_response(&button)
+                .open_bool(&mut self.open)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::BOTTOM_END)
+                .align_alternatives(&[])
+                .gap(GAP)
+                .width(width)
+                .frame(frame)
+                .show(|ui| {
+                    ui.set_width(inner_width);
+                    // A popup area starts with its previous size. Give the scroll
+                    // area room to grow when the technical details are opened.
+                    ui.set_max_height((height - frame.total_margin().sum().y).max(1.));
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            contents(ui, shell, &title, &self.time, readings, &mut self.technical);
+                        });
+                })
+        });
         if !self.open {
             if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
                 button.request_focus();

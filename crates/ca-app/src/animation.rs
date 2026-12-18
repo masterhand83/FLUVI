@@ -1,6 +1,6 @@
 /// Use instant transitions for widgets that read animation timing from the egui
 /// context and do not expose a per-widget setting for it.
-pub(crate) fn instant<R>(ctx: &egui::Context, show: impl FnOnce() -> R) -> R {
+pub fn instant<R>(ctx: &egui::Context, show: impl FnOnce() -> R) -> R {
     let style = ctx.style();
     ctx.style_mut(|style| style.animation_time = 0.);
     let result = show();

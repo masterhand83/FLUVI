@@ -1,6 +1,7 @@
 //! Shared application services for native FLUVI features.
 pub mod analyzer;
-mod animation;
+#[doc(hidden)]
+pub mod animation;
 pub mod background;
 mod bezier;
 pub mod building_images;
