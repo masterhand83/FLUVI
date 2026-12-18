@@ -416,30 +416,32 @@ impl ConnectionDraft {
                     self.destination
                 };
                 let mut selected = current.map(|c| c.street);
-                egui::ComboBox::from_id_salt(("connection-street", source))
-                    .selected_text(
-                        selected
-                            .map(|i| document.layout()[i].name.clone())
-                            .unwrap_or_else(|| {
-                                shell.tr(
-                                    if source {
-                                        "connectionDraft.source"
-                                    } else {
-                                        "connectionDraft.destination"
-                                    },
-                                    &[],
-                                )
-                            }),
-                    )
-                    .show_ui(ui, |ui| {
-                        for index in crate::streets::sorted_streets(document) {
-                            ui.selectable_value(
-                                &mut selected,
-                                Some(index),
-                                &document.layout()[index].name,
-                            );
-                        }
-                    });
+                crate::animation::instant(&ui.ctx().clone(), || {
+                    egui::ComboBox::from_id_salt(("connection-street", source))
+                        .selected_text(
+                            selected
+                                .map(|i| document.layout()[i].name.clone())
+                                .unwrap_or_else(|| {
+                                    shell.tr(
+                                        if source {
+                                            "connectionDraft.source"
+                                        } else {
+                                            "connectionDraft.destination"
+                                        },
+                                        &[],
+                                    )
+                                }),
+                        )
+                        .show_ui(ui, |ui| {
+                            for index in crate::streets::sorted_streets(document) {
+                                ui.selectable_value(
+                                    &mut selected,
+                                    Some(index),
+                                    &document.layout()[index].name,
+                                );
+                            }
+                        });
+                });
                 if selected != current.map(|c| c.street) {
                     let street = selected.expect("selected street");
                     let cell = CellRef {
