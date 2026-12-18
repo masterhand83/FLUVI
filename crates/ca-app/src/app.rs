@@ -1695,7 +1695,9 @@ impl eframe::App for App {
             );
             self.metrics
                 .paint(ui.painter(), map.view, map.rect, self.map_shift);
-            self.scenarios.paint_rain(ui.painter(), map.rect);
+            if !self.shell.preferences().reduce_motion {
+                self.scenarios.paint_rain(ui.painter(), map.rect);
+            }
             let session = self.session.as_ref().expect("session");
             self.labels
                 .sync(session.document(), session.revision(), self.map_shift);

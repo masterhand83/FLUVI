@@ -178,7 +178,7 @@ impl Shell {
         }
     }
 
-    /// Apply saved visuals before the first widget of a frame.
+    /// Apply saved styling before the first widget of a frame.
     pub fn apply_theme(&self, ctx: &egui::Context) {
         self.fonts.apply(ctx);
         let theme = self
@@ -187,6 +187,14 @@ impl Shell {
             .find(|theme| theme.id == self.preferences().theme)
             .unwrap_or(&self.themes[0]);
         ctx.set_visuals(theme.visuals(self.preferences().dark_mode));
+        let animation_time = if self.preferences().reduce_motion {
+            0.0
+        } else {
+            0.1
+        };
+        if ctx.style().animation_time != animation_time {
+            ctx.style_mut(|style| style.animation_time = animation_time);
+        }
     }
 
     pub fn overlays(&mut self, ctx: &egui::Context) {
@@ -243,9 +251,15 @@ impl Shell {
             let mut close = false;
             let modal = egui::Modal::new("advanced-settings".into()).show(ctx, |ui| {
                 ui.set_width(420.);
+                let screen_height = ctx.content_rect().height();
+                if self.preferences().reduce_motion {
+                    // The modal starts layout with its previous size. Let the scroll area
+                    // use the full height limit so a section can open in one frame.
+                    ui.set_max_height(screen_height);
+                }
                 ui.heading(self.tr("graphics.advanced", &[]));
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 140.).max(100.))
+                    .max_height((screen_height - 140.).max(100.))
                     .show(ui, |ui| {
                         egui::CollapsingHeader::new(self.tr("settings.app", &[]))
                             .default_open(true)
@@ -276,6 +290,10 @@ impl Shell {
                                         self.tr("settings.darkMode.dark", &[]),
                                     );
                                 });
+                                ui.checkbox(
+                                    &mut prefs.reduce_motion,
+                                    self.tr("settings.reduceMotion", &[]),
+                                );
                                 ui.separator();
                                 self.font_ui(ui, &mut prefs);
                             });
@@ -312,7 +330,10 @@ impl Shell {
                 close = ui.button(self.tr("common.close", &[])).clicked();
             });
             if prefs != *self.preferences() {
-                let _ = self.set_preferences(prefs);
+                let motion_changed = prefs.reduce_motion != self.preferences().reduce_motion;
+                if self.set_preferences(prefs).is_ok() && motion_changed {
+                    ctx.request_repaint();
+                }
             }
             if close || modal.should_close() {
                 self.advanced_settings = false;

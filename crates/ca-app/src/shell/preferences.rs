@@ -13,6 +13,7 @@ pub struct Preferences {
     pub panels_open: [bool; 7],
     pub cell_detection: bool,
     pub dark_mode: bool,
+    pub reduce_motion: bool,
     pub theme: String,
     pub ui_font: String,
     pub label_font: String,
@@ -27,6 +28,7 @@ impl Default for Preferences {
             panels_open: [false, true, false, false, false, false, false],
             cell_detection: false,
             dark_mode: false,
+            reduce_motion: false,
             theme: "default".into(),
             ui_font: String::new(),
             label_font: String::new(),
@@ -88,6 +90,7 @@ impl Preferences {
             ("sidebar_visible", &mut prefs.sidebar_visible),
             ("cell_detection", &mut prefs.cell_detection),
             ("dark_mode", &mut prefs.dark_mode),
+            ("reduce_motion", &mut prefs.reduce_motion),
         ] {
             if let Some(value) = object.get(key) {
                 if let Some(value) = value.as_bool() {
@@ -123,6 +126,7 @@ impl Preferences {
             "panels_open": self.panels_open,
             "cell_detection": self.cell_detection,
             "dark_mode": self.dark_mode,
+            "reduce_motion": self.reduce_motion,
             "theme": self.theme,
             "ui_font": self.ui_font,
             "label_font": self.label_font,

@@ -336,7 +336,10 @@ impl Editor {
                     }
                 }
                 if self.job.is_some() || self.upload.is_some() {
-                    ui.spinner();
+                    ui.label(shell.tr("reference.loading", &[]));
+                    if !shell.preferences().reduce_motion {
+                        ui.spinner();
+                    }
                 }
                 if self.unavailable {
                     ui.label(shell.tr("reference.unavailable", &[]));

@@ -282,6 +282,86 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    #[test]
+    fn reduce_motion_defaults_off_for_old_and_invalid_preferences() {
+        let path = std::env::temp_dir().join(format!(
+            "fluvi-reduce-motion-load-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, r#"{"dark_mode":true}"#).unwrap();
+        let shell = Shell::load(Some(path.clone()));
+        assert!(!shell.preferences().reduce_motion);
+        assert!(shell.preferences().dark_mode);
+        assert!(shell.notices().next().is_none());
+
+        std::fs::write(&path, r#"{"dark_mode":true,"reduce_motion":"true"}"#).unwrap();
+        let shell = Shell::load(Some(path.clone()));
+        assert!(!shell.preferences().reduce_motion);
+        assert!(shell.preferences().dark_mode);
+        let notice = shell.notices().next().unwrap();
+        assert!(matches!(notice.severity, Severity::Warning));
+        assert_eq!(notice.message, shell.tr("shell.preferencesWarning", &[]));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn advanced_settings_saves_reduce_motion_and_applies_it_on_the_next_frame() {
+        let path = std::env::temp_dir().join(format!(
+            "fluvi-reduce-motion-ui-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, r#"{"language":"en","theme":"nord"}"#).unwrap();
+        let mut shell = Shell::load(Some(path.clone()));
+        let ctx = eframe::egui::Context::default();
+        frame(&mut shell, &ctx, vec![]);
+        let output = frame(&mut shell, &ctx, vec![]);
+        assert_eq!(ctx.style().animation_time, 0.1);
+        click(
+            &mut shell,
+            &ctx,
+            text_rect(&output, "Advanced settings").unwrap(),
+        );
+
+        for (enabled, animation_time) in [(true, 0.0), (false, 0.1)] {
+            let output = frame(&mut shell, &ctx, vec![]);
+            click(
+                &mut shell,
+                &ctx,
+                text_rect(&output, "Reduce motion").unwrap(),
+            );
+            assert_eq!(shell.preferences().reduce_motion, enabled);
+            frame(&mut shell, &ctx, vec![]);
+            assert_eq!(ctx.style().animation_time, animation_time);
+
+            if enabled {
+                let height = |output| {
+                    text_rect(output, "Close").unwrap().center().y
+                        - text_rect(output, "Graphics").unwrap().center().y
+                };
+                let output = (0..12)
+                    .map(|_| frame(&mut shell, &ctx, vec![]))
+                    .last()
+                    .unwrap();
+                click(&mut shell, &ctx, text_rect(&output, "Graphics").unwrap());
+                let closed = frame(&mut shell, &ctx, vec![]);
+                click(&mut shell, &ctx, text_rect(&closed, "Graphics").unwrap());
+                let reopened = frame(&mut shell, &ctx, vec![]);
+                assert!(height(&closed) < height(&reopened));
+                assert_eq!(height(&reopened), height(&output));
+            }
+
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["reduce_motion"], enabled);
+            let mut restarted = Shell::load(Some(path.clone()));
+            let new_ctx = eframe::egui::Context::default();
+            frame(&mut restarted, &new_ctx, vec![]);
+            assert_eq!(restarted.preferences().reduce_motion, enabled);
+            assert_eq!(new_ctx.style().animation_time, animation_time);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     fn frame(
         shell: &mut Shell,
         ctx: &eframe::egui::Context,

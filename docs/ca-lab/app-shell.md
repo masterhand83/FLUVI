@@ -37,11 +37,12 @@ The JSON file is `fluvi/preferences.json` below:
 
 Fields are `language` (`es` or `en`), `sidebar_visible`, `panels_open`
 (seven booleans in saved order: About, Tools, Map Constructor, Street Settings,
-Scenarios, Metrics, Customization), `cell_detection`, `dark_mode`, `theme`,
+Scenarios, Metrics, Customization), `cell_detection`, `dark_mode`, `reduce_motion`, `theme`,
 `ui_font`, `label_font`, and
 `export_quality` (`performance`, `balance`, `quality`, or `ultraquality`).
 Defaults are Spanish, visible sidebar, only Tools open, cell detection off,
-light mode, bundled fonts, and Balance export quality. Missing values use defaults. Invalid fields use defaults
+light mode, Reduce motion off, bundled fonts, and Balance export quality.
+Missing values use defaults. Invalid fields use defaults
 independently and produce a warning. Invalid JSON uses all defaults and warns.
 A missing file is a normal first start. Saves write a neighboring temporary
 file before replacing the old file.
@@ -65,6 +66,14 @@ Advanced contains the profiler switch; F12 operates the same switch.
 Advanced settings opens a modal with a Graphics section. Export quality saves
 immediately and controls metric PNG resolution/sampling and the separate heatmap
 preview. It does not change the main simulation map.
+
+Use **Advanced settings → App settings → Reduce motion** to turn off standard
+widget transitions, such as the change in height when a section opens or closes.
+The app saves the setting and applies it on the next frame. It also hides rain
+streaks and the reference-image loading spinner. The **Loading image…** message,
+progress indicators for other tasks, rain settings, painted floods, camera
+controls, and traffic simulation remain available. The setting is independent
+of the theme and does not change system or toolkit scroll physics.
 
 ## UI themes
 
