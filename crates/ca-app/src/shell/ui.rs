@@ -1,8 +1,32 @@
 use super::help::{HelpDialog, HelpPage};
-use super::{Language, Shell};
+use super::{Language, Notice, Shell};
 use crate::icons::{self, Icon};
 use eframe::egui;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const NOTICE_LIFETIME: Duration = Duration::from_secs(8);
+const NOTICE_FADE_IN: Duration = Duration::from_millis(160);
+const NOTICE_FADE_OUT: Duration = Duration::from_millis(120);
+
+fn notice_opacity(age: Duration, reduce_motion: bool, ctx: &egui::Context) -> f32 {
+    let remaining = NOTICE_LIFETIME.saturating_sub(age);
+    if reduce_motion {
+        ctx.request_repaint_after(remaining);
+        return 1.0;
+    }
+    if age < NOTICE_FADE_IN {
+        ctx.request_repaint();
+        return crate::animation::ease_out(age.as_secs_f32() / NOTICE_FADE_IN.as_secs_f32());
+    }
+    if remaining <= NOTICE_FADE_OUT {
+        ctx.request_repaint();
+        let elapsed = NOTICE_FADE_OUT - remaining;
+        return 1.0
+            - crate::animation::ease_out(elapsed.as_secs_f32() / NOTICE_FADE_OUT.as_secs_f32());
+    }
+    ctx.request_repaint_after(remaining - NOTICE_FADE_OUT);
+    1.0
+}
 
 impl Shell {
     pub fn sidebar_toggle(&mut self, ui: &mut egui::Ui) {
@@ -200,32 +224,38 @@ impl Shell {
     }
 
     pub fn overlays(&mut self, ctx: &egui::Context) {
-        self.notices
-            .retain(|notice| notice.created.elapsed() < Duration::from_secs(8));
+        let now = Instant::now();
+        let age = |notice: &Notice| now.saturating_duration_since(notice.created);
+        let reduce_motion = self.preferences().reduce_motion;
+        self.notices.retain(|notice| age(notice) < NOTICE_LIFETIME);
         if !self.notices.is_empty() {
             egui::Area::new("shell-toasts".into())
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
                 .order(egui::Order::Foreground)
+                .fade_in(false)
                 .show(ctx, |ui| {
                     ui.set_max_width(350.0);
                     let mut dismiss = None;
                     for (index, notice) in self.notices().enumerate() {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(self.tr(notice.severity.title_key(), &[]));
-                                if ui.small_button("×").clicked() {
-                                    dismiss = Some(index);
-                                }
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(notice_opacity(age(notice), reduce_motion, ctx));
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.strong(self.tr(notice.severity.title_key(), &[]));
+                                    if ui.small_button("×").clicked() {
+                                        dismiss = Some(index);
+                                    }
+                                });
+                                // egui labels treat content as plain text, not HTML or Markdown.
+                                ui.label(&notice.message);
                             });
-                            // egui labels treat content as plain text, not HTML or Markdown.
-                            ui.label(&notice.message);
                         });
                     }
                     if let Some(index) = dismiss {
                         self.notices.remove(index);
+                        ctx.request_repaint();
                     }
                 });
-            ctx.request_repaint_after(Duration::from_millis(250));
         }
         if let Some(confirmation) = self.confirmation() {
             let mut answer = None;
@@ -341,7 +371,7 @@ impl Shell {
                 self.advanced_settings = false;
             }
         } else if let Some(mut help) = self.help.take()
-            && !help.show(ctx, self.translator())
+            && !help.show(ctx, self.translator(), reduce_motion)
         {
             self.help = Some(help);
         }

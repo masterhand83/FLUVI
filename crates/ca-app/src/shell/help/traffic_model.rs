@@ -5,24 +5,63 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
+const PREVIEW_SECONDS: f64 = 0.240;
+
+enum Preview {
+    Static,
+    Moving { started: f64 },
+}
+
 pub(super) struct Explorer {
     cells: [bool; 3],
+    preview: Option<Preview>,
 }
 
 impl Default for Explorer {
     fn default() -> Self {
         Self {
             cells: [true, true, false],
+            preview: None,
         }
     }
 }
 
-fn result([left, center, right]: [bool; 3]) -> (bool, &'static str) {
+enum Outcome {
+    Wait,
+    Leave,
+    Enter,
+    Clear,
+}
+
+impl Outcome {
+    fn occupied(&self) -> bool {
+        matches!(self, Self::Wait | Self::Enter)
+    }
+
+    fn explanation(&self) -> &'static str {
+        match self {
+            Self::Wait => "rule.wait",
+            Self::Leave => "rule.leave",
+            Self::Enter => "rule.enter",
+            Self::Clear => "rule.clear",
+        }
+    }
+
+    fn movement(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Leave => Some((1, 2)),
+            Self::Enter => Some((0, 1)),
+            Self::Wait | Self::Clear => None,
+        }
+    }
+}
+
+fn result([left, center, right]: [bool; 3]) -> Outcome {
     match (left, center, right) {
-        (_, true, true) => (true, "rule.wait"),
-        (_, true, false) => (false, "rule.leave"),
-        (true, false, _) => (true, "rule.enter"),
-        (false, false, _) => (false, "rule.clear"),
+        (_, true, true) => Outcome::Wait,
+        (_, true, false) => Outcome::Leave,
+        (true, false, _) => Outcome::Enter,
+        (false, false, _) => Outcome::Clear,
     }
 }
 
@@ -39,7 +78,11 @@ fn mint(ui: &Ui) -> Color32 {
 }
 
 impl Explorer {
-    pub(super) fn show(&mut self, ui: &mut Ui, translator: &Translator) {
+    pub(super) fn clear_preview(&mut self) {
+        self.preview = None;
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, translator: &Translator, reduce_motion: bool) {
         let tr = |key| translator.tr(key, &[]);
         let accent = ui.visuals().hyperlink_color;
         ui.spacing_mut().item_spacing.y = 6.;
@@ -92,11 +135,32 @@ impl Explorer {
                     });
                 });
                 ui.label(RichText::new(tr("rule.hint")).size(12.));
+                let preview = ui.button(tr("rule.preview"));
+                if preview.clicked() {
+                    self.preview = Some(
+                        if !reduce_motion
+                            && preview.clicked_by(egui::PointerButton::Primary)
+                            && result(self.cells).movement().is_some()
+                        {
+                            let now = ui.input(|input| input.time);
+                            match self.preview {
+                                Some(Preview::Moving { started })
+                                    if now - started < PREVIEW_SECONDS =>
+                                {
+                                    Preview::Moving { started }
+                                }
+                                _ => Preview::Moving { started: now },
+                            }
+                        } else {
+                            Preview::Static
+                        },
+                    );
+                }
                 ui.add_space(2.);
-                self.diagram(ui, translator);
+                self.diagram(ui, translator, reduce_motion);
                 ui.add_space(2.);
-                let (occupied, why) = result(self.cells);
-                let state = tr(if occupied {
+                let outcome = result(self.cells);
+                let state = tr(if outcome.occupied() {
                     "rule.occupied"
                 } else {
                     "rule.empty"
@@ -110,7 +174,7 @@ impl Explorer {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.;
                             ui.label(title(ui, format!("{state}."), 14.).color(mint(ui)));
-                            ui.label(RichText::new(tr(why)).size(14.));
+                            ui.label(RichText::new(tr(outcome.explanation())).size(14.));
                         });
                     });
                 let rect = feedback.response.rect;
@@ -131,20 +195,22 @@ impl Explorer {
         });
     }
 
-    fn diagram(&mut self, ui: &mut Ui, translator: &Translator) {
+    fn diagram(&mut self, ui: &mut Ui, translator: &Translator, reduce_motion: bool) {
         let width = ui.available_width();
         let scale = (width / 373.).min(1.1);
-        let (area, _) = ui.allocate_exact_size(vec2(width, 24. + 50. * scale), Sense::hover());
+        let (area, _) = ui.allocate_exact_size(vec2(width, 24. + 67. * scale), Sense::hover());
         let x = area.center().x - 186.5 * scale;
-        for (i, key) in ["rule.left", "rule.center", "rule.right", "rule.next"]
-            .into_iter()
-            .enumerate()
-        {
-            let offset = [0., 86., 172., 301.][i];
-            let rect = Rect::from_min_size(
+        let tiles = [0., 86., 172., 301.].map(|offset| {
+            Rect::from_min_size(
                 pos2(x + offset * scale, area.top() + 21.),
                 vec2(72., 50.) * scale,
-            );
+            )
+        });
+        for (i, (key, rect)) in ["rule.left", "rule.center", "rule.right", "rule.next"]
+            .into_iter()
+            .zip(tiles)
+            .enumerate()
+        {
             let label = translator.tr(key, &[]);
             ui.painter().text(
                 pos2(rect.center().x, area.top()),
@@ -158,6 +224,7 @@ impl Explorer {
                 let response = ui.interact(rect, ui.id().with(("rule-cell", i)), Sense::click());
                 if response.clicked() {
                     *cell = !*cell;
+                    self.preview = None;
                 }
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(egui::WidgetType::Button, true, *cell, &label)
@@ -171,9 +238,48 @@ impl Explorer {
                     pos2(rect.left() - 28. * scale, rect.center().y),
                     19. * scale,
                 );
-                result(self.cells).0
+                result(self.cells).occupied()
             };
             tile(ui, rect, i, occupied, hovered);
+        }
+        if let Some(preview) = &self.preview {
+            self.paint_preview(ui, &tiles, scale, preview, reduce_motion);
+        }
+    }
+
+    fn paint_preview(
+        &self,
+        ui: &Ui,
+        tiles: &[Rect; 4],
+        scale: f32,
+        preview: &Preview,
+        reduce_motion: bool,
+    ) {
+        let outline = |index: usize| {
+            ui.painter().rect_stroke(
+                tiles[index].shrink(3. * scale),
+                2,
+                Stroke::new(2. * scale, mint(ui)),
+                StrokeKind::Inside,
+            );
+        };
+        let Some((from, to)) = result(self.cells).movement() else {
+            outline(1);
+            return;
+        };
+        outline(from);
+        outline(to);
+        if let Preview::Moving { started } = preview
+            && !reduce_motion
+        {
+            let elapsed = ui.input(|input| input.time) - started;
+            if elapsed < PREVIEW_SECONDS {
+                ui.ctx().request_repaint();
+            }
+            let progress = crate::animation::ease_out((elapsed / PREVIEW_SECONDS) as f32);
+            let x = egui::lerp(tiles[from].center().x..=tiles[to].center().x, progress);
+            let y = tiles[from].bottom() + 9. * scale;
+            car(ui, pos2(x, y), 24. * scale);
         }
     }
 
@@ -192,7 +298,7 @@ impl Explorer {
         for index in 0..8 {
             let n = 7 - index;
             let cells = [n & 4 != 0, n & 2 != 0, n & 1 != 0];
-            let next = result(cells).0;
+            let next = result(cells).occupied();
             let pos = area.min
                 + vec2(
                     (index % columns) as f32 * pitch,
@@ -202,6 +308,8 @@ impl Explorer {
             let response = ui.interact(rect, ui.id().with(("rule-case", n)), Sense::click());
             if response.clicked() {
                 self.cells = cells;
+                self.clear_preview();
+                ui.ctx().request_repaint();
             }
             let selected = cells == self.cells;
             response.widget_info(|| {
@@ -280,9 +388,14 @@ fn tile(ui: &Ui, rect: Rect, index: usize, occupied: bool, hovered: bool) {
         );
         return;
     }
+    car(ui, center, w);
+}
+
+fn car(ui: &Ui, center: egui::Pos2, w: f32) {
+    let p = ui.painter();
     let body = Rect::from_center_size(center, vec2(w, w * 0.45));
     p.rect_filled(body, w * 0.13, mint(ui));
-    let glass = if v.dark_mode {
+    let glass = if ui.visuals().dark_mode {
         Color32::from_rgb(22, 65, 83)
     } else {
         Color32::WHITE
@@ -326,7 +439,7 @@ mod tests {
     fn all_neighborhoods_encode_rule_184() {
         let mut rule = 0_u8;
         for n in 0..8 {
-            let (occupied, _) = result([n & 4 != 0, n & 2 != 0, n & 1 != 0]);
+            let occupied = result([n & 4 != 0, n & 2 != 0, n & 1 != 0]).occupied();
             rule |= u8::from(occupied) << n;
         }
         assert_eq!(rule, 184);

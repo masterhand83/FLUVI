@@ -179,7 +179,12 @@ impl HelpDialog {
     }
 
     /// Returns true when the user dismisses the modal.
-    pub(super) fn show(&mut self, ctx: &egui::Context, translator: &Translator) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        translator: &Translator,
+        reduce_motion: bool,
+    ) -> bool {
         let catalog = catalog(translator.language());
         let (icon, title, topics) = match self.page {
             HelpPage::Information => (Icon::About, "aboutModal.title", &catalog.information),
@@ -222,7 +227,7 @@ impl HelpDialog {
                                 }
                             });
                         });
-                    ui.vertical(|ui| self.article(ui, topics, height, translator));
+                    ui.vertical(|ui| self.article(ui, topics, height, translator, reduce_motion));
                 });
             } else {
                 egui::ComboBox::from_id_salt("help-topics")
@@ -233,7 +238,7 @@ impl HelpDialog {
                             ui.selectable_value(&mut self.topic, index, &topic.title);
                         }
                     });
-                self.article(ui, topics, height - 28.0, translator);
+                self.article(ui, topics, height - 28.0, translator, reduce_motion);
             }
 
             ui.separator();
@@ -254,7 +259,11 @@ impl HelpDialog {
         topics: &[Topic],
         height: f32,
         translator: &Translator,
+        reduce_motion: bool,
     ) {
+        if self.topic != 1 {
+            self.model.clear_preview();
+        }
         let topic = &topics[self.topic];
         egui::ScrollArea::vertical()
             .id_salt(("help-article", self.page, self.topic))
@@ -267,7 +276,7 @@ impl HelpDialog {
                     return;
                 }
                 if self.page == HelpPage::Information && self.topic == 1 {
-                    self.model.show(ui, translator);
+                    self.model.show(ui, translator, reduce_motion);
                     return;
                 }
                 if self.page == HelpPage::Information && self.topic == 2 {
@@ -313,9 +322,19 @@ mod tests {
 
     #[test]
     fn traffic_topic_shows_the_initial_result_and_pattern_picker_in_both_languages() {
-        for (language, result, patterns) in [
-            (Language::English, "Empty.", "All eight patterns"),
-            (Language::Spanish, "Vacía.", "Los ocho patrones"),
+        for (language, result, patterns, preview) in [
+            (
+                Language::English,
+                "Empty.",
+                "All eight patterns",
+                "Preview one step",
+            ),
+            (
+                Language::Spanish,
+                "Vacía.",
+                "Los ocho patrones",
+                "Previsualizar un paso",
+            ),
         ] {
             let mut dialog = HelpDialog::new(HelpPage::Information);
             dialog.topic = 1;
@@ -324,10 +343,10 @@ mod tests {
             let output = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.set_width(570.);
-                    dialog.article(ui, &catalog(language).information, 475., &translator);
+                    dialog.article(ui, &catalog(language).information, 475., &translator, false);
                 });
             });
-            for expected in [result, patterns] {
+            for expected in [result, patterns, preview] {
                 assert!(
                     output.shapes.iter().any(|shape| matches!(
                         &shape.shape, egui::Shape::Text(text) if text.galley.text() == expected

@@ -498,6 +498,7 @@
   "rule.intro": "La regla 184 divide un carril en celdas. Cada auto avanza **una celda a la derecha** si está libre. Todos comprueban el espacio antes de moverse.",
   "rule.build": "Crea un patrón de tráfico",
   "rule.reset": "Restablecer",
+  "rule.preview": "Previsualizar un paso",
   "rule.hint": "Selecciona una celda para añadir o quitar un auto.",
   "rule.left": "Izquierda",
   "rule.center": "Centro",

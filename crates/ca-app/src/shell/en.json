@@ -498,6 +498,7 @@
   "rule.intro": "Rule 184 divides a lane into cells. A car moves **one cell to the right** if that cell is empty. All cars check before any car moves.",
   "rule.build": "Build a traffic pattern",
   "rule.reset": "Reset",
+  "rule.preview": "Preview one step",
   "rule.hint": "Select a cell to add or remove a car.",
   "rule.left": "Left",
   "rule.center": "Center",

@@ -8,6 +8,26 @@ pub fn instant<R>(ctx: &egui::Context, show: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Evaluate cubic-bezier(0.23, 1, 0.32, 1) at the given fraction of elapsed time.
+pub(crate) fn ease_out(elapsed: f32) -> f32 {
+    let elapsed = elapsed.clamp(0.0, 1.0);
+    if elapsed == 0.0 || elapsed == 1.0 {
+        return elapsed;
+    }
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..16 {
+        let t = (low + high) / 2.0;
+        let rest = 1.0 - t;
+        let x = 3.0 * rest * t * (rest * 0.23 + t * 0.32) + t * t * t;
+        if x < elapsed {
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    1.0 - (1.0_f32 - (low + high) / 2.0).powi(3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::instant;
