@@ -289,7 +289,10 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, enabled: bool) ->
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
     });
     let show = |ui: &mut egui::Ui| crate::tooltip::title(ui, label);
-    response.on_hover_ui(show).on_disabled_hover_ui(show)
+    let ctx = response.ctx.clone();
+    crate::animation::instant(&ctx, || {
+        response.on_hover_ui(show).on_disabled_hover_ui(show)
+    })
 }
 
 pub fn section_button(ui: &mut egui::Ui, icon: Icon, open: bool, text: String) -> egui::Response {
@@ -368,4 +371,58 @@ pub fn checkbox(ui: &mut egui::Ui, icon: Icon, value: &mut bool, text: String) -
         ui.checkbox(value, text)
     })
     .inner
+}
+
+#[test]
+fn toolbar_hover_cards_are_opaque_on_the_first_visible_frame() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.visuals.override_text_color = Some(egui::Color32::WHITE));
+    let render = |time, pointer_move: Option<egui::Pos2>| {
+        let mut centers = [egui::Pos2::ZERO; 2];
+        let output = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320., 240.),
+                )),
+                events: pointer_move
+                    .into_iter()
+                    .map(egui::Event::PointerMoved)
+                    .collect(),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let play = icon_button(ui, Icon::Play, "Play", true);
+                        let step = icon_button(ui, Icon::Step, "Step", false);
+                        centers = [play.rect.center(), step.rect.center()];
+                    });
+                });
+            },
+        );
+        (centers, output)
+    };
+    let text_alpha = |label, output: egui::FullOutput| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.fallback_color.gamma_multiply(text.opacity_factor).a())
+            }
+            _ => None,
+        })
+    };
+
+    let ([play, step], _) = render(0., None);
+    assert_eq!(text_alpha("Play", render(0.10, Some(play)).1), None);
+    assert_eq!(text_alpha("Play", render(0.59, None).1), None);
+
+    // The tooltip can use its first pass to measure the area without painting it.
+    let first_play = [0.61, 0.626, 0.642]
+        .into_iter()
+        .find_map(|time| text_alpha("Play", render(time, None).1));
+    let first_step = [(0.66, Some(step)), (0.676, None), (0.692, None)]
+        .into_iter()
+        .find_map(|(time, event)| text_alpha("Step", render(time, event).1));
+    assert_eq!([first_play, first_step], [Some(255), Some(255)]);
 }
