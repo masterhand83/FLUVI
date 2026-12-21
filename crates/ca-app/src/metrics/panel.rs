@@ -319,7 +319,7 @@ fn metric_card(
     let (name, title, help, icon) = metric.labels();
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let visuals = ui.visuals();
-    let color = metric.colour(visuals.dark_mode);
+    let hue = metric.colour(visuals.dark_mode);
     let base = visuals.faint_bg_color;
     let hovered = response.hovered() || response.has_focus();
     let fill = if selected {
@@ -329,11 +329,14 @@ fn metric_card(
     } else {
         base
     };
+    let color = crate::contrast::against(hue, &[fill], crate::contrast::TEXT);
     let edge = if selected || hovered {
-        color
+        hue
     } else {
         visuals.widgets.noninteractive.bg_stroke.color
     };
+    let edge =
+        crate::contrast::against(edge, &[fill, visuals.window_fill], crate::contrast::GRAPHIC);
     let value = latest.map_or_else(|| "—".into(), |point| metric.formatted(point));
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -348,10 +351,18 @@ fn metric_card(
         rect,
         5.,
         fill,
-        egui::Stroke::new(1_f32, edge),
+        egui::Stroke::new(
+            if selected || response.has_focus() {
+                2.
+            } else {
+                1_f32
+            },
+            edge,
+        ),
         egui::StrokeKind::Inside,
     );
-    let name_color = visuals.weak_text_color();
+    let name_color =
+        crate::contrast::against(visuals.weak_text_color(), &[fill], crate::contrast::TEXT);
     let name = painter.layout(
         shell.tr(name, &[]),
         egui::FontId::proportional(10.5),
@@ -392,9 +403,10 @@ fn metric_chart(
     let title = shell.tr(metric.labels().1, &[]);
     let text = egui::RichText::new(&title);
     let text = if focused {
-        text.size(13.)
-            .strong()
-            .color(metric.colour(ui.visuals().dark_mode))
+        text.size(13.).strong().color(crate::contrast::ui_text(
+            metric.colour(ui.visuals().dark_mode),
+            ui.visuals(),
+        ))
     } else {
         text.size(11.).weak()
     };

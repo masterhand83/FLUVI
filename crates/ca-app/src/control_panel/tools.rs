@@ -327,6 +327,9 @@ impl Palette {
             } else {
                 self.edge
             };
+            let edge = crate::contrast::against(edge, &[fill, self.card], crate::contrast::GRAPHIC);
+            let text_color =
+                crate::contrast::against(visuals.text_color(), &[fill], crate::contrast::TEXT);
             if !disclosure
                 || response.hovered()
                 || response.has_focus()
@@ -336,7 +339,14 @@ impl Palette {
                     rect,
                     6,
                     fill,
-                    Stroke::new(1_f32, edge),
+                    Stroke::new(
+                        if selected || response.has_focus() {
+                            2.
+                        } else {
+                            1_f32
+                        },
+                        edge,
+                    ),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -344,7 +354,7 @@ impl Palette {
             let mut font = egui::TextStyle::Button.resolve(ui.style());
             font.size = font_size;
             let mut label =
-                egui::text::LayoutJob::simple(text.into(), font, visuals.text_color(), text_width);
+                egui::text::LayoutJob::simple(text.into(), font, text_color, text_width);
             if matches!(layout, Layout::Tile(_)) {
                 label.halign = egui::Align::Center;
                 label.wrap.max_rows = 2;
@@ -374,15 +384,15 @@ impl Palette {
                 ),
             };
             let icon_tint = if disclosure {
-                visuals.text_color()
+                text_color
             } else {
-                self.accent
+                crate::contrast::against(self.accent, &[fill], crate::contrast::GRAPHIC)
             };
             icon.image(ui.ctx()).tint(icon_tint).paint_at(
                 ui,
                 Rect::from_center_size(icon_center, vec2(icon_size, icon_size)),
             );
-            painter.galley(text_pos, galley, visuals.text_color());
+            painter.galley(text_pos, galley, text_color);
             if let Layout::Disclosure(open) = layout {
                 let arrow = if open { Icon::Collapse } else { Icon::Expand };
                 arrow

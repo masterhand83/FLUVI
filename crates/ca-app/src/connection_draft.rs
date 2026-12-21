@@ -477,7 +477,8 @@ impl ConnectionDraft {
             let old = self.kind;
             egui::ComboBox::from_id_salt("connection-kind")
                 .selected_text(
-                    egui::RichText::new(shell.tr(self.kind.key(), &[])).color(self.color()),
+                    egui::RichText::new(shell.tr(self.kind.key(), &[]))
+                        .color(crate::contrast::ui_text(self.color(), ui.visuals())),
                 )
                 .show_ui(ui, |ui| {
                     for kind in [
@@ -485,11 +486,7 @@ impl ConnectionDraft {
                         DraftKind::Incorporacion,
                         DraftKind::Probabilistica,
                     ] {
-                        ui.selectable_value(
-                            &mut self.kind,
-                            kind,
-                            egui::RichText::new(shell.tr(kind.key(), &[])).color(kind.color()),
-                        );
+                        ui.selectable_value(&mut self.kind, kind, shell.tr(kind.key(), &[]));
                     }
                 });
             if self.kind != old {
@@ -604,7 +601,10 @@ impl ConnectionDraft {
                 }
                 let candidate = self.candidate(document);
                 if let Err(error) = &candidate {
-                    ui.colored_label(egui::Color32::RED, shell.tr(error.translation_key(), &[]));
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        shell.tr(error.translation_key(), &[]),
+                    );
                 }
                 save = ui
                     .add_enabled(

@@ -44,10 +44,12 @@ impl Snapshot {
         ui.add(
             egui::ProgressBar::new(f32::from(self.percent) / 100.)
                 .desired_width(ui.available_width().min(220.))
-                .desired_height(16.)
-                .show_percentage(),
+                .desired_height(8.),
         );
-        ui.small(shell.tr(self.stage.key(), &[]));
+        ui.horizontal_wrapped(|ui| {
+            ui.small(format!("{}%", self.percent));
+            ui.small(shell.tr(self.stage.key(), &[]));
+        });
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }

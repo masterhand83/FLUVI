@@ -10,6 +10,7 @@ pub mod bulk_editor;
 pub mod capture;
 pub mod connection_draft;
 pub mod connections;
+mod contrast;
 pub mod control_panel;
 pub mod graphics;
 mod handles;

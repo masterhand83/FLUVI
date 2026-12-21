@@ -284,7 +284,7 @@ fn heatmap(
             )
         })
         .join("");
-    svg.push_str(&format!("<defs><linearGradient id='heat'>{stops}</linearGradient></defs><rect x='48' y='{}' width='1504' height='22' fill='url(#heat)'/>", height - 100));
+    svg.push_str(&format!("<defs><linearGradient id='heat'>{stops}</linearGradient></defs><rect x='48' y='{}' width='1504' height='22' fill='url(#heat)' stroke='#5b6574' stroke-width='2'/>", height - 100));
     text(
         &mut svg,
         48.,

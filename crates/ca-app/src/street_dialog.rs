@@ -135,7 +135,10 @@ impl StreetDialog {
                         ui.end_row();
                     });
                 if let Some(error) = self.error {
-                    ui.colored_label(egui::Color32::RED, geometry_error_message(shell, error));
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        geometry_error_message(shell, error),
+                    );
                 }
                 ui.horizontal(|ui| {
                     submit = ui.button(shell.tr("streetDialog.create", &[])).clicked();

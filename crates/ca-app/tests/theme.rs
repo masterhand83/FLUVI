@@ -108,11 +108,14 @@ fn light_variants_have_readable_palettes_and_round_trip_independently_of_default
         let exported = Theme::parse(&theme.export_bytes(true).unwrap()).unwrap();
         assert_eq!(visuals, exported.visuals(true));
     }
-    // Check WCAG normal-text contrast for each built-in panel and input.
-    fn luminance(color: egui::Color32) -> f32 {
-        let [r, g, b, _] = color.to_array();
+}
+
+fn ratio(a: egui::Color32, b: egui::Color32) -> f64 {
+    fn luminance(color: egui::Color32) -> f64 {
+        let [r, g, b, alpha] = color.to_array();
+        assert_eq!(alpha, 255, "contrast checks require opaque colors");
         let linear = |c: u8| {
-            let c = c as f32 / 255.;
+            let c = f64::from(c) / 255.;
             if c <= 0.04045 {
                 c / 12.92
             } else {
@@ -121,15 +124,84 @@ fn light_variants_have_readable_palettes_and_round_trip_independently_of_default
         };
         0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
-    for theme in &themes {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn rendered_palettes_meet_aa_for_text_and_control_states() {
+    let mut themes = themes::builtins();
+    themes.push(Theme::parse(CUSTOM).unwrap());
+    themes.push(
+        Theme::parse(
+            br##"{
+        "version":1, "id":"clashing-theme", "name":"Clashing theme", "base":"dark",
+        "colors":{"background":"#FFFFFF","surface":"#000000","input":"#777777",
+            "text":"#777777","muted":"#777777","warning":"#777777","error":"#777777",
+            "accent":"#777777","selection":"#777777","selection-text":"#777777",
+            "border":"#777777","widget":"#777777","hover":"#000000","active":"#FFFFFF"}
+    }"##,
+        )
+        .unwrap(),
+    );
+    for theme in themes {
         for mode in [false, true] {
             let v = theme.visuals(mode);
-            let text = luminance(v.text_color());
-            for bg in [v.panel_fill, v.window_fill, v.text_edit_bg_color()] {
-                let bg = luminance(bg);
-                let contrast = (text.max(bg) + 0.05) / (text.min(bg) + 0.05);
-                assert!(contrast >= 4.5, "{}: {contrast}", theme.id);
+            let check = |role, color, bg, minimum| {
+                let contrast = ratio(color, bg);
+                assert!(
+                    contrast >= minimum,
+                    "{} {role}: {contrast:.4}:1 ({color:?} on {bg:?})",
+                    theme.id
+                );
+            };
+            let widgets = [
+                v.widgets.inactive,
+                v.widgets.hovered,
+                v.widgets.active,
+                v.widgets.open,
+            ];
+            let surfaces = [v.panel_fill, v.window_fill, v.text_edit_bg_color()];
+            for bg in surfaces
+                .into_iter()
+                .chain(widgets.iter().flat_map(|w| [w.bg_fill, w.weak_bg_fill]))
+            {
+                for (role, color) in [
+                    ("text", v.text_color()),
+                    ("secondary text", v.weak_text_color()),
+                    ("link", v.hyperlink_color),
+                    ("warning", v.warn_fg_color),
+                    ("error", v.error_fg_color),
+                ] {
+                    check(role, color, bg, 4.5);
+                }
+                for widget in widgets {
+                    check("widget label", widget.fg_stroke.color, bg, 4.5);
+                    check("widget boundary", widget.bg_stroke.color, bg, 3.);
+                }
             }
+            for bg in surfaces {
+                check("selection", v.selection.bg_fill, bg, 3.);
+            }
+            check(
+                "selected text",
+                v.selection.stroke.color,
+                v.selection.bg_fill,
+                4.5,
+            );
+            check(
+                "caret",
+                v.text_cursor.stroke.color,
+                v.text_edit_bg_color(),
+                3.,
+            );
+            check(
+                "focused input border",
+                v.selection.stroke.color,
+                v.text_edit_bg_color(),
+                3.,
+            );
+            assert!(v.widgets.active.bg_stroke.width > v.widgets.inactive.bg_stroke.width);
         }
     }
 }
@@ -142,24 +214,14 @@ fn custom_theme_styles_panels_dialogs_inputs_and_interaction_states() {
     assert_eq!(v.panel_fill, egui::Color32::from_rgb(0x12, 0x34, 0x56));
     assert_eq!(v.window_fill, egui::Color32::from_rgb(0x23, 0x45, 0x67));
     assert_eq!(
-        v.text_edit_bg_color(),
-        egui::Color32::from_rgb(0x34, 0x56, 0x78)
-    );
-    assert_eq!(v.text_color(), egui::Color32::from_rgb(0xAB, 0xCD, 0xEF));
-    assert_eq!(v.hyperlink_color, egui::Color32::from_rgb(0xFE, 0xDC, 0xBA));
-    assert_eq!(
-        v.selection.bg_fill,
-        egui::Color32::from_rgb(0x56, 0x78, 0x90)
-    );
-    assert_eq!(
         v.widgets.inactive.bg_fill,
         egui::Color32::from_rgb(0x45, 0x67, 0x89)
     );
-    assert_eq!(
+    assert_ne!(
         v.widgets.hovered.bg_fill,
         egui::Color32::from_rgb(0x67, 0x89, 0x01)
     );
-    assert_eq!(
+    assert_ne!(
         v.widgets.active.bg_fill,
         egui::Color32::from_rgb(0x78, 0x90, 0x12)
     );

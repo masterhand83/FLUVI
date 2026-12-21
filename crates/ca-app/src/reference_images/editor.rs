@@ -522,7 +522,8 @@ impl Editor {
         };
         let painter = painter.with_clip_rect(rect);
         if self.unavailable {
-            painter.text(
+            crate::map::ink::label(
+                &painter,
                 screen(center(image), rect, view, shift),
                 egui::Align2::CENTER_CENTER,
                 shell.tr("reference.unavailable", &[]),
@@ -535,17 +536,21 @@ impl Editor {
         }
         let points = corners(image).map(|p| screen(p, rect, view, shift));
         for i in 0..4 {
-            painter.line_segment(
+            crate::map::ink::segment(
+                &painter,
                 [points[i], points[(i + 1) % 4]],
-                egui::Stroke::new(1_f32, Color32::YELLOW),
+                1.5,
+                Color32::YELLOW,
             );
-            painter.circle_filled(points[i], 5., Color32::YELLOW);
+            crate::map::ink::marker(&painter, points[i], 5., Color32::YELLOW);
         }
         let handle = self.rotation_handle(image, rect, view, shift);
-        painter.line_segment(
+        crate::map::ink::segment(
+            &painter,
             [points[0].lerp(points[1], 0.5), handle],
-            egui::Stroke::new(1_f32, Color32::GREEN),
+            1.5,
+            Color32::GREEN,
         );
-        painter.circle_filled(handle, 5., Color32::GREEN);
+        crate::map::ink::marker(&painter, handle, 5., Color32::GREEN);
     }
 }

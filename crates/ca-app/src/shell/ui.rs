@@ -396,7 +396,9 @@ impl Shell {
                 ui.add_space(ui.available_height() * 0.35);
                 ui.heading(self.tr("loading.title", &[]));
                 ui.label(self.tr(status_key, &[]));
-                ui.add(egui::ProgressBar::new(progress.clamp(0.0, 1.0)).show_percentage());
+                let progress = progress.clamp(0., 1.);
+                ui.add(egui::ProgressBar::new(progress));
+                ui.label(format!("{:.0}%", progress * 100.));
             });
         });
         self.overlays(ctx);

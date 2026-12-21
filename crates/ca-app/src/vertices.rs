@@ -151,7 +151,8 @@ impl VertexEditor {
             .filter(|h| Some(h.edit.street) == selected)
         {
             let point = camera.world_to_screen(handle.point);
-            painter.circle_filled(
+            crate::map::ink::marker(
+                painter,
                 rect.min + egui::vec2(point[0], point[1]),
                 5.0,
                 egui::Color32::YELLOW,

@@ -131,6 +131,12 @@ Colors must be opaque `#RRGGBB`. Available roles are `background`, `surface`,
 invalid colors, unsupported versions, and files over 64 KiB are rejected.
 Theme files contain data only and cannot execute code.
 
+The app adjusts theme colors at display time for WCAG 2.2 AA contrast.
+Small text uses at least 4.5:1. Control borders and selection fills use at
+least 3:1 against their theme surfaces. A custom palette with both very light
+and very dark surfaces can require changes to those surfaces as well as the
+text. The theme JSON retains the supplied colors when saved or exported.
+
 ## System fonts
 
 Advanced settings → App settings → Fonts has separate searchable selectors for the UI and map

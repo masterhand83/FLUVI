@@ -138,7 +138,7 @@ impl ParkingForms {
                 galley.size() + egui::vec2(10., 8.),
             ),
             3.,
-            egui::Color32::from_black_alpha(230),
+            egui::Color32::BLACK,
         );
         painter.galley(position, galley, kind.color());
     }
@@ -239,7 +239,10 @@ impl ParkingForms {
         }
         let mut new_pick = None;
         if let Some((_, kind)) = self.pick {
-            ui.colored_label(kind.color(), shell.tr(kind.pick_hint_key(), &[]));
+            ui.colored_label(
+                crate::contrast::ui_text(kind.color(), ui.visuals()),
+                shell.tr(kind.pick_hint_key(), &[]),
+            );
             if ui.button(shell.tr("parking.ui.cancelPick", &[])).clicked() {
                 self.pick = None;
             }
@@ -300,7 +303,10 @@ impl ParkingForms {
         }
         let candidate = self.candidate(document);
         if let Err(error) = &candidate {
-            ui.colored_label(egui::Color32::RED, shell.tr(error.translation_key(), &[]));
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                shell.tr(error.translation_key(), &[]),
+            );
         }
         if ui
             .add_enabled(
@@ -363,7 +369,7 @@ fn endpoint_fields(
 ) -> bool {
     ui.push_id(kind.label_key(), |ui| {
         ui.colored_label(
-            kind.color(),
+            crate::contrast::ui_text(kind.color(), ui.visuals()),
             format!("{} {}", kind.symbol(), shell.tr(kind.label_key(), &[])),
         );
         let pick = ui

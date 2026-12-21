@@ -317,32 +317,46 @@ pub fn section_button(ui: &mut egui::Ui, icon: Icon, open: bool, text: String) -
         } else {
             visuals.widgets.noninteractive.bg_stroke.color
         };
-        for (widget, background, edge) in [
-            (&mut visuals.widgets.inactive, fill, border),
+        let surfaces = [visuals.panel_fill, visuals.window_fill];
+        for (widget, background, edge, width) in [
+            (
+                &mut visuals.widgets.inactive,
+                fill,
+                border,
+                if open { 2. } else { 1. },
+            ),
             (
                 &mut visuals.widgets.hovered,
                 fill.lerp_to_gamma(accent, 0.12),
                 accent,
+                1_f32,
             ),
             (
                 &mut visuals.widgets.active,
                 fill.lerp_to_gamma(accent, 0.24),
                 accent,
+                2.,
             ),
         ] {
             widget.bg_fill = background;
             widget.weak_bg_fill = background;
-            widget.fg_stroke.color = foreground;
-            widget.bg_stroke = egui::Stroke::new(1_f32, edge);
+            widget.fg_stroke.color =
+                crate::contrast::against(foreground, &[background], crate::contrast::TEXT);
+            widget.bg_stroke = egui::Stroke::new(
+                width,
+                crate::contrast::against(
+                    edge,
+                    &[background, surfaces[0], surfaces[1]],
+                    crate::contrast::GRAPHIC,
+                ),
+            );
         }
         ui.spacing_mut().button_padding = egui::vec2(10., 8.);
         let response = ui.add_sized(
             [ui.available_width(), 44.],
             egui::Button::new((
                 icon.image(ui.ctx()),
-                egui::RichText::new(&text)
-                    .font(crate::shell::section_font(ui.ctx()))
-                    .color(foreground),
+                egui::RichText::new(&text).font(crate::shell::section_font(ui.ctx())),
                 egui::Atom::grow(),
                 arrow.image(ui.ctx()),
             ))

@@ -144,7 +144,7 @@
   "capture.referenceUnavailable": "No se pudo cargar la imagen de referencia enlazada para la captura. Comprueba el enlace e inténtalo de nuevo.",
   "heatmap.title": "Mapa de calor de densidad",
   "heatmap.vehicleMode": "Calor de vehículos en el mapa principal",
-  "heatmap.legend": "Todas las calles · Densidad local: verde 0%, amarillo 50%, rojo 100% · Gris: obstáculos",
+  "heatmap.legend": "Todas las calles · Densidad local: verde 0%, amarillo 50%, rojo 100% · Gris: vacío · Casi negro: obstáculos",
   "metrics.axis.time": "Tiempo simulado",
   "metrics.axis.percentage": "Porcentaje (%)",
   "metrics.axis.rate": "Vehículos por segundo (veh/s)",

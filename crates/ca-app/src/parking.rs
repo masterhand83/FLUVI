@@ -209,16 +209,21 @@ impl ParkingOverlays {
                 rect.top() + (p[1] - view.origin[1]) / view.span[1] * rect.height(),
             )
         };
-        let stroke = egui::Stroke::new(2_f32, egui::Color32::LIGHT_BLUE);
         for item in &self.items {
             for (a, b) in item.outline.iter().zip(item.outline.iter().cycle().skip(1)) {
-                painter.line_segment([screen(*a), screen(*b)], stroke);
+                crate::map::ink::segment(
+                    &painter,
+                    [screen(*a), screen(*b)],
+                    2.,
+                    egui::Color32::LIGHT_BLUE,
+                );
             }
             for link in &item.links {
                 let [a, b] = link.endpoints.map(screen);
                 paint_link(&painter, a, b, link.kind);
             }
-            painter.text(
+            crate::map::ink::label(
+                &painter,
                 screen(item.center),
                 egui::Align2::CENTER_CENTER,
                 item.counter(),

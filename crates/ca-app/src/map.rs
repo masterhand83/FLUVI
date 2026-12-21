@@ -1,5 +1,7 @@
 //! Map input adapter. All picks and drawing use the same local-screen camera.
 pub use crate::preview::GeometryPreview;
+#[doc(hidden)]
+pub mod ink;
 use ca_core::{
     camera::{Camera, WorldView},
     cell_index::{CellIndex, CellRef, StreetGeometry},
@@ -45,12 +47,9 @@ impl MapFrame {
     /// Draw after the GPU callback so the target stays visible over the map.
     pub fn paint_preview(&self, painter: &egui::Painter) {
         if let Some(rect) = self.bulk_rect {
-            painter.rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(1.5_f32, egui::Color32::YELLOW),
-                egui::StrokeKind::Inside,
-            );
+            for stroke in ink::strokes(1.5, egui::Color32::YELLOW) {
+                painter.rect_stroke(rect, 0., stroke, egui::StrokeKind::Middle);
+            }
         }
         if let Some(preview) = &self.geometry_preview {
             preview.paint(painter);
@@ -67,13 +66,12 @@ impl MapFrame {
             let center = screen(ring.center);
             let scale = self.rect.width() / self.view.span[0];
             for radius in [ring.inner_radius, ring.inner_radius + 1.0] {
-                painter.circle_stroke(
-                    center,
-                    radius as f32 * scale,
-                    egui::Stroke::new(1.5_f32, egui::Color32::YELLOW),
-                );
+                for stroke in ink::strokes(1.5, egui::Color32::YELLOW) {
+                    painter.circle_stroke(center, radius as f32 * scale, stroke);
+                }
             }
-            painter.text(
+            ink::label(
+                painter,
                 center,
                 egui::Align2::CENTER_CENTER,
                 ring.cells().to_string(),
@@ -92,9 +90,13 @@ impl MapFrame {
             painter.add(egui::Shape::convex_polygon(
                 corners.to_vec(),
                 egui::Color32::from_white_alpha(50),
-                egui::Stroke::new(1.5_f32, egui::Color32::YELLOW),
+                egui::Stroke::NONE,
             ));
-            painter.text(
+            for stroke in ink::strokes(1.5, egui::Color32::YELLOW) {
+                painter.add(egui::Shape::closed_line(corners.to_vec(), stroke));
+            }
+            ink::label(
+                painter,
                 corners[0],
                 egui::Align2::LEFT_BOTTOM,
                 draft.cells.to_string(),
@@ -104,9 +106,11 @@ impl MapFrame {
         }
         if let Some(preview) = self.preview {
             for i in 0..4 {
-                painter.line_segment(
+                ink::segment(
+                    painter,
                     [preview.corners[i], preview.corners[(i + 1) % 4]],
-                    egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
+                    1.5,
+                    egui::Color32::WHITE,
                 );
             }
         }
@@ -324,9 +328,11 @@ impl MapInteraction {
                             (3, index == 0),
                         ] {
                             if visible {
-                                painter.line_segment(
+                                ink::segment(
+                                    painter,
                                     [p[edge], p[(edge + 1) % 4]],
-                                    egui::Stroke::new(2.0_f32, egui::Color32::YELLOW),
+                                    2.,
+                                    egui::Color32::YELLOW,
                                 );
                             }
                         }
@@ -439,8 +445,10 @@ impl MapInteraction {
             };
             let start = screen(source);
             let end = screen(destination);
-            painter.arrow(start, end - start, egui::Stroke::new(2.5_f32, color));
-            painter.circle_filled(start, 3.0, color);
+            for stroke in ink::strokes(2.5, color) {
+                painter.arrow(start, end - start, stroke);
+            }
+            ink::marker(&painter, start, 3., color);
         }
         if draft.picking()
             && let Some(pointer) = painter
@@ -454,11 +462,9 @@ impl MapInteraction {
             match draft.preview_pick(hovered, document) {
                 Some(crate::connection_draft::PickPreview::Source(source)) => {
                     if let Some(source) = self.index.cell_center(source) {
-                        painter.circle_stroke(
-                            screen(source),
-                            5.0,
-                            egui::Stroke::new(2.5_f32, color),
-                        );
+                        for stroke in ink::strokes(2.5, color) {
+                            painter.circle_stroke(screen(source), 5., stroke);
+                        }
                     }
                 }
                 Some(crate::connection_draft::PickPreview::Link { source, target }) => {
@@ -468,8 +474,10 @@ impl MapInteraction {
                             .and_then(|cell| self.index.cell_center(cell))
                             .map(screen)
                             .unwrap_or(pointer);
-                        painter.arrow(start, end - start, egui::Stroke::new(2.5_f32, color));
-                        painter.circle_filled(start, 3.0, color);
+                        for stroke in ink::strokes(2.5, color) {
+                            painter.arrow(start, end - start, stroke);
+                        }
+                        ink::marker(&painter, start, 3., color);
                     }
                 }
                 None => {}

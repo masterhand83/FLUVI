@@ -49,7 +49,7 @@ Customization has global road edge, surface, and lane-divider color controls.
 Advanced settings → Graphics has a separate Road resolution control:
 Performance (1 output pixel curve error), Balanced (default, 0.5 pixels), and
 Quality (0.25 pixels). These settings are session-only. New/Open retain them;
-restart restores the Fine surface `#30304A`, edges `#777498`, divider paint
+restart restores the Fine surface `#30304A`, edges `#8582A4`, divider paint
 `#EFEAFF`, and Balanced. The default solid stripe is `#FFCF9C`. A custom
 divider color applies to both solid and dashed stripes. Map JSON and native
 preference files do not store road appearance.
@@ -624,7 +624,7 @@ Use Metrics → Density Heatmap for a live view of every street, independent of
 the metric road selection. Vehicle colors show the vehicle count divided by
 physical cells in a centered five-cell window in the same lane. Ordinary ends
 clip the window. Roundabouts wrap without counting any physical cell twice.
-Empty cells stay pale grey and obstacles stay a darker neutral grey; both count only in the
+Empty cells are grey and obstacles are near black; both count only in the
 denominator.
 
 `ca-core::heatmap` owns density and physical-cell snapshots.
@@ -641,7 +641,8 @@ within both requested size limits, capped at 4096 pixels per axis. A zero limit
 returns an empty image. `HeatmapDialog::render_offscreen` uses the same renderer
 without changing the dialog, its snapshot, or its texture.
 
-The dialog and exported heatmap use softer green/yellow/red colors and display
+The dialog and exported heatmap use green/yellow/red colors with a dark cell
+outline and display
 lanes at 1.6 times their physical width. The density samples, physical cells,
 and main-map GPU display do not change. Neutral cells draw first, occupied heat
 cells draw next, and obstacles draw last so overlapping display margins cannot

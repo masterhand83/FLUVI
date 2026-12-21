@@ -5,7 +5,7 @@ use crate::{
     transport::TransportControls,
 };
 use ca_core::traffic::VehicleAction;
-use eframe::egui::{self, Frame, Margin, Stroke, Ui};
+use eframe::egui::{self, Frame, Margin, Ui};
 
 pub struct Toolbar<'a> {
     pub shell: &'a mut Shell,
@@ -101,14 +101,9 @@ impl Toolbar<'_> {
         };
         ui.scope(|ui| {
             let visuals = ui.visuals_mut();
-            let accent = visuals.selection.bg_fill;
-            for widget in [
-                &mut visuals.widgets.inactive,
-                &mut visuals.widgets.hovered,
-                &mut visuals.widgets.active,
-            ] {
-                widget.weak_bg_fill = widget.weak_bg_fill.lerp_to_gamma(accent, 0.28);
-                widget.bg_stroke = Stroke::new(1_f32, accent.gamma_multiply(0.68));
+            let accent = visuals.hyperlink_color;
+            for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered] {
+                widget.bg_stroke.color = accent;
             }
             let toggle = icons::icon_button(ui, icon, &self.shell.tr(label, &[]), self.enabled);
             let step = icons::icon_button(

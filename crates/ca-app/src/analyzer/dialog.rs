@@ -80,10 +80,13 @@ impl AnalyzerDialog {
                     save.progress.snapshot().show(ui, shell);
                 }
                 if let Some(key) = self.session.error_key() {
-                    ui.colored_label(egui::Color32::RED, shell.tr(key, &[]));
+                    ui.colored_label(ui.visuals().error_fg_color, shell.tr(key, &[]));
                 }
                 if self.save_error {
-                    ui.colored_label(egui::Color32::RED, shell.tr("analyzer.error.io", &[]));
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        shell.tr("analyzer.error.io", &[]),
+                    );
                 }
                 if let Some(analysis) = self.session.analysis() {
                     ui.horizontal_wrapped(|ui| {

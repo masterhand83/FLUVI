@@ -15,6 +15,7 @@ fn heatmap_widens_only_the_displayed_lanes_and_softens_diagonal_edges() {
     let image = render_offscreen_with_quality(&frame, [200, 200], ExportQuality::Balance);
     let background = egui::Color32::from_rgb(235, 239, 242);
     let green = egui::Color32::from_rgb(164, 210, 181);
+    let outline = egui::Color32::from_rgb(91, 101, 116);
     assert_eq!(image.pixels[0], background);
     let occupied: Vec<_> = image
         .pixels
@@ -34,20 +35,26 @@ fn heatmap_widens_only_the_displayed_lanes_and_softens_diagonal_edges() {
     assert_eq!(frame.tiles[0].axis, [1., 0.]);
     frame.tiles[0].axis = [0.8, 0.6];
     let sharp = render_offscreen_with_quality(&frame, [90, 90], ExportQuality::Performance);
-    assert!(sharp.pixels.iter().all(|p| *p == background || *p == green));
+    assert!(sharp.pixels.contains(&outline));
+    assert!(
+        sharp
+            .pixels
+            .iter()
+            .all(|p| [background, green, outline].contains(p))
+    );
     let smooth = render_offscreen_with_quality(&frame, [90, 90], ExportQuality::Balance);
     assert!(
         smooth
             .pixels
             .iter()
-            .any(|p| *p != background && *p != green),
+            .any(|p| ![background, green, outline].contains(p)),
         "antialiased edge pixels are required"
     );
     assert!(smooth.pixels.iter().all(|p| p.a() == 255));
 }
 
 #[test]
-fn heat_colors_have_less_background_contrast_than_the_previous_palette() {
+fn heat_cells_have_contrasting_outlines_in_preview_and_export() {
     fn luminance(rgb: [u8; 3]) -> f64 {
         let linear = rgb.map(|v| {
             let v = f64::from(v) / 255.;
@@ -70,24 +77,22 @@ fn heat_colors_have_less_background_contrast_than_the_previous_palette() {
         density: Some(0.),
         obstacle: false,
     });
-    for (density, old) in [
-        (0., [0, 220, 40]),
-        (0.5, [255, 220, 40]),
-        (1., [255, 0, 40]),
-    ] {
+    let outline = [91, 101, 116];
+    for density in [0., 0.25, 0.5, 0.75, 1.] {
         frame.tiles[0].density = Some(density);
         let exported = ca_app::heatmap::render_on_white(&frame, [60, 60]);
         let color = exported.pixels[exported.size[1] / 2 * exported.size[0] + exported.size[0] / 2];
         let rgb = [color.r(), color.g(), color.b()];
+        assert!(contrast(rgb, outline) >= 3., "fill contrast at {density}");
         assert!(
-            contrast(rgb, [255; 3]) < contrast(old, [255; 3]),
-            "export contrast at {density}"
-        );
-        assert!(
-            contrast(rgb, [235, 239, 242]) < contrast(old, [18, 22, 28]),
-            "preview contrast at {density}"
+            exported
+                .pixels
+                .contains(&egui::Color32::from_rgb(outline[0], outline[1], outline[2]))
         );
     }
+    assert!(contrast(outline, [255; 3]) >= 3.);
+    assert!(contrast(outline, [235, 239, 242]) >= 3.);
+    assert!(contrast([16, 21, 30], outline) >= 3.);
 }
 
 #[test]
@@ -118,7 +123,7 @@ fn thicker_heat_tiles_stay_visible_over_adjacent_empty_lanes() {
     let obstacle = ca_app::heatmap::render_offscreen(&frame, [200, 200]);
     assert_eq!(
         obstacle.pixels[100 * 114 + 57],
-        egui::Color32::from_rgb(155, 165, 176)
+        egui::Color32::from_rgb(16, 21, 30)
     );
     assert_eq!(
         obstacle.pixels[72 * 114 + 57],
@@ -183,7 +188,7 @@ fn image_colours_show_density_only_on_vehicles_and_neutral_obstacles() {
     assert_eq!(image.size, [120, 52]);
     assert_eq!(
         image.pixels[26 * 120 + 40],
-        egui::Color32::from_rgb(155, 165, 176)
+        egui::Color32::from_rgb(16, 21, 30)
     );
     assert_eq!(
         image.pixels[26 * 120 + 60],
@@ -191,7 +196,7 @@ fn image_colours_show_density_only_on_vehicles_and_neutral_obstacles() {
     );
     assert_eq!(
         image.pixels[26 * 120 + 80],
-        egui::Color32::from_rgb(198, 205, 211)
+        egui::Color32::from_rgb(91, 101, 116)
     );
 }
 

@@ -52,7 +52,7 @@ impl SavedConnections {
                         ui.label(format!("{to}: {}", row.destination));
                         if row.incompatible {
                             ui.colored_label(
-                                egui::Color32::YELLOW,
+                                ui.visuals().warn_fg_color,
                                 shell.tr("connections.direction", &[]),
                             );
                         }
@@ -176,11 +176,9 @@ impl ConnectionOverlays {
         let painter = painter.with_clip_rect(rect);
         for (arrow, (source, destination)) in self.arrows.iter().zip(self.screen_arrows(view, rect))
         {
-            painter.arrow(
-                source,
-                destination - source,
-                egui::Stroke::new(1.5_f32, connection_color(arrow.kind)),
-            );
+            for stroke in crate::map::ink::strokes(1.5, connection_color(arrow.kind)) {
+                painter.arrow(source, destination - source, stroke);
+            }
         }
         if let Some(arrows) = self.arrows.get(self.highlighted_arrows.clone()) {
             for arrow in arrows {

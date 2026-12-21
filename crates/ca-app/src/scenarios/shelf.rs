@@ -7,10 +7,11 @@ pub(super) fn surface(visuals: &egui::Visuals) -> Color32 {
 }
 
 pub(super) fn border(visuals: &egui::Visuals) -> Color32 {
-    visuals
-        .window_stroke
-        .color
-        .lerp_to_gamma(visuals.panel_fill, 0.24)
+    crate::contrast::against(
+        visuals.window_stroke.color,
+        &[surface(visuals), visuals.panel_fill],
+        crate::contrast::GRAPHIC,
+    )
 }
 
 pub(super) fn accent(visuals: &egui::Visuals) -> Color32 {
@@ -26,13 +27,13 @@ pub(super) fn style(ui: &mut egui::Ui) {
     let fill = surface(visuals);
     let edge = border(visuals);
     let focus = accent(visuals);
-    for (widget, stroke) in [
-        (&mut visuals.widgets.inactive, edge),
-        (&mut visuals.widgets.hovered, focus),
-        (&mut visuals.widgets.active, focus),
+    for (widget, stroke, width) in [
+        (&mut visuals.widgets.inactive, edge, 1.),
+        (&mut visuals.widgets.hovered, focus, 1_f32),
+        (&mut visuals.widgets.active, focus, 2.),
     ] {
         widget.weak_bg_fill = fill;
-        widget.bg_stroke = Stroke::new(1_f32, stroke);
+        widget.bg_stroke = Stroke::new(width, stroke);
         widget.expansion = 0.;
         widget.corner_radius = 7.into();
     }
@@ -81,7 +82,7 @@ pub(super) fn brush_status(ui: &mut egui::Ui, shell: &Shell, mode: Option<Disrup
         (shell.tr("scenarios.noBrush", &[]), "scenarios.noBrushHelp")
     };
     let highlight = accent(ui.visuals());
-    let background = surface(ui.visuals()).lerp_to_gamma(highlight, 0.035);
+    let background = surface(ui.visuals());
     let card = egui::Frame::new()
         .fill(background)
         .inner_margin(egui::Margin::symmetric(8, 7))
@@ -286,24 +287,40 @@ pub(super) fn brushes(
                     } else {
                         border(visuals)
                     };
+                    let edge = crate::contrast::against(
+                        edge,
+                        &[fill, surface(visuals)],
+                        crate::contrast::GRAPHIC,
+                    );
                     let painter = ui.painter();
                     painter.rect(
                         rect.shrink(0.5),
                         7.,
                         fill,
-                        Stroke::new(1_f32, edge),
+                        Stroke::new(
+                            if selected || response.has_focus() {
+                                2.
+                            } else {
+                                1_f32
+                            },
+                            edge,
+                        ),
                         StrokeKind::Inside,
                     );
                     let preview =
                         Rect::from_min_size(rect.min + vec2(4., 5.), vec2(width - 8., 42.));
                     swatch(ui, preview, brush);
-                    painter.galley(
+                    painter.galley_with_override_text_color(
                         pos2(
                             rect.center().x - label.size().x * 0.5,
                             preview.bottom() + 5.,
                         ),
                         label,
-                        visuals.text_color(),
+                        crate::contrast::against(
+                            visuals.text_color(),
+                            &[fill],
+                            crate::contrast::TEXT,
+                        ),
                     );
                     if response
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -383,7 +400,8 @@ pub(super) fn rule(
                     widget.corner_radius = 2.into();
                     widget.bg_fill = check_fill;
                     if *enabled {
-                        widget.fg_stroke.color = Color32::from_rgb(32, 31, 23);
+                        widget.fg_stroke.color =
+                            crate::contrast::against(text, &[check_fill], crate::contrast::GRAPHIC);
                     }
                 }
                 let label = egui::RichText::new(title)

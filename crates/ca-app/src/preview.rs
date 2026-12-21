@@ -52,7 +52,7 @@ impl GeometryPreview {
         .expect("preview geometry");
         for boundary in [0., geometry.centers.len() as f32] {
             let steps = geometry.centers[0].len() * 4;
-            let points = (0..=steps)
+            let points: Vec<_> = (0..=steps)
                 .map(|index| {
                     let point = path.boundary(index as f32 / steps as f32, boundary);
                     screen(std::array::from_fn(|i| {
@@ -60,10 +60,12 @@ impl GeometryPreview {
                     }))
                 })
                 .collect();
-            shapes.push(egui::epaint::ClippedShape {
-                clip_rect: rect,
-                shape: egui::Shape::line(points, egui::Stroke::new(1.0_f32, color)),
-            });
+            for stroke in crate::map::ink::strokes(1.5, color) {
+                shapes.push(egui::epaint::ClippedShape {
+                    clip_rect: rect,
+                    shape: egui::Shape::line(points.clone(), stroke),
+                });
+            }
         }
         let mut mesh = egui::Mesh::default();
         for primitive in ui.ctx().tessellate(shapes, ui.ctx().pixels_per_point()) {

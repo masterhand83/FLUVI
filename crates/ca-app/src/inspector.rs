@@ -365,7 +365,7 @@ impl StreetInspector {
                         }
                         if let Some(error) = self.error {
                             ui.colored_label(
-                                egui::Color32::RED,
+                                ui.visuals().error_fg_color,
                                 geometry_error_message(shell, error),
                             );
                         }

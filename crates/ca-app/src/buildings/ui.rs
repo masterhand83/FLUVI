@@ -402,7 +402,10 @@ impl BuildingEditor {
 
     fn show_error(&self, ui: &mut egui::Ui, shell: &Shell) {
         if let Some(error) = self.error {
-            ui.colored_label(egui::Color32::RED, shell.tr(&error.translation_key(), &[]));
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                shell.tr(&error.translation_key(), &[]),
+            );
         }
     }
 
@@ -425,9 +428,11 @@ impl BuildingEditor {
             let corners = building.corners();
             let points = building.vertices.as_deref().unwrap_or(&corners);
             for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
-                painter.line_segment(
+                crate::map::ink::segment(
+                    &painter,
                     [screen(*a, rect, view, shift), screen(*b, rect, view, shift)],
-                    egui::Stroke::new(2_f32, egui::Color32::YELLOW),
+                    2.,
+                    egui::Color32::YELLOW,
                 );
             }
             for (handle, point) in handles(building) {
@@ -436,7 +441,7 @@ impl BuildingEditor {
                 } else {
                     egui::Color32::YELLOW
                 };
-                painter.circle_filled(screen(point, rect, view, shift), 5., color);
+                crate::map::ink::marker(&painter, screen(point, rect, view, shift), 5., color);
             }
         }
     }
@@ -492,23 +497,32 @@ impl BuildingEditor {
         }
         if self.tool == Some(Tool::Polygon) {
             for pair in self.vertices.windows(2) {
-                painter.line_segment(
+                crate::map::ink::segment(
+                    &painter,
                     [
                         screen(pair[0], rect, view, shift),
                         screen(pair[1], rect, view, shift),
                     ],
-                    egui::Stroke::new(2_f32, egui::Color32::YELLOW),
+                    2.,
+                    egui::Color32::YELLOW,
                 );
             }
             for p in &self.vertices {
-                painter.circle_filled(screen(*p, rect, view, shift), 4., egui::Color32::YELLOW);
+                crate::map::ink::marker(
+                    &painter,
+                    screen(*p, rect, view, shift),
+                    4.,
+                    egui::Color32::YELLOW,
+                );
             }
             if let (Some(last), Some(pos)) =
                 (self.vertices.last(), ui.input(|i| i.pointer.hover_pos()))
             {
-                painter.line_segment(
+                crate::map::ink::segment(
+                    &painter,
                     [screen(*last, rect, view, shift), pos],
-                    egui::Stroke::new(1_f32, egui::Color32::YELLOW),
+                    1.5,
+                    egui::Color32::YELLOW,
                 );
             }
         }

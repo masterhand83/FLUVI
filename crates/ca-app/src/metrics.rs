@@ -254,16 +254,17 @@ impl MetricsPanel {
                         )
                     })
                     .collect();
-                let stroke = egui::Stroke::new(4_f32, color);
-                if points.len() == 1 {
-                    painter.circle_stroke(points[0], 4., stroke);
-                } else if self.included[id] {
-                    painter.add(egui::Shape::line(points, stroke));
-                } else {
-                    // Broken red lines distinguish exclusion without color alone.
-                    for segment in points.windows(2) {
-                        let middle = segment[0].lerp(segment[1], 0.5);
-                        painter.line_segment([segment[0], middle], stroke);
+                for stroke in crate::map::ink::strokes(4., color) {
+                    if points.len() == 1 {
+                        painter.circle_stroke(points[0], 4., stroke);
+                    } else if self.included[id] {
+                        painter.add(egui::Shape::line(points.clone(), stroke));
+                    } else {
+                        // Broken red lines distinguish exclusion without color alone.
+                        for segment in points.windows(2) {
+                            let middle = segment[0].lerp(segment[1], 0.5);
+                            painter.line_segment([segment[0], middle], stroke);
+                        }
                     }
                 }
             }

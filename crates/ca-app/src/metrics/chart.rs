@@ -77,7 +77,11 @@ pub(super) fn show(
     shell: &Shell,
     height: f32,
 ) {
-    let colour = metric.colour(ui.visuals().dark_mode);
+    let colour = crate::contrast::against(
+        metric.colour(ui.visuals().dark_mode),
+        &[ui.visuals().extreme_bg_color],
+        crate::contrast::GRAPHIC,
+    );
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
@@ -85,7 +89,10 @@ pub(super) fn show(
     let painter = ui.painter();
     let text = ui.visuals().text_color();
     let axis = egui::Stroke::new(1_f32, ui.visuals().weak_text_color());
-    let grid = egui::Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color);
+    let grid = egui::Stroke::new(
+        1_f32,
+        ui.visuals().extreme_bg_color.lerp_to_gamma(axis.color, 0.2),
+    );
     let font = egui::FontId::proportional(9.);
     let (minimum, maximum) = metric.range(points);
     let tick_values = [minimum, 0., maximum];

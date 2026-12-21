@@ -105,7 +105,7 @@ impl Labels {
             });
             if self.invalid_size {
                 ui.colored_label(
-                    egui::Color32::LIGHT_RED,
+                    ui.visuals().error_fg_color,
                     shell.tr("labels.invalidSize", &[]),
                 );
             }
@@ -210,15 +210,9 @@ impl Labels {
             }
             painter.add(egui::Shape::convex_polygon(
                 corners,
-                egui::Color32::from_black_alpha(31),
+                egui::Color32::BLACK,
                 egui::Stroke::NONE,
             ));
-            for step in 0..16 {
-                let angle = step as f32 * std::f32::consts::TAU / 16.;
-                let mut halo = shape.clone().with_override_text_color(egui::Color32::BLACK);
-                halo.pos += egui::vec2(angle.cos(), angle.sin()) * (2. / ppp);
-                painter.add(halo);
-            }
             painter.add(shape);
         }
     }

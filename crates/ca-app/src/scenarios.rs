@@ -253,6 +253,7 @@ impl ScenarioControls {
                 (visuals.panel_fill, visuals.text_color())
             };
             let primary = accent.lerp_to_gamma(light, 0.58);
+            let ink = crate::contrast::against(ink, &[primary], crate::contrast::TEXT);
             let flood = egui::Button::image_and_text(
                 Icon::Flood.image(ui.ctx()).tint(ink),
                 egui::RichText::new(shell.tr("scenarios.instant", &[]))

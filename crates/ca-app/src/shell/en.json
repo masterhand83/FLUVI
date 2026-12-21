@@ -144,7 +144,7 @@
   "capture.referenceUnavailable": "Cannot load the linked reference image for capture. Check the link and try again.",
   "heatmap.title": "Density heatmap",
   "heatmap.vehicleMode": "Vehicle heat on main map",
-  "heatmap.legend": "All streets · Local density: green 0%, yellow 50%, red 100% · Grey: obstacles",
+  "heatmap.legend": "All streets · Local density: green 0%, yellow 50%, red 100% · Grey: empty · Near black: obstacles",
   "metrics.axis.time": "Simulation time",
   "metrics.axis.percentage": "Percentage (%)",
   "metrics.axis.rate": "Vehicles per second (veh/s)",

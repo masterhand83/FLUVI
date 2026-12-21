@@ -70,11 +70,12 @@ fn title(ui: &Ui, text: String, size: f32) -> RichText {
 }
 
 fn mint(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode {
+    let color = if ui.visuals().dark_mode {
         Color32::from_rgb(132, 239, 220)
     } else {
         Color32::from_rgb(0, 105, 95)
-    }
+    };
+    crate::contrast::ui_text(color, ui.visuals())
 }
 
 impl Explorer {
@@ -109,7 +110,7 @@ impl Explorer {
                     if index % 2 == 1 {
                         color
                     } else {
-                        color.gamma_multiply(0.86)
+                        ui.visuals().weak_text_color()
                     },
                 ),
             );
@@ -363,7 +364,7 @@ fn arrow(ui: &Ui, center: egui::Pos2, width: f32) {
 
 fn tile(ui: &Ui, rect: Rect, index: usize, occupied: bool, hovered: bool) {
     let v = ui.visuals();
-    let border = match index {
+    let mut border = match index {
         1 => Stroke::new(2_f32, v.hyperlink_color),
         3 => Stroke::new(1_f32, mint(ui)),
         _ => v.window_stroke,
@@ -376,6 +377,7 @@ fn tile(ui: &Ui, rect: Rect, index: usize, occupied: bool, hovered: bool) {
     if matches!(index, 1 | 3) {
         fill = fill.lerp_to_gamma(border.color, 0.1);
     }
+    border.color = crate::contrast::against(border.color, &[fill], crate::contrast::GRAPHIC);
     let p = ui.painter();
     p.rect(rect, 3, fill, border, StrokeKind::Inside);
     let center = rect.center();

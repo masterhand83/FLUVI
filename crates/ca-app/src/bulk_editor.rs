@@ -87,7 +87,10 @@ impl BulkEditor {
                     });
                 }
                 if let Some(error) = self.error {
-                    ui.colored_label(egui::Color32::RED, geometry_error_message(shell, error));
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        geometry_error_message(shell, error),
+                    );
                 }
                 apply = ui.button(shell.tr("bulkStreetEditor.apply", &[])).clicked();
             });

@@ -105,7 +105,12 @@ fn show_source(ui: &mut Ui, source: &str) {
     let stripe = visuals
         .code_bg_color
         .lerp_to_gamma(visuals.window_fill, 0.55);
-    let job = highlight(source, muted, visuals.dark_mode);
+    let job = highlight(
+        source,
+        muted,
+        visuals.dark_mode,
+        &[visuals.code_bg_color, stripe],
+    );
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let gutter = 32.0;
     let gap = 10.0;
@@ -137,13 +142,19 @@ fn show_source(ui: &mut Ui, source: &str) {
     });
 }
 
-fn highlight(source: &str, muted: Color32, dark: bool) -> LayoutJob {
+fn highlight(source: &str, muted: Color32, dark: bool, backgrounds: &[Color32]) -> LayoutJob {
     let [key, string, number, literal] = if dark {
         [0xF5BCF0, 0xA8E4D4, 0xF9D590, 0xC9B4FF]
     } else {
         [0x831C70, 0x126454, 0x824C12, 0x6242A1]
     }
-    .map(|rgb| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
+    .map(|rgb| {
+        crate::contrast::against(
+            Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
+            backgrounds,
+            crate::contrast::TEXT,
+        )
+    });
     let mut job = LayoutJob::default();
     let mut chars = source.char_indices().peekable();
     while let Some((start, first)) = chars.next() {
@@ -205,7 +216,7 @@ mod tests {
     fn json_highlight_keeps_source_and_colors_each_token_kind() {
         let source = "{\n  \"clé\": \"a\\\"b\", \"size\": -1.5e+2, \"active\": false\n}";
         let punctuation = Color32::GRAY;
-        let job = highlight(source, punctuation, true);
+        let job = highlight(source, punctuation, true, &[Color32::BLACK]);
         assert_eq!(job.text, source);
 
         for (text, rgb) in [

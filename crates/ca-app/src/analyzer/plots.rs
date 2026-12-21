@@ -3,10 +3,10 @@ use crate::shell::Translator;
 use ca_analysis::Report;
 use resvg::{tiny_skia, usvg};
 
-const COLORS: [&str; 5] = ["#0d6efd", "#d39e00", "#198754", "#fd7e14", "#dc3545"];
+const COLORS: [&str; 5] = ["#0d6efd", "#926700", "#198754", "#c35312", "#dc3545"];
 const METRICS: [(usize, &str, &str); 3] = [
     (0, "analyzer.density", "#2879b6"),
-    (1, "analyzer.flow", "#d77a12"),
+    (1, "analyzer.flow", "#a9580c"),
     (3, "analyzer.speed", "#198754"),
 ];
 
@@ -166,9 +166,9 @@ fn heat_color(ratio: f64) -> String {
     let t = ratio.clamp(0., 1.);
     format!(
         "#{:02x}{:02x}{:02x}",
-        255 - (70. * t) as u8,
-        245 - (220. * t) as u8,
-        190 - (165. * t) as u8
+        184 - (40. * t) as u8,
+        140 - (125. * t) as u8,
+        34 - (19. * t) as u8
     )
 }
 fn fundamental(report: &Report, tr: &Translator) -> String {

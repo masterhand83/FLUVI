@@ -318,16 +318,15 @@ impl CurveEditor {
                 let invalid = dragged.is_some_and(|d| {
                     d.error.is_some() && pair.iter().any(|(point, _)| *point == d.point)
                 });
-                painter.line_segment(
+                crate::map::ink::segment(
+                    painter,
                     [screen(position(pair[0])), screen(position(pair[1]))],
-                    egui::Stroke::new(
-                        1.0_f32,
-                        if invalid {
-                            egui::Color32::RED
-                        } else {
-                            egui::Color32::GRAY
-                        },
-                    ),
+                    1.5,
+                    if invalid {
+                        egui::Color32::RED
+                    } else {
+                        egui::Color32::LIGHT_GRAY
+                    },
                 );
             }
         }
@@ -341,7 +340,8 @@ impl CurveEditor {
             } else {
                 screen(h.position)
             };
-            painter.circle_filled(
+            crate::map::ink::marker(
+                painter,
                 pos,
                 5.0,
                 if dragged.is_some_and(|d| d.point == h.point && d.error.is_some()) {

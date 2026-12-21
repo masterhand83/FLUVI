@@ -1736,7 +1736,8 @@ impl eframe::App for App {
                 .expect("map")
                 .paint_vertices(ui.painter(), map.rect);
             if let Some(error) = map.geometry_error {
-                ui.painter().text(
+                ca_app::map::ink::label(
+                    ui.painter(),
                     map.rect.left_top() + egui::vec2(12.0, 12.0),
                     egui::Align2::LEFT_TOP,
                     ca_app::inspector::geometry_error_message(&self.shell, error),
@@ -1745,7 +1746,8 @@ impl eframe::App for App {
                 );
             }
             if map.vertex_mode {
-                ui.painter().text(
+                ca_app::map::ink::label(
+                    ui.painter(),
                     map.rect.left_top() + egui::vec2(12.0, 12.0),
                     egui::Align2::LEFT_TOP,
                     self.shell.tr("vertices.mode", &[]),

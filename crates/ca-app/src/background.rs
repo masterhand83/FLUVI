@@ -29,7 +29,8 @@ impl Background {
                 rect.left() + (point[0] - view.origin[0]) / view.span[0] * rect.width(),
                 rect.top() + (point[1] - view.origin[1]) / view.span[1] * rect.height(),
             );
-            painter.text(
+            crate::map::ink::label(
+                painter,
                 pos,
                 egui::Align2::CENTER_CENTER,
                 label,

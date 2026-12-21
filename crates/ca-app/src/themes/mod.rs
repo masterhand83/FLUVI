@@ -2,7 +2,7 @@
 pub(crate) mod glow;
 use eframe::egui::{self, Color32, Stroke};
 use serde_json::Value;
-use std::{collections::BTreeMap, io, io::Read, path::Path};
+use std::{collections::BTreeMap, io, io::Read, path::Path, sync::OnceLock};
 
 pub const MAX_BYTES: u64 = 64 * 1024;
 
@@ -13,6 +13,7 @@ pub struct Theme {
     dark: bool,
     colors: BTreeMap<String, Color32>,
     document: Value,
+    visuals: [OnceLock<egui::Visuals>; 2],
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -99,6 +100,7 @@ impl Theme {
             dark,
             colors,
             document,
+            visuals: Default::default(),
         })
     }
 
@@ -131,6 +133,12 @@ impl Theme {
         } else {
             self.dark
         };
+        self.visuals[usize::from(dark)]
+            .get_or_init(|| self.build_visuals(dark))
+            .clone()
+    }
+
+    fn build_visuals(&self, dark: bool) -> egui::Visuals {
         let mut v = if dark {
             egui::Visuals::dark()
         } else {
@@ -177,6 +185,7 @@ impl Theme {
             v.widgets.hovered.bg_stroke = Stroke::new(1_f32, *accent);
             v.widgets.active.bg_stroke = Stroke::new(1_f32, *accent);
         }
+        crate::contrast::apply_theme(&mut v);
         v
     }
 }

@@ -53,7 +53,7 @@ impl Default for RoadAppearance {
     fn default() -> Self {
         Self {
             surface: [48, 48, 74],
-            edges: [119, 116, 152],
+            edges: [133, 130, 164],
             dividers: [239, 234, 255],
             resolution: RoadResolution::Balanced,
         }

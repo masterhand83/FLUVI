@@ -4,6 +4,8 @@ pub use ca_core::heatmap::Snapshot as HeatmapFrame;
 use eframe::egui;
 
 const BACKGROUND: egui::Color32 = egui::Color32::from_rgb(235, 239, 242);
+const EMPTY: egui::Color32 = egui::Color32::from_rgb(91, 101, 116);
+const OBSTACLE: egui::Color32 = egui::Color32::from_rgb(16, 21, 30);
 const HALF_LENGTH: f32 = 0.52; // Small overlap avoids seams between adjacent cells.
 const HALF_WIDTH: f32 = 0.8; // Display only: 60% thicker across the lane.
 
@@ -96,6 +98,7 @@ fn render(
         .filter(|tile| tile.density.is_some() && !tile.obstacle);
     let obstacles = frame.tiles.iter().filter(|tile| tile.obstacle);
     for tile in empty.chain(occupied).chain(obstacles) {
+        let occupied = tile.density.is_some() && !tile.obstacle;
         let center: [f32; 2] = std::array::from_fn(|i| (tile.center[i] - minimum[i]) * scale);
         let radius = half_extents(tile.axis).map(|value| value * scale + 1.);
         let start: [usize; 2] =
@@ -103,11 +106,11 @@ fn render(
         let end: [usize; 2] =
             std::array::from_fn(|i| ((center[i] + radius[i]).ceil() as usize).min(size[i]));
         let color = if tile.obstacle {
-            egui::Color32::from_rgb(155, 165, 176)
+            OBSTACLE
         } else if let Some(density) = tile.density {
             density_color(density)
         } else {
-            egui::Color32::from_rgb(198, 205, 211)
+            EMPTY
         };
         for y in start[1]..end[1] {
             for x in start[0]..end[0] {
@@ -121,6 +124,13 @@ fn render(
                     (distance * scale + 0.5).clamp(0., 1.)
                 };
                 if coverage > 0. {
+                    // The outline separates pale heat colors from both the
+                    // light canvas and neighboring occupied cells.
+                    let color = if occupied && scale >= 4. && distance * scale < 1.5 {
+                        EMPTY
+                    } else {
+                        color
+                    };
                     let pixel = &mut image.pixels[y * size[0] + x];
                     let rgb: [u8; 3] = std::array::from_fn(|i| {
                         (color[i] as f32 * coverage + pixel[i] as f32 * (1. - coverage)).round()

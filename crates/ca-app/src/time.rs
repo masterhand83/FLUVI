@@ -181,7 +181,10 @@ impl TimeDialogs {
                     if let Some(clock) = clock {
                         ui.label(display_clock(clock, shell.translator()));
                     } else {
-                        ui.colored_label(egui::Color32::RED, shell.tr("clock.invalidTime", &[]));
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            shell.tr("clock.invalidTime", &[]),
+                        );
                     }
                     ui.label(shell.tr("clock.resetWarning", &[]));
                     if ui
@@ -254,7 +257,10 @@ impl TimeDialogs {
                         });
                     let candidate = draft.candidate();
                     if candidate.is_none() {
-                        ui.colored_label(egui::Color32::RED, shell.tr("clock.invalidProfile", &[]));
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            shell.tr("clock.invalidProfile", &[]),
+                        );
                     }
                     if ui
                         .add_enabled(

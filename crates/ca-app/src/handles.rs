@@ -464,7 +464,8 @@ impl GeometryHandles {
         };
         for p in &ends[..count] {
             let p = camera.world_to_screen(std::array::from_fn(|i| p[i] as f32 + self.shift[i]));
-            painter.circle_filled(
+            crate::map::ink::marker(
+                painter,
                 rect.min + egui::vec2(p[0], p[1]),
                 6.0,
                 if invalid {

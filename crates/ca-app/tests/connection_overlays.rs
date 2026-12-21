@@ -70,8 +70,8 @@ fn toolbar_hides_and_shows_every_arrow_at_physical_cell_centers() {
             .iter()
             .filter(|s| matches!(s.shape, egui::Shape::LineSegment { .. }))
             .count();
-        // egui paints an arrow with one shaft and two head segments.
-        assert_eq!(lines, expected * 3);
+        // Each arrow has a shaft and two head segments, with a dark outline.
+        assert_eq!(lines, expected * 6);
     }
 }
 
@@ -157,16 +157,28 @@ fn saved_connection_arrows_keep_their_type_colors_after_map_load() {
             );
         });
     });
-    let colors: Vec<_> = output
+    let lines: Vec<_> = output
         .shapes
         .iter()
         .filter_map(|s| match s.shape {
-            egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+            egui::Shape::LineSegment { points, stroke } => Some((points, stroke)),
             _ => None,
         })
         .collect();
-    assert_eq!(colors.len(), 15);
-    assert_eq!(&colors[0..3], &[egui::Color32::from_rgb(34, 197, 94); 3]);
-    assert_eq!(&colors[3..6], &[egui::Color32::from_rgb(249, 115, 22); 3]);
-    assert_eq!(&colors[6..15], &[egui::Color32::from_rgb(168, 85, 247); 9]);
+    assert_eq!(lines.len(), 30);
+    for (arrow, rgb) in lines.as_chunks::<6>().0.iter().zip([
+        [34, 197, 94],
+        [249, 115, 22],
+        [168, 85, 247],
+        [168, 85, 247],
+        [168, 85, 247],
+    ]) {
+        let color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        for ((outline_points, outline), (points, stroke)) in arrow[..3].iter().zip(&arrow[3..]) {
+            assert_eq!(outline_points, points);
+            assert_eq!(outline.color, egui::Color32::BLACK);
+            assert!(outline.width > stroke.width);
+            assert_eq!(stroke.color, color);
+        }
+    }
 }
