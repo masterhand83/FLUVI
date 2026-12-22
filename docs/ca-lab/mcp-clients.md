@@ -160,7 +160,9 @@ connect directly, record **unsupported for this workflow** and the reason.
     "initial":{"clock":[1,8,0,0],"fillProbability":0.05},"metricStreets":[0]}
    ```
 
-   Replace both example identifiers. Watch playback. Use the returned
+   Copy `mapSession` and `revision` from the latest `map_snapshot`.
+   For `metricStreets`, use a valid zero-based street index. `[0]` selects
+   the first street. Watch playback. Use the returned
    `jobId` with `experiment_status`. Record intermediate `actualTicks`
    and confirm completion at 60 ticks and 120 simulated seconds.
    Check `experiment_result` for 60 measurements, units and final values.
