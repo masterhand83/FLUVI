@@ -425,6 +425,7 @@ dependencies = [
  "resvg",
  "rfd",
  "rmcp",
+ "same-file",
  "serde",
  "serde_json",
  "time",

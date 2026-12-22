@@ -10,6 +10,14 @@ pub enum FileResult {
     Failed(&'static str),
 }
 
+/// Write the file selected in the native Save dialog, including replacement.
+pub fn save_file(path: &std::path::Path, text: &str) -> FileResult {
+    match std::fs::write(path, text) {
+        Ok(()) => FileResult::Saved,
+        Err(_) => FileResult::Failed("mapFiles.saveError"),
+    }
+}
+
 pub fn start(
     save: Option<String>,
     title: String,
@@ -25,10 +33,7 @@ pub fn start(
             let result = if let Some(text) = save {
                 match dialog.set_file_name("map.json").save_file() {
                     None => FileResult::Cancelled,
-                    Some(path) => match std::fs::write(path, &text) {
-                        Ok(()) => FileResult::Saved,
-                        Err(_) => FileResult::Failed("mapFiles.saveError"),
-                    },
+                    Some(path) => save_file(&path, &text),
                 }
             } else {
                 match dialog.pick_file() {

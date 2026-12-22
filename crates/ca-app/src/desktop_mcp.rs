@@ -441,7 +441,9 @@ impl Listener {
                             }
                         }
                     });
-                    // Dropping the runtime also closes active HTTP streams and sessions.
+                    // Close streams and sessions without making the desktop
+                    // wait for blocking file operations during listener shutdown.
+                    runtime.shutdown_background();
                 })?;
             server.worker = Some((stop, worker));
             Ok::<_, io::Error>(())

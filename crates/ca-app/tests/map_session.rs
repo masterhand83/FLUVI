@@ -138,3 +138,19 @@ fn invalid_topology_after_valid_roads_never_resets_the_current_session() {
     assert!(state.playing && state.draft);
     assert_eq!(session.document().to_json(), before);
 }
+
+#[test]
+fn native_save_replaces_the_selected_map() {
+    use ca_app::map_files::{FileResult, save_file};
+    let path = std::env::temp_dir().join(format!("{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(
+        &path,
+        include_bytes!("../../ca-core/tests/fixtures/map-v1.json"),
+    )
+    .unwrap();
+    let replacement = r#"{"calles":[]}"#;
+    assert!(matches!(save_file(&path, replacement), FileResult::Saved));
+    let saved = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved, replacement.as_bytes());
+}

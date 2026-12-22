@@ -731,7 +731,7 @@ impl Server {
             Ok(Outcome::Progress(progress)) => CallToolResult::structured(json!(progress)),
             Ok(Outcome::Record(run)) => {
                 let Some(export) = export else {
-                    return CallToolResult::structured(json!(run.record(1024)));
+                    return CallToolResult::structured(json!(run.page()));
                 };
                 let client = self.client.clone();
                 match tokio::task::spawn_blocking(move || export.write(&client, run))

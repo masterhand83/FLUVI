@@ -44,10 +44,20 @@ pub(super) struct Id {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Page {
-    pub(super) job_id: String,
-    pub(super) run_index: Option<usize>,
+    job_id: String,
+    run_index: Option<usize>,
     /// Number of measurements to skip. Defaults to zero.
-    pub(super) offset: Option<usize>,
+    offset: Option<usize>,
+}
+
+impl Page {
+    pub(super) fn first(job_id: String, run_index: Option<usize>) -> Self {
+        Self {
+            job_id,
+            run_index,
+            offset: None,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
@@ -601,9 +611,17 @@ impl Job {
 }
 
 impl Finished {
-    pub(super) fn record(&self, limit: usize) -> Record<'_> {
+    pub(super) fn page(&self) -> Record<'_> {
+        self.record(self.offset, 1024)
+    }
+
+    pub(super) fn full_record(&self) -> Record<'_> {
+        self.record(0, usize::MAX)
+    }
+
+    fn record(&self, offset: usize, limit: usize) -> Record<'_> {
         let job = &self.job;
-        let rest = &job.metrics.history()[self.offset..];
+        let rest = &job.metrics.history()[offset..];
         let end = rest.len().min(limit);
         let mut progress = job.progress();
         progress.batch = self.batch.clone().map(Box::new);
@@ -621,7 +639,7 @@ impl Finished {
             units: serde_json::json!({"population":"vehicles","density":"%","speed":"%",
                 "netChange":"vehicles/s","throughput":"vehicles/s","entropy":"bits","elapsedSeconds":"s"}),
             measurements: Measurements(&rest[..end]),
-            next_offset: (end < rest.len()).then_some(self.offset + end),
+            next_offset: (end < rest.len()).then_some(offset + end),
         }
     }
 }

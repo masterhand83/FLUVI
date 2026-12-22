@@ -9,6 +9,7 @@ license = "MIT"
 
 [workspace.dependencies]
 cap-std = "=4.0.3"
+same-file = "=1.0.6"
 ca-core = { path = "crates/ca-core" }
 ca-gpu = { path = "crates/ca-gpu" }
 ca-analysis = { path = "crates/ca-analysis" }

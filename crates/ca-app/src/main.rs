@@ -7,6 +7,9 @@ use crossbeam_channel::bounded;
 use eframe::{egui, wgpu};
 use tracing_subscriber::EnvFilter;
 
+const HEADLESS_USAGE: &str =
+    "--headless [--no-execution] [--allow-scenario-writes] [--export-dir DIR]";
+
 fn smoke_frames(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option<u64>> {
     let mut args = args.into_iter();
     match args.next().as_deref() {
@@ -20,9 +23,9 @@ fn smoke_frames(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option
             ensure!(args.next().is_none(), "unexpected extra argument");
             Ok(Some(frames))
         }
-        Some(arg) => bail!(
-            "unknown argument: {arg}; usage: ca-app [--smoke-frames N | --headless [--no-execution] [--allow-scenario-writes] [--export-dir DIR]]"
-        ),
+        Some(arg) => {
+            bail!("unknown argument: {arg}; usage: ca-app [--smoke-frames N | {HEADLESS_USAGE}]")
+        }
     }
 }
 
@@ -43,9 +46,7 @@ fn main() -> anyhow::Result<()> {
                             .into(),
                     );
                 }
-                _ => bail!(
-                    "usage: ca-app --headless [--no-execution] [--allow-scenario-writes] [--export-dir DIR]"
-                ),
+                _ => bail!("usage: ca-app {HEADLESS_USAGE}"),
             }
         }
         return Ok(ca_app::desktop_mcp::run_headless(execute, writes, output)?);

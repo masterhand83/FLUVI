@@ -244,7 +244,8 @@ runs can have partial results.
 
 FLUVI writes a temporary file in the approved folder and creates a hard
 link to publish the completed file. Use a file system that supports hard
-links. Keep the folder in place during export. If you get
+links. If you get `destination_changed`, check the original folder for
+the file and approve the folder again. If you get
 `destination_exists`, choose a new name. Native Save and Export dialogs
 keep their usual replacement behavior.
 

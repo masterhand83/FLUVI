@@ -167,14 +167,63 @@ fn empty_run(client: &mut Client) -> serde_json::Value {
     }
 }
 
+struct Research {
+    root: std::path::PathBuf,
+    dir: std::path::PathBuf,
+    child: std::process::Child,
+    client: Client,
+}
+
+impl Research {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dir = root.join("approved");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (child, client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
+        Self {
+            root,
+            dir,
+            child,
+            client,
+        }
+    }
+}
+
+impl Drop for Research {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let status = self.child.wait();
+        let cleanup = std::fs::remove_dir_all(&self.root);
+        if !std::thread::panicking() {
+            assert!(status.unwrap().success());
+            cleanup.unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn research_export_rejects_a_replaced_approved_folder() {
+    let Research {
+        root, dir, client, ..
+    } = &mut Research::new();
+    let mut args = empty_run(client);
+    args["fileName"] = json!("wrong.json");
+    let moved = root.join("moved");
+    std::fs::rename(&*dir, &moved).unwrap();
+    std::os::unix::fs::symlink(&*root, &*dir).unwrap();
+    let result = call(client, "experiment_export", args);
+    assert_eq!(result["code"], "destination_changed", "{result}");
+    assert!(!root.join("wrong.json").exists());
+    assert!(!moved.join("wrong.json").exists());
+}
+
 #[test]
 fn research_export_includes_the_entire_seeded_record() {
-    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir(&dir).unwrap();
-    let (mut child, mut client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
-    let mut args = empty_run(&mut client);
+    let Research { dir, client, .. } = &mut Research::new();
+    let mut args = empty_run(client);
     args["fileName"] = json!("empty.json");
-    let result = call(&mut client, "experiment_export", args);
+    let result = call(client, "experiment_export", args);
     let path = dir.canonicalize().unwrap().join("empty.json");
     assert_eq!(result["path"], json!(path), "{result}");
     let record: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -184,9 +233,6 @@ fn research_export_includes_the_entire_seeded_record() {
     assert_eq!(record["measurements"][1024]["elapsedSeconds"], 2050);
     assert_eq!(record["measurements"][1024]["population"], 0);
     assert_eq!(record["nextOffset"], serde_json::Value::Null);
-    drop(child.stdin.take());
-    assert!(child.wait().unwrap().success());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -224,11 +270,10 @@ fn research_export_requires_a_separate_session_grant() {
 #[test]
 fn research_export_refuses_source_aliases_and_directory_traversal() {
     use std::fs;
-    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    let dir = root.join("approved");
-    fs::create_dir_all(&dir).unwrap();
-    let (mut child, mut client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
-    let mut args = empty_run(&mut client);
+    let Research {
+        root, dir, client, ..
+    } = &mut Research::new();
+    let mut args = empty_run(client);
     let source = dir.join("source.json");
     let original = include_bytes!("../../ca-core/tests/fixtures/map-v1.json");
     fs::write(&source, original).unwrap();
@@ -236,7 +281,7 @@ fn research_export_refuses_source_aliases_and_directory_traversal() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        symlink(&root, dir.join("outside")).unwrap();
+        symlink(&*root, dir.join("outside")).unwrap();
         symlink(&source, dir.join("link.json")).unwrap();
         symlink(root.join("escape.json"), dir.join("dangling.json")).unwrap();
     }
@@ -249,7 +294,7 @@ fn research_export_refuses_source_aliases_and_directory_traversal() {
         "dangling.json",
     ] {
         args["fileName"] = json!(name);
-        let error = call(&mut client, "experiment_export", args.clone());
+        let error = call(client, "experiment_export", args.clone());
         assert_eq!(error["code"], "destination_exists", "{error}");
         assert!(error["message"].as_str().unwrap().contains("new fileName"));
         assert_eq!(fs::read(&source).unwrap(), original);
@@ -263,23 +308,18 @@ fn research_export_refuses_source_aliases_and_directory_traversal() {
     ] {
         args["fileName"] = json!(name);
         assert_eq!(
-            call(&mut client, "experiment_export", args.clone())["code"],
+            call(client, "experiment_export", args.clone())["code"],
             "invalid_destination"
         );
     }
     assert!(!root.join("escape.json").exists());
-    drop(child.stdin.take());
-    assert!(child.wait().unwrap().success());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn research_export_race_publishes_one_complete_file() {
-    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir(&dir).unwrap();
-    let (mut child, mut client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
+    let Research { dir, client, .. } = &mut Research::new();
     let mut other = client.reconnect();
-    let mut args = empty_run(&mut client);
+    let mut args = empty_run(client);
     args["fileName"] = json!("race.json");
     let gate = std::sync::Barrier::new(2);
     let race = |c: &mut Client| {
@@ -288,7 +328,7 @@ fn research_export_race_publishes_one_complete_file() {
     };
     let results = std::thread::scope(|scope| {
         let task = scope.spawn(|| race(&mut other));
-        [race(&mut client), task.join().unwrap()]
+        [race(client), task.join().unwrap()]
     });
     assert_eq!(
         results.iter().filter(|r| r["path"].is_string()).count(),
@@ -302,14 +342,11 @@ fn research_export_race_publishes_one_complete_file() {
             .count(),
         1
     );
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
     let record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.join("race.json")).unwrap()).unwrap();
     assert_eq!(record["measurements"].as_array().unwrap().len(), 1025);
     assert_eq!(record["measurements"][1024]["elapsedSeconds"], 2050);
-    drop(child.stdin.take());
-    assert!(child.wait().unwrap().success());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn launch_headless(options: &[&str]) -> (std::process::Child, Client) {

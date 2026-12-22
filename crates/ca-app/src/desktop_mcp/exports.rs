@@ -2,6 +2,7 @@
 use super::{Client, experiment};
 use cap_std::fs::{Dir, OpenOptions};
 use rmcp::schemars::{self, JsonSchema};
+use same_file::Handle;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, BufWriter, Write},
@@ -12,17 +13,31 @@ use std::{
 pub struct ExportDirectory {
     path: PathBuf,
     dir: Dir,
+    identity: Handle,
 }
 
 impl ExportDirectory {
     pub fn open(path: PathBuf) -> io::Result<Arc<Self>> {
         let path = path.canonicalize()?;
         let dir = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
-        Ok(Arc::new(Self { path, dir }))
+        let identity = Handle::from_file(dir.try_clone()?.into_std_file())?;
+        Ok(Arc::new(Self {
+            path,
+            dir,
+            identity,
+        }))
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn check_path(&self) -> Result<(), Failure> {
+        if Handle::from_path(&self.path).is_ok_and(|current| current == self.identity) {
+            Ok(())
+        } else {
+            Err(CHANGED)
+        }
     }
 }
 
@@ -57,6 +72,10 @@ pub(super) struct Export {
 }
 
 pub(super) type Failure = (&'static str, &'static str);
+const CHANGED: Failure = (
+    "destination_changed",
+    "The output location changed. Check the folder and approve it again.",
+);
 const DENIED: Failure = (
     "access_denied",
     "Approve an export folder for this client or start headless with --export-dir DIR.",
@@ -82,11 +101,7 @@ impl Request {
             ));
         }
         Ok((
-            experiment::Page {
-                job_id: self.job_id,
-                run_index: self.run_index,
-                offset: None,
-            },
+            experiment::Page::first(self.job_id, self.run_index),
             Export {
                 _permit: EXPORT_SLOTS
                     .try_acquire()
@@ -123,14 +138,17 @@ impl Export {
         if !authorized() {
             return Err(DENIED);
         }
+        self.directory.check_path()?;
         let file = dir
             .open_with(&temporary, OpenOptions::new().write(true).create_new(true))
             .map_err(|_| IO_ERROR)?;
         let result = (|| {
             let mut out = BufWriter::new(file);
-            serde_json::to_writer(&mut out, &run.record(usize::MAX)).map_err(|_| IO_ERROR)?;
+            serde_json::to_writer(&mut out, &run.full_record()).map_err(|_| IO_ERROR)?;
             out.flush().map_err(|_| IO_ERROR)?;
-            drop(out);
+            let file = out.into_inner().map_err(|_| IO_ERROR)?;
+            let written = Handle::from_file(file.into_std()).map_err(|_| IO_ERROR)?;
+            self.directory.check_path()?;
             if !authorized() {
                 return Err(DENIED);
             }
@@ -146,6 +164,9 @@ impl Export {
                     IO_ERROR
                 }
             })?;
+            if !Handle::from_path(&path).is_ok_and(|published| published == written) {
+                return Err(CHANGED);
+            }
             Ok(Created { path })
         })();
         if let Err(error) = dir.remove_file(temporary) {
