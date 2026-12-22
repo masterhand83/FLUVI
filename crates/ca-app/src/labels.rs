@@ -237,7 +237,7 @@ pub fn street_label(road: &StreetPlacement, lanes: usize, length: usize) -> Labe
             ],
             [-angle.sin() as f32, angle.cos() as f32],
         )
-    } else if road.curved && road.vertices.len() >= 2 {
+    } else if road.has_legacy_curve() {
         legacy_midpoint(road, length)
     } else {
         let angle = -road.angle_degrees.to_radians();

@@ -235,6 +235,10 @@ impl Calle {
             .unwrap_or(LaneDirection::Forward)
     }
 
+    pub fn lane_generation_enabled(&self, lane: usize) -> bool {
+        self.config.lane_generation_enabled.get(lane) != Some(&Some(false))
+    }
+
     pub fn entry_cell(&self, lane: usize) -> usize {
         match self.lane_direction(lane) {
             LaneDirection::Forward => 0,
@@ -371,7 +375,7 @@ impl Calle {
         let probability =
             override_probability.unwrap_or(self.config.generation_probability) * multiplier;
         for lane in 0..self.config.carriles {
-            if self.config.lane_generation_enabled.get(lane) == Some(&Some(false)) {
+            if !self.lane_generation_enabled(lane) {
                 continue;
             }
             let entry = lane * self.config.tamano + self.entry_cell(lane);

@@ -111,6 +111,10 @@ pub fn initialize_vertices(length: usize) -> Vec<Vertex> {
 }
 
 impl StreetPlacement {
+    pub fn has_legacy_curve(&self) -> bool {
+        self.curved && self.vertices.len() >= 2
+    }
+
     pub fn set_vertex_offset(&mut self, vertex: usize, offset: f64) -> bool {
         if self.bezier.is_some()
             || self.roundabout.is_some()
@@ -186,26 +190,23 @@ impl StreetPlacement {
             return;
         }
         let mut prefix = self.origin;
+        let curved = self.has_legacy_curve();
         for index in 0..length {
             let rad = -self.angle_at(index).to_radians();
             let axis = [rad.cos(), rad.sin()];
             let normal = [-axis[1], axis[0]];
-            if self.curved && self.vertices.len() >= 2 && index > 0 {
+            if curved && index > 0 {
                 for i in 0..2 {
                     prefix[i] += axis[i];
                 }
             }
             for lane in 0..lanes {
-                let lateral = if self.curved && self.vertices.len() >= 2 {
+                let lateral = if curved {
                     lane as f64 - (lanes - 1) as f64 / 2.0
                 } else {
                     lane as f64 + 0.5
                 };
-                let forward = if self.curved && self.vertices.len() >= 2 {
-                    0.5
-                } else {
-                    index as f64 + 0.5
-                };
+                let forward = if curved { 0.5 } else { index as f64 + 0.5 };
                 centers[lane][index] = std::array::from_fn(|i| {
                     (prefix[i] + axis[i] * forward + normal[i] * lateral) as f32
                 });

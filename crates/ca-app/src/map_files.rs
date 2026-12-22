@@ -1,7 +1,28 @@
 //! Native dialogs and disk access stay off the UI/render thread.
-use ca_core::map_json::MapDocument;
+use ca_core::map_json::{MapDocument, MapError};
 use crossbeam_channel::{Receiver, bounded};
-use std::io::Read;
+use std::{fs::File, io::Read};
+
+pub(crate) enum ReadError {
+    Io,
+    TooLarge,
+    InvalidEncoding,
+    InvalidMap(MapError),
+}
+
+pub(crate) fn read_project(reader: impl Read) -> Result<MapDocument, ReadError> {
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ReadError::Io)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(ReadError::TooLarge);
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| ReadError::InvalidEncoding)?;
+    MapDocument::parse(text).map_err(ReadError::InvalidMap)
+}
 
 pub enum FileResult {
     Opened(MapDocument),
@@ -33,20 +54,16 @@ pub fn start(
             } else {
                 match dialog.pick_file() {
                     None => FileResult::Cancelled,
-                    Some(path) => {
-                        let mut text = String::new();
-                        match std::fs::File::open(path)
-                            .and_then(|f| f.take(16 * 1024 * 1024 + 1).read_to_string(&mut text))
-                        {
-                            Ok(_) if text.len() <= 16 * 1024 * 1024 => {
-                                match MapDocument::parse(&text) {
-                                    Ok(map) => FileResult::Opened(map),
-                                    Err(error) => FileResult::Failed(error.translation_key()),
-                                }
-                            }
-                            _ => FileResult::Failed("mapFiles.invalidFile"),
+                    Some(path) => match File::open(path)
+                        .map_err(|_| ReadError::Io)
+                        .and_then(read_project)
+                    {
+                        Ok(map) => FileResult::Opened(map),
+                        Err(ReadError::InvalidMap(error)) => {
+                            FileResult::Failed(error.translation_key())
                         }
-                    }
+                        Err(_) => FileResult::Failed("mapFiles.invalidFile"),
+                    },
                 }
             };
             let _ = tx.try_send(result);

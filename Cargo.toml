@@ -29,6 +29,9 @@ tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
 anyhow = "=1.0.105"
 serde_json = { version = "=1.0.149", features = ["preserve_order"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+rmcp = { version = "=3.16.0", default-features = false }
+tokio = "=1.54.1"
 thiserror = "=2.0.21"
 pollster = "=1.0.3"
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
