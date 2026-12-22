@@ -496,6 +496,18 @@ impl TrafficScene {
         self.shift
     }
 
+    /// Copy just the edited street back to the experiment's map coordinates.
+    pub fn update_heatmap_street(&self, street: usize, frame: &mut ca_core::heatmap::Snapshot) {
+        let range = self.street_tiles[street].clone();
+        for (tile, display) in frame.tiles[range.clone()]
+            .iter_mut()
+            .zip(&self.tiles[range])
+        {
+            tile.center = std::array::from_fn(|i| display.center[i] - self.shift[i]);
+            tile.axis = display.axis;
+        }
+    }
+
     /// Update only this street in preallocated CPU/GPU layout storage.
     pub fn set_vertex_offset(&mut self, street: usize, vertex: usize, offset: f64) -> bool {
         let Some(placement) = self.placements.get_mut(street) else {

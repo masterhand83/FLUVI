@@ -10,6 +10,13 @@ pub struct Tile {
     pub obstacle: bool,
 }
 
+impl Tile {
+    fn sample(&mut self, street: &Calle, lane: usize, index: usize) {
+        self.density = local_density(street, lane, index);
+        self.obstacle = street.cells()[lane * street.config().tamano + index] == 7;
+    }
+}
+
 #[derive(Default)]
 pub struct Snapshot {
     pub tiles: Vec<Tile>,
@@ -55,12 +62,10 @@ impl Snapshot {
         for (id, street) in streets.iter().enumerate() {
             for (lane, centers) in geometry[id].centers.iter().enumerate() {
                 for (index, &center) in centers.iter().enumerate() {
-                    *tiles.next().expect("snapshot topology matches geometry") = Tile {
-                        center,
-                        axis: axes[id][lane][index],
-                        density: local_density(street, lane, index),
-                        obstacle: street.cells()[lane * street.config().tamano + index] == 7,
-                    };
+                    let tile = tiles.next().expect("snapshot topology matches geometry");
+                    tile.center = center;
+                    tile.axis = axes[id][lane][index];
+                    tile.sample(street, lane, index);
                 }
             }
         }
@@ -77,10 +82,9 @@ impl Snapshot {
         let mut tiles = self.tiles.iter_mut();
         for street in streets {
             let length = street.config().tamano;
-            for (i, &cell) in street.cells().iter().enumerate() {
+            for i in 0..street.cells().len() {
                 let tile = tiles.next().expect("unchanged experiment geometry");
-                tile.density = local_density(street, i / length, i % length);
-                tile.obstacle = cell == 7;
+                tile.sample(street, i / length, i % length);
             }
         }
         assert!(tiles.next().is_none());

@@ -69,6 +69,14 @@ pub(super) struct Export {
     _permit: tokio::sync::SemaphorePermit<'static>,
     directory: Arc<ExportDirectory>,
     name: String,
+    pub format: Format,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Format {
+    Csv,
+    Json,
+    Zip,
 }
 
 pub(super) type Failure = (&'static str, &'static str);
@@ -89,17 +97,21 @@ impl Request {
     pub fn prepare(self, client: &Client) -> Result<(experiment::Page, Export), Failure> {
         Ok((
             experiment::Page::first(self.job_id, self.run_index),
-            Export::new(client, self.file_name, &["json"])?,
+            Export::new(client, self.file_name, &[Format::Json])?,
         ))
     }
 }
 
 impl Export {
-    pub fn new(client: &Client, name: String, extensions: &[&str]) -> Result<Self, Failure> {
+    pub fn new(client: &Client, name: String, formats: &[Format]) -> Result<Self, Failure> {
         let directory = client.export_directory().ok_or(DENIED)?;
-        if !name
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| extensions.contains(&ext))
+        let format = match name.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("csv") => Format::Csv,
+            Some("json") => Format::Json,
+            Some("zip") => Format::Zip,
+            _ => return Err(("invalid_destination", "Use a supported file extension.")),
+        };
+        if !formats.contains(&format)
             || name.starts_with('.')
             || !name
                 .bytes()
@@ -116,11 +128,8 @@ impl Export {
                 .map_err(|_| ("busy", "Wait for another export to finish."))?,
             directory,
             name,
+            format,
         })
-    }
-
-    pub fn extension(&self) -> &str {
-        self.name.rsplit_once('.').expect("validated extension").1
     }
 }
 

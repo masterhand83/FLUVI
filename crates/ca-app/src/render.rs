@@ -794,7 +794,7 @@ impl Resources {
                         .scene
                         .set_vertex_offset(edit.street, edit.vertex, edit.offset);
                     if accepted {
-                        self.experiments.reconcile(self.scene.document(), None);
+                        self.experiments.vertex_changed(&self.scene, edit.street);
                         self.display.upload_street(queue, &self.scene, edit.street);
                     }
                     false

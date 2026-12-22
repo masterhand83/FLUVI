@@ -358,6 +358,12 @@ impl ExperimentRuns {
         }
     }
 
+    pub fn vertex_changed(&mut self, scene: &ca_gpu::TrafficScene, street: usize) {
+        if let Some(job) = self.active() {
+            scene.update_heatmap_street(street, &mut job.heatmap);
+        }
+    }
+
     pub fn reconcile(&mut self, map: &MapDocument, deleted: Option<usize>) {
         if let Some(job) = self.active() {
             job.heatmap = ca_core::heatmap::Snapshot::from_document(map);
@@ -648,7 +654,15 @@ impl Finished {
         let progress = self.job.progress();
         result["runStatus"] = serde_json::json!(progress.status);
         result["simulatedSeconds"] = progress.simulated_seconds.into();
-        result["metricStreets"] = serde_json::json!(self.job.request.run().metric_streets);
+        result["requestedMetricStreets"] = serde_json::json!(self.job.request.run().metric_streets);
+        result["metricStreets"] = self
+            .job
+            .metrics
+            .included()
+            .iter()
+            .enumerate()
+            .filter_map(|(id, &included)| included.then_some(serde_json::Value::from(id)))
+            .collect();
     }
 
     pub(super) fn page(&self) -> Record<'_> {

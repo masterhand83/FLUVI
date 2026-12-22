@@ -41,11 +41,15 @@ fn clock(text: &str) -> Result<(f64, Option<usize>), Error> {
     Ok((time[0] * 3600. + time[1] * 60. + time[2], day))
 }
 
-pub(super) fn parse(content: &str, format: Format) -> Result<Vec<Sample>, Error> {
+pub(super) fn parse(
+    content: &str,
+    format: Format,
+    skipped: &mut Vec<usize>,
+) -> Result<Vec<Sample>, Error> {
     if content.len() > MAX_BYTES {
         return Err(Error::Limit);
     }
-    let mut rows = Vec::<(String, [f64; 5])>::new();
+    let mut rows = Vec::<(usize, String, [f64; 5])>::new();
     match format {
         Format::Json => {
             let data: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
@@ -73,15 +77,18 @@ pub(super) fn parse(content: &str, format: Format) -> Result<Vec<Sample>, Error>
                 return Err(Error::Limit);
             }
             if arrays.iter().any(|a| a.len() != count) {
-                return Err(Error::Invalid);
+                return Err(Error::ArrayLengths);
             }
             for i in 0..count {
                 let Some(timestamp) = arrays[0][i].as_str() else {
+                    skipped.push(i + 1);
                     continue;
                 };
                 let values: Option<Vec<_>> = arrays[1..].iter().map(|a| number(&a[i])).collect();
                 if let Some(values) = values {
-                    rows.push((timestamp.into(), values.try_into().unwrap()));
+                    rows.push((i + 1, timestamp.into(), values.try_into().unwrap()));
+                } else {
+                    skipped.push(i + 1);
                 }
             }
         }
@@ -107,18 +114,20 @@ pub(super) fn parse(content: &str, format: Format) -> Result<Vec<Sample>, Error>
             if reader.headers().map_err(|_| Error::Invalid)?.len() != 6 {
                 return Err(Error::Invalid);
             }
-            for record in reader.records() {
-                let record = record.map_err(|_| Error::Invalid)?;
+            for (i, record) in reader.records().enumerate() {
+                if i >= MAX_ROWS {
+                    return Err(Error::Limit);
+                }
+                let record = record.map_err(|_| Error::CsvRow(i + 1))?;
                 let values = record
                     .iter()
                     .skip(1)
                     .map(|v| v.parse::<f64>().ok().filter(|v| v.is_finite()))
                     .collect::<Option<Vec<_>>>();
                 if let Some(values) = values {
-                    rows.push((record[0].into(), values.try_into().unwrap()));
-                }
-                if rows.len() > MAX_ROWS {
-                    return Err(Error::Limit);
+                    rows.push((i + 1, record[0].into(), values.try_into().unwrap()));
+                } else {
+                    skipped.push(i + 1);
                 }
             }
         }
@@ -127,8 +136,8 @@ pub(super) fn parse(content: &str, format: Format) -> Result<Vec<Sample>, Error>
         return Err(Error::Empty);
     }
     let mut samples = Vec::<Sample>::with_capacity(rows.len());
-    for (timestamp, values) in rows {
-        let (seconds, explicit_day) = clock(&timestamp)?;
+    for (row, timestamp, values) in rows {
+        let (seconds, explicit_day) = clock(&timestamp).map_err(|_| Error::Timestamp(row))?;
         let (day, weekday) = if let Some(previous) = samples.last() {
             let advance = explicit_day.map_or_else(
                 || usize::from(seconds < previous.seconds),

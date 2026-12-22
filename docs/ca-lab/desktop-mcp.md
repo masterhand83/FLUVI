@@ -260,21 +260,26 @@ a FLUVI CSV or JSON metric file. Do not send a local path. For example:
 {"source":{"format":"csv","content":"Marca de Tiempo,Densidad,Flujo,Generacion,Velocidad,Entropia\n08:00:02,25,1,0,50,1\n08:00:04,50,2,1,75,2\n"}}
 ```
 
-The native analyzer accepts up to 16 MiB and 100,000 samples. It skips
-invalid numeric rows. Check `samples` for the number of rows used.
+The native analyzer accepts up to 16 MiB and 100,000 samples. Check
+`samples` for the number of rows used. `skippedRows` lists rows that
+had invalid numbers or a missing timestamp. Row numbers start at 1
+for the first data record. An invalid time or incorrect CSV field
+count stops analysis. Check `row` on the failed job.
 To save the results of a file analysis, grant export access. Add
 `"fileName":"report.json"` for the tables, units and sample count or
 `"fileName":"plots.zip"` for the temporal, fundamental and distribution
 plots. A metric file has no street geometry for a road heatmap.
 
 Use `metrics_status` with the returned `analysisId` in the same session.
-While `status` is `running`, check `stage`. On `failed`, read `code` and
+While `status` is `running`, check `stage`. On the desktop, Activity
+shows the job until the worker finishes. On `failed`, read `code` and
 `message`. On `completed`, read `results` and `units`. Table columns use
 the native Spanish names. A new job replaces the previous result in that
 session. Only one job per session and two per process can run at a time.
 
-For a stopped experiment with 1 to 100,000 samples, use its job ID.
-For larger runs, use `experiment_export` to save the full record.
+For a stopped experiment, use its job ID. For more than 100,000 samples,
+supply `fileName`. FLUVI exports the full history and returns
+`analysisWarning: "metrics_limit"` without numerical tables.
 For a batch, add `runIndex`
 inside `source`. To save all samples, grant export access and supply
 a new `.csv` or `.json` name. For images, use `.zip`. The archive
@@ -289,7 +294,9 @@ folder and file safety rules apply.
 ```
 
 Check `runStatus`, `metricStreets` and `simulatedSeconds` before you
-compare results. The duration includes only recorded ticks. Use
+compare results. `requestedMetricStreets` identifies the initial selection.
+`metricStreets` gives the final street IDs after any edits.
+The duration includes only recorded ticks. Use
 `experiment_result` for individual measurements. A successful file
 operation returns an absolute `path`.
 
@@ -508,7 +515,9 @@ snapshots and stepping remain available without a display.
 
 - `cargo nextest run --locked -p ca-app --test mcp_desktop metrics_`
   checks file analysis, native fixture values, full run exports, chart
-  traces, heatmap cells and desktop requests during image export.
+  traces, heatmap cells and desktop requests during calculation and image
+  export. It also checks Activity after a worker failure and a CSV export
+  above the analysis limit.
 
 - `cargo nextest run --locked -p ca-app --test desktop_activity` checks
   desktop batch progress, selected frames, both cancellation paths and results.

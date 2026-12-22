@@ -408,7 +408,6 @@ impl ServerHandler for Server {
                     | CANCEL
                     | RESULT
                     | EXPORT
-                    | METRICS
             ) {
             let (tx, outcome) = crossbeam_channel::bounded(1);
             let _ = self.activity.try_send(super::ToolActivity {
@@ -432,6 +431,18 @@ impl ServerHandler for Server {
 }
 
 impl Server {
+    fn start_metrics(&self, work: metrics::Work) -> CallToolResult {
+        let activity = (!self.headless).then(|| {
+            let (tx, outcome) = crossbeam_channel::bounded(1);
+            let _ = self.activity.try_send(super::ToolActivity {
+                tool: METRICS.into(),
+                outcome,
+            });
+            tx
+        });
+        metrics_response(self.metrics.start(self.client.clone(), work, activity))
+    }
+
     async fn execute_tool(
         &self,
         request: CallToolRequestParams,
@@ -459,10 +470,9 @@ impl Server {
                     Err((code, message)) => return Ok(tool_error(code, message)),
                 };
                 match request.source {
-                    Source::File { format, content } => metrics_response(self.metrics.start(
-                        self.client.clone(),
-                        metrics::Work::File(format, content, output),
-                    )),
+                    Source::File { format, content } => {
+                        self.start_metrics(metrics::Work::File(format, content, output))
+                    }
                     Source::Run { job_id, run_index } => {
                         self.dispatch_record(
                             Command::Experiment(experiment::Operation::Result(
@@ -779,10 +789,7 @@ impl Server {
                 let export = match action {
                     RecordAction::Page => return CallToolResult::structured(json!(run.page())),
                     RecordAction::Analyze(output) => {
-                        return metrics_response(
-                            self.metrics
-                                .start(self.client.clone(), metrics::Work::Run(run, output)),
-                        );
+                        return self.start_metrics(metrics::Work::Run(run, output));
                     }
                     RecordAction::Export(export) => export,
                 };

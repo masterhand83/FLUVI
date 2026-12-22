@@ -30,6 +30,12 @@ pub const MAX_ROWS: usize = 100_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("analyzer.error.invalid")]
+    Timestamp(usize),
+    #[error("analyzer.error.invalid")]
+    ArrayLengths,
+    #[error("analyzer.error.invalid")]
+    CsvRow(usize),
+    #[error("analyzer.error.invalid")]
     Invalid,
     #[error("analyzer.error.empty")]
     Empty,
@@ -67,6 +73,8 @@ impl Sample {
 
 #[derive(Debug, Clone)]
 pub struct Report {
+    /// One-based data rows omitted during numeric normalization.
+    pub skipped_rows: Vec<usize>,
     /// Same tables and stable identifiers as the Python JSON serializer.
     pub results: Value,
     pub samples: Vec<Sample>,
@@ -75,10 +83,20 @@ pub struct Report {
 
 /// Headless numeric entry point. No window, Python, locale, or simulation state.
 pub fn analyze(content: &str, format: Format) -> Result<Report, Error> {
-    let samples = input::parse(content, format)?;
+    analyze_detailed(content, format).map_err(|error| match error {
+        Error::Timestamp(_) | Error::ArrayLengths | Error::CsvRow(_) => Error::Invalid,
+        other => other,
+    })
+}
+
+/// Preserve row numbers for callers that present input diagnostics.
+pub fn analyze_detailed(content: &str, format: Format) -> Result<Report, Error> {
+    let mut skipped_rows = Vec::new();
+    let samples = input::parse(content, format, &mut skipped_rows)?;
     let results = statistics::analyze(&samples)?;
     let plot_data = plot_data::build(&samples);
     Ok(Report {
+        skipped_rows,
         results,
         samples,
         plot_data,

@@ -106,7 +106,9 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
    and `main.rs` (`--export-dir`).
    For [metric analysis](desktop-mcp.md#metric-analysis) see
    `desktop_mcp/metrics.rs`, `desktop_mcp/protocol.rs`, `desktop_mcp/experiment.rs`
-   (`Finished`) and the metric export and file analysis rows above.
+   (`Finished`), GPU `TrafficScene::update_heatmap_street`, Core
+   `heatmap.rs` (`Snapshot::refresh_traffic`) and the metric export and
+   file analysis rows above.
    For [desktop activity](desktop-mcp.md#desktop-activity) see
    `desktop_mcp/experiment/desktop.rs` (`DesktopBatches`), `mcp_timeline.rs`,
    `App::live_request` and `render.rs` (`Resources::prepare_watch`).

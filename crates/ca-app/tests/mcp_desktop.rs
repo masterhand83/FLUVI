@@ -139,6 +139,10 @@ fn call(client: &mut Client, name: &str, arguments: serde_json::Value) -> serde_
 }
 
 fn empty_run(client: &mut Client) -> serde_json::Value {
+    empty_run_ticks(client, 1025)
+}
+
+fn empty_run_ticks(client: &mut Client, ticks: u64) -> serde_json::Value {
     let map = network(client);
     assert_eq!(
         edit(
@@ -153,7 +157,7 @@ fn empty_run(client: &mut Client) -> serde_json::Value {
         client,
         "experiment_start",
         json!({"mapSession":map["mapSession"],"revision":map["revision"],
-        "seed":42,"ticks":1025,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0}}),
+        "seed":42,"ticks":ticks,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0}}),
     );
     let id = json!({"jobId":start["jobId"]});
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -172,6 +176,10 @@ fn empty_run(client: &mut Client) -> serde_json::Value {
 fn metrics(client: &mut Client, args: serde_json::Value) -> serde_json::Value {
     let start = call(client, "metrics_start", args);
     assert_eq!(start["status"], "running", "{start}");
+    wait_for_metrics(client, &start)
+}
+
+fn wait_for_metrics(client: &mut Client, start: &serde_json::Value) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = call(
@@ -212,6 +220,18 @@ fn metrics_native_files_and_errors() {
     let bad = metrics(client, json!({"source":{"format":"json","content":"{}"}}));
     assert_eq!(bad["status"], "failed");
     assert_eq!(bad["code"], "invalid_metrics");
+    let partial = metrics(
+        client,
+        json!({"source":{"format":"csv","content":"Marca_Tiempo,a,b,c,d,e\n10:00:00,1,2,3,4,5\n10:00:02,1,x,3,4,5"}}),
+    );
+    assert_eq!(partial["samples"], 1);
+    assert_eq!(partial["skippedRows"], json!([2]));
+    let invalid = metrics(
+        client,
+        json!({"source":{"format":"csv","content":"Marca_Tiempo,a,b,c,d,e\n10:00:00,1,2,3,4,5\n25:00:00,1,2,3,4,5"}}),
+    );
+    assert_eq!(invalid["code"], "invalid_timestamp");
+    assert_eq!(invalid["row"], 2);
 }
 
 #[test]
@@ -242,6 +262,23 @@ fn metrics_import_exports_native_tables_and_plots() {
 }
 
 #[test]
+fn metrics_large_export_retains_history_beyond_analyzer_limit() {
+    let client = &mut Research::new().client;
+    let source = empty_run_ticks(client, 100001);
+    let state = metrics(client, json!({"source":source,"fileName":"long.csv"}));
+    assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["analysisWarning"], "metrics_limit");
+    assert_eq!(state["simulatedSeconds"], 200002);
+    let csv = std::fs::read_to_string(state["path"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        csv.lines()
+            .filter(|line| line.ends_with(",0,0,0,0,0"))
+            .count(),
+        100001
+    );
+}
+
+#[test]
 fn metrics_run_preserves_duration_selection_and_all_samples() {
     let Research { dir, client, .. } = &mut Research::new();
     let id = empty_run(client);
@@ -263,6 +300,51 @@ fn metrics_run_preserves_duration_selection_and_all_samples() {
     let csv = metrics(client, json!({"source":id,"fileName":"metrics.csv"}));
     let text = std::fs::read_to_string(csv["path"].as_str().unwrap()).unwrap();
     assert!(text.contains("Lunes 08:34:10,0,0,0,0,0\n"));
+}
+
+#[test]
+fn metrics_desktop_reports_worker_outcome_and_serves_the_map_during_analysis() {
+    use ca_app::desktop_mcp::RunStatus;
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Tables");
+    let grant = grant_client(&listener, "Tables");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    let session = MapSession::<()>::new(MapDocument::demo());
+    let content = format!(
+        "Marca_Tiempo,a,b,c,d,e\n{}",
+        "08:00:00,25,1,0,50,1\n".repeat(100000)
+    );
+    let job = call(
+        &mut client,
+        "metrics_start",
+        json!({"source":{"format":"csv","content":content}}),
+    );
+    assert_eq!(job["status"], "running", "{job}");
+    assert_eq!(snapshot(&listener, &session, &mut client)["revision"], 0);
+    let state = call(
+        &mut client,
+        "metrics_status",
+        json!({"analysisId":job["analysisId"]}),
+    );
+    assert_eq!(state["stage"], "analyzing");
+    assert_eq!(wait_for_metrics(&mut client, &job)["samples"], 100000);
+    let activity = || {
+        listener
+            .recent()
+            .find(|item| item.tool == "metrics_start")
+            .unwrap()
+            .outcome
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+    };
+    assert!(activity() == RunStatus::Completed);
+    let failed = metrics(
+        &mut client,
+        json!({"source":{"format":"json","content":"{}"}}),
+    );
+    assert_eq!(failed["status"], "failed");
+    assert!(activity() == RunStatus::Failed);
 }
 
 #[test]
@@ -322,13 +404,9 @@ fn metrics_desktop_draws_recorded_series_and_cells_while_accepting_requests() {
     let id = json!({"analysisId":job["analysisId"]});
     let current = snapshot(&listener, &session, &mut client);
     assert_eq!(current["revision"], 0);
-    let mut state = call(&mut client, "metrics_status", id.clone());
+    let state = call(&mut client, "metrics_status", id);
     assert_eq!(state["status"], "running", "{state}");
-    while state["status"] == "running" {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-        state = call(&mut client, "metrics_status", id.clone());
-    }
+    let state = wait_for_metrics(&mut client, &job);
     assert_eq!(state["status"], "completed", "{state}");
     assert_eq!(state["simulatedSeconds"], 4);
     let path = dir.canonicalize().unwrap().join("images.zip");
@@ -341,24 +419,37 @@ fn metrics_desktop_draws_recorded_series_and_cells_while_accepting_requests() {
         image::load_from_memory(&png).unwrap().to_rgb8()
     };
     // Two six-cell lanes. One car per lane, then two: 16.67% to 33.33%.
-    let density = decode("densidad.png");
-    for (x, y) in [(185, 401), (830, 293), (1475, 185)] {
-        assert!(
-            (y - 2..=y + 2).any(|row| {
-                let [r, g, b] = density.get_pixel(x, row).0;
-                r < 100 && g > 90 && b > 150
-            }),
-            "missing density at {x},{y}"
-        );
+    // Throughput doubles, speed stays at 100%, net generation rises from 0 to 1,
+    // and entropy stays at zero through the first two ticks.
+    for (name, ys, color) in [
+        ("densidad.png", [401, 293, 185], [0u8, 114, 178]),
+        ("flujo_vehicular.png", [400, 293, 185], [155, 75, 135]),
+        ("velocidad.png", [184, 184, 184], [0, 128, 91]),
+        ("tasa_de_cambio.png", [618, 402, 185], [166, 105, 0]),
+        ("entropia.png", [620, 620, 620], [190, 75, 0]),
+    ] {
+        let series = decode(name);
+        for (x, y) in [185, 830, 1475].into_iter().zip(ys) {
+            assert!(
+                (y - 2..=y + 2).any(|row| series
+                    .get_pixel(x, row)
+                    .0
+                    .into_iter()
+                    .zip(color)
+                    .all(|(a, b)| a.abs_diff(b) < 75)),
+                "missing {name} at {x},{y}"
+            );
+        }
     }
     let heat = decode("mapa_de_calor.png");
     // Cars at cells 0 and 2: two of three cells at the end, two of five inside.
-    let cells = image::imageops::crop_imm(&heat, 0, 95, 1600, heat.height() - 240).to_image();
-    for color in [[238, 211, 173], [226, 224, 173], [91, 101, 116]] {
-        assert!(
-            cells.pixels().filter(|p| p.0 == color).count() > 100,
-            "{color:?}"
-        );
+    for (x, color) in [
+        (150, [238, 211, 173]),
+        (250, [91, 101, 116]),
+        (350, [226, 224, 173]),
+        (950, [91, 101, 116]),
+    ] {
+        assert_eq!(heat.get_pixel(x, 225).0, color, "heatmap x={x}");
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
