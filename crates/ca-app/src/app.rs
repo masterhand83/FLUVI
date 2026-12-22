@@ -46,7 +46,10 @@ pub struct App {
     metrics: ca_app::metrics::MetricsPanel,
     scenario_exchange: ca_app::scenario_library::ScenarioExchange,
     scenarios: ca_app::scenarios::ScenarioControls,
-    parking_pending: Option<ca_app::parking_form::ParkingRequest>,
+    parking_pending: Option<(
+        ca_app::parking_form::ParkingRequest,
+        Option<ca_app::desktop_mcp::ParkingReply>,
+    )>,
     buildings: ca_app::buildings::BuildingEditor,
     time: ca_core::virtual_time::VirtualTime,
     time_dialogs: ca_app::time::TimeDialogs,
@@ -496,7 +499,7 @@ impl App {
             self.metrics.receive(packet);
         }
         for (building, result) in self.commands.parking_results() {
-            let Some((target, config)) = self.parking_pending.take() else {
+            let Some(((target, config), reply)) = self.parking_pending.take() else {
                 continue;
             };
             assert_eq!(building, target);
@@ -513,6 +516,9 @@ impl App {
                     ca_app::shell::Severity::Warning,
                     self.shell.tr(error.translation_key(), &[]),
                 ),
+            }
+            if let Some(reply) = reply {
+                reply.finish(result);
             }
         }
         for (building, occupied) in self.commands.parking_updates() {
@@ -896,13 +902,20 @@ impl App {
         }
     }
 
-    fn mcp_request(&mut self) -> Option<ca_app::desktop_mcp::Capture> {
+    fn mcp_request(
+        &mut self,
+        request: ca_app::desktop_mcp::Request,
+    ) -> Option<ca_app::desktop_mcp::Capture> {
         use ca_app::desktop_mcp::NetworkEdit;
-        let request = self.mcp.next_request()?;
         let mut changed = false;
         let mut streets = false;
+        let mut buildings = false;
         let next = request.network(self.session.as_mut().expect("session"), |edit| {
-            if self.connection_draft.active() || self.time_dialogs.is_open() {
+            if self.connection_draft.active()
+                || self.time_dialogs.is_open()
+                || (matches!(edit, NetworkEdit::Building(_))
+                    && (self.buildings.active() || self.buildings.selected().is_some()))
+            {
                 return false;
             }
             if let NetworkEdit::Override(value) = edit {
@@ -912,7 +925,12 @@ impl App {
             if !self.commands.network_edit(edit) {
                 return false;
             }
-            if let NetworkEdit::Profiles(time) = edit {
+            if let NetworkEdit::Building(change) = edit {
+                if let ca_core::buildings::BuildingEdit::Delete(index) = change {
+                    self.buildings.parking_building_deleted(*index);
+                }
+                buildings = true;
+            } else if let NetworkEdit::Profiles(time) = edit {
                 self.time.apply_profiles(time);
             } else {
                 changed = true;
@@ -920,7 +938,14 @@ impl App {
             }
             true
         });
-        if changed {
+        if buildings {
+            self.buildings.refresh_render();
+            self.map.as_mut().expect("map").configure(
+                self.session.as_ref().expect("session").document(),
+                self.map_shift,
+            );
+            self.edit_pause.begin(&mut self.playing);
+        } else if changed {
             if streets {
                 self.refresh_after_street_edit(None);
             } else {
@@ -1374,7 +1399,16 @@ impl eframe::App for App {
             return;
         }
         self.map_files(ctx);
-        let capture = self.mcp_request();
+        // Submit parking after local edits, at the same boundary as the parking form.
+        let mut parking_request = None;
+        let capture = self.mcp.next_request().and_then(|request| {
+            if request.is_parking() {
+                parking_request = Some(request);
+                None
+            } else {
+                self.mcp_request(request)
+            }
+        });
         self.scenario_library(ctx);
         if self.error.is_some() || self.smoke_frames.is_some_and(|n| self.progress.frames >= n) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1838,7 +1872,7 @@ impl eframe::App for App {
                 .commands
                 .edit(Edit::Parking(building, config.clone().map(Box::new)))
             {
-                self.parking_pending = Some((building, config));
+                self.parking_pending = Some(((building, config), None));
                 self.edit_pause.begin(&mut self.playing);
             } else {
                 self.shell.notify(
@@ -1846,6 +1880,19 @@ impl eframe::App for App {
                     self.shell.tr("shell.cellEditBusy", &[]),
                 );
             }
+        }
+        if let Some(request) = parking_request
+            && let Some((change, reply)) = request.parking(session, |(building, config)| {
+                self.parking_pending.is_none()
+                    && !self.buildings.active()
+                    && self.buildings.selected().is_none()
+                    && self
+                        .commands
+                        .edit(Edit::Parking(*building, config.clone().map(Box::new)))
+            })
+        {
+            self.parking_pending = Some((change, Some(reply)));
+            self.edit_pause.begin(&mut self.playing);
         }
         self.shell.overlays(ctx);
         if self.profiler {

@@ -91,6 +91,8 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
   `desktop_mcp.rs`, `desktop_mcp/protocol.rs`, `app.rs` (`mcp_request`).
   For [connections and demand](desktop-mcp.md#connections-and-traffic-demand)
   see `desktop_mcp/network.rs` and `desktop_mcp/snapshot.rs`.
+  For [buildings and parking](desktop-mcp.md#buildings-and-parking) see
+  `desktop_mcp/buildings.rs`, `Request::parking` and `App::handle_messages`.
   Use the [MCP checks](desktop-mcp.md#verification).
 - Desktop builds, packaging and releases: `scripts/desktop_build.py`,
   `scripts/package_native.py`, `scripts/desktop_release.py` and corresponding

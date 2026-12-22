@@ -47,8 +47,12 @@ impl<S> MapSession<S> {
         &mut self,
         edit: ca_core::buildings::BuildingEdit,
     ) -> Result<Option<usize>, ca_core::buildings::BuildingError> {
+        let deleted = matches!(edit, ca_core::buildings::BuildingEdit::Delete(_));
         let result = self.document.edit_buildings(edit)?;
         self.revision = self.revision.wrapping_add(1);
+        if deleted {
+            self.target_revision = self.revision;
+        }
         Ok(result)
     }
     pub fn new(document: MapDocument) -> Self {

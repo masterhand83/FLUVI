@@ -1,4 +1,5 @@
 //! Loopback MCP listener and the application boundary for both map owners.
+mod buildings;
 mod network;
 mod protocol;
 mod snapshot;
@@ -146,7 +147,47 @@ pub struct Request {
     reply: oneshot::Sender<Outcome>,
 }
 
+pub struct ParkingReply(oneshot::Sender<Outcome>);
+
+impl ParkingReply {
+    pub fn finish(self, result: Result<(), ca_core::parking::ParkingError>) {
+        let _ = self.0.send(match result {
+            Ok(()) => Outcome::Edited,
+            Err(e) => Outcome::Invalid(e.0.into()),
+        });
+    }
+}
+
 impl Request {
+    pub fn is_parking(&self) -> bool {
+        matches!(&self.command,Command::Network(input) if input.is_parking())
+    }
+
+    /// Desktop retains the reply until the simulation checks live occupancy.
+    pub fn parking<S>(
+        self,
+        session: &MapSession<S>,
+        enqueue: impl FnOnce(&crate::parking_form::ParkingRequest) -> bool,
+    ) -> Option<(crate::parking_form::ParkingRequest, ParkingReply)> {
+        let Command::Network(input) = self.command else {
+            return None;
+        };
+        if self.reply.is_closed() {
+            return None;
+        }
+        let outcome = if !self.client.network_edit_granted() {
+            Outcome::Denied
+        } else {
+            match input.parking(session) {
+                Ok(change) if enqueue(&change) => return Some((change, ParkingReply(self.reply))),
+                Ok(_) => Outcome::Busy,
+                Err(error) => error,
+            }
+        };
+        let _ = self.reply.send(outcome);
+        None
+    }
+
     /// Validate on the owner thread before enqueueing. Pass other requests through.
     pub fn network<S>(
         self,
@@ -379,6 +420,12 @@ pub fn run_headless(execute: bool) -> io::Result<()> {
                 Outcome::Edited
             };
             let _ = request.reply.send(outcome);
+            continue;
+        }
+        if request.is_parking() {
+            if let Some(((index, config), reply)) = request.parking(&session, |_| true) {
+                reply.finish(session.configure_parking(index, config));
+            }
             continue;
         }
         let Some(request) = request.network(&mut session, |_| true) else {

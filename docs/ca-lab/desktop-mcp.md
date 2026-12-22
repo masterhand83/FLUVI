@@ -68,7 +68,7 @@ revisions. Use all four fields to identify the captured state.
 
 ## Connections and traffic demand
 
-On desktop, select **Allow changes to connections, lanes and traffic demand**
+On desktop, select **Allow changes to connections, lanes, traffic demand, buildings and parking**
 for the client. Check `networkEditGranted` in `backend_capabilities`. Read
 and replacement permissions are separate. Use `project_import` in headless
 mode or open a map in the desktop app to supply the streets.
@@ -115,6 +115,41 @@ edits pause traffic. Select Resume to run traffic again.
 Each tick uses the current hour for generation and advances an active clock
 by two seconds after traffic moves. Check `tick`, `clock` and `vehicles` in
 the next snapshot. Use the transport controls for the visible map.
+
+## Buildings and parking
+
+Use `network_edit` with the same grant, `mapSession` and `revision` as above.
+Use the zero-based position in `map_snapshot.buildings` for `index`. Read a
+new snapshot after each change. Deletion shifts later indices.
+
+```json
+{"type":"addBuilding","label":"Library","shape":{"type":"rectangle","center":[100,50],"size":[40,20]},"angle":15,"color":"#1F4E9E"}
+```
+
+Use `replaceBuilding` with `index` and the complete label and shape. Parking
+stays in place. The optional saved angle defaults to zero degrees. Omit
+`color` to keep the existing color. Use `deleteBuilding` with `index` to
+remove a building, its parked vehicles and its endpoints.
+
+Coordinates and sizes use saved world pixels (five per street cell). For a
+polygon, use `{"type":"polygon","vertices":[[0,0],[40,0],[0,30]]}`. Supply
+vertices in their final positions, including rotation. For artwork, use
+`{"type":"image","center":[100,50],"size":[40,20],"image":"escom"}`.
+Use a bundled key or a base64 data URL for a PNG, JPEG or WebP up to 5 MiB.
+Snapshots return the assigned key or data URL. Bundled images use the
+legacy angle convention.
+
+```json
+{"type":"configureParking","index":0,"config":{"capacity":10,"pairs":[{"entrance":{"street":0,"lane":0,"cell":1},"exit":{"street":0,"lane":0,"cell":5}}],"entryProbabilities":[0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0],"exitProbabilities":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1]}}
+```
+
+Supply 1–10 pairs of distinct physical cells. Each list contains 24
+probabilities from 0 to 1, starting at midnight. Capacity must be positive
+and at least the live occupancy. Desktop checks occupancy before it replies.
+Read `buildings[index].parking` for the working configuration. Find the
+matching `building` in the top-level `parking` array for live `occupied`.
+Use `disableParking` with `index` to release the cells and clear occupancy.
+Invalid changes keep the previous configuration.
 
 ## Verification
 

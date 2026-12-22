@@ -283,6 +283,7 @@ impl Commands {
     pub fn network_edit(&self, edit: &ca_app::desktop_mcp::NetworkEdit) -> bool {
         use ca_app::desktop_mcp::NetworkEdit;
         self.edit(match edit {
+            NetworkEdit::Building(change) => Edit::Building(change.clone()),
             NetworkEdit::Street(change) => Edit::Street(change.clone()),
             NetworkEdit::Add(link) => Edit::Connection(link.clone()),
             NetworkEdit::Replace(i, link) => Edit::ReplaceConnection(*i, link.clone()),

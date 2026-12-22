@@ -1,6 +1,8 @@
 use super::Outcome;
+use super::buildings::Shape;
 use super::snapshot::{Direction, StreetKind};
 use crate::map_session::MapSession;
+use ca_core::buildings::BuildingEdit;
 use ca_core::connections::{Connection, Mapping, MergeRow, WeightedRow};
 use ca_core::{
     streets::{StreetChange, StreetEdit},
@@ -137,6 +139,31 @@ pub(super) struct Input {
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
+    ConfigureParking {
+        index: usize,
+        config: Box<super::buildings::Config>,
+    },
+    DisableParking {
+        index: usize,
+    },
+    AddBuilding {
+        label: String,
+        shape: Shape,
+        #[serde(default)]
+        angle: f64,
+        color: Option<String>,
+    },
+    ReplaceBuilding {
+        index: usize,
+        label: String,
+        shape: Shape,
+        #[serde(default)]
+        angle: f64,
+        color: Option<String>,
+    },
+    DeleteBuilding {
+        index: usize,
+    },
     Profiles {
         enabled: bool,
         /// Seven days from Sunday, each with 24 hourly multipliers from 0 to 3 starting at midnight.
@@ -190,6 +217,7 @@ enum Change {
 }
 
 pub enum NetworkEdit {
+    Building(BuildingEdit),
     Profiles(Box<ca_core::virtual_time::VirtualTime>),
     Override(Option<f64>),
     Street(StreetEdit),
@@ -218,17 +246,42 @@ impl From<StreetKind> for CalleType {
 }
 
 impl Input {
-    pub(super) fn apply<S>(
+    pub(super) fn is_parking(&self) -> bool {
+        matches!(
+            self.change,
+            Change::ConfigureParking { .. } | Change::DisableParking { .. }
+        )
+    }
+
+    pub(super) fn parking<S>(
         self,
-        session: &mut MapSession<S>,
-        enqueue: impl FnOnce(&NetworkEdit) -> bool,
-    ) -> Outcome {
+        session: &MapSession<S>,
+    ) -> Result<crate::parking_form::ParkingRequest, Outcome> {
+        self.check_scope(session)?;
+        let (index, config) = match self.change {
+            Change::ConfigureParking { index, config } => (index, Some((*config).into())),
+            Change::DisableParking { index } => (index, None),
+            _ => return Err(Outcome::Invalid("Expected parking change.".into())),
+        };
+        let map = session.document();
+        if index >= map.buildings().len() {
+            return Err(Outcome::Invalid("Unknown building index.".into()));
+        }
+        if let Some(config) = &config {
+            map.model()
+                .validate_parking(index, config)
+                .map_err(|e| Outcome::Invalid(e.0.into()))?;
+        }
+        Ok((index, config))
+    }
+
+    fn check_scope<S>(&self, session: &MapSession<S>) -> Result<(), Outcome> {
         if !session.matches_snapshot(&self.map_session, self.revision)
             || self
                 .target_revision
                 .is_some_and(|r| r != session.target_revision())
         {
-            return Outcome::Changed;
+            return Err(Outcome::Changed);
         }
         if self.revision.is_none()
             && self.target_revision.is_none()
@@ -239,16 +292,51 @@ impl Input {
                     | Change::ClearGenerationOverride {}
             )
         {
-            return Outcome::Invalid(
+            return Err(Outcome::Invalid(
                 "Supply targetRevision or revision from map_snapshot for indexed edits.".into(),
-            );
+            ));
         }
         let map = session.document();
         if map.editing_street().is_some() {
-            return Outcome::Busy;
+            return Err(Outcome::Busy);
         }
+        Ok(())
+    }
+
+    pub(super) fn apply<S>(
+        self,
+        session: &mut MapSession<S>,
+        enqueue: impl FnOnce(&NetworkEdit) -> bool,
+    ) -> Outcome {
+        if let Err(outcome) = self.check_scope(session) {
+            return outcome;
+        }
+        let map = session.document();
         let update = |street, change| NetworkEdit::Street(StreetEdit::Update(street, change));
         let edit = match self.change {
+            Change::ConfigureParking { .. } | Change::DisableParking { .. } => {
+                return Outcome::Busy;
+            }
+            Change::AddBuilding {
+                label,
+                shape,
+                angle,
+                color,
+            } => match shape.build(None, label, angle, color) {
+                Ok(b) => NetworkEdit::Building(BuildingEdit::Create(b)),
+                Err(e) => return Outcome::Invalid(e.0.into()),
+            },
+            Change::ReplaceBuilding {
+                index,
+                label,
+                shape,
+                angle,
+                color,
+            } => match shape.build(map.buildings().get(index), label, angle, color) {
+                Ok(b) => NetworkEdit::Building(BuildingEdit::Update(index, b)),
+                Err(e) => return Outcome::Invalid(e.0.into()),
+            },
+            Change::DeleteBuilding { index } => NetworkEdit::Building(BuildingEdit::Delete(index)),
             Change::Profiles { enabled, week } => {
                 let mut time = Box::new(map.time().clone());
                 time.enabled = enabled;
@@ -317,6 +405,7 @@ impl Input {
 impl NetworkEdit {
     fn validate(&self, map: &ca_core::map_json::MapDocument) -> Result<(), String> {
         match self {
+            Self::Building(edit) => map.validate_building_edit(edit).map_err(|e| e.0.into()),
             Self::Street(edit) => map.validate_street_edit(edit).map_err(|e| e.to_string()),
             Self::Add(link) => map.validate_link(None, link).map_err(|e| e.to_string()),
             Self::Replace(i, link) => map.validate_link(Some(*i), link).map_err(|e| e.to_string()),
@@ -329,6 +418,9 @@ impl NetworkEdit {
 
     fn commit<S>(self, session: &mut MapSession<S>) {
         match self {
+            Self::Building(edit) => {
+                session.edit_buildings(edit).expect("validated building");
+            }
             NetworkEdit::Profiles(time) => session.set_time(*time),
             NetworkEdit::Override(value) => session.set_generation_override(value),
             NetworkEdit::Street(edit) => {

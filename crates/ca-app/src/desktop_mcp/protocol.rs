@@ -221,7 +221,7 @@ impl ServerHandler for Server {
             ),
             tool::<super::network::Input, Edited>(
                 NETWORK_EDIT,
-                "Edit the network using zero-based snapshot indices. Each link must join one street pair. Refresh map_snapshot after each edit. Requires network edit permission.",
+                "Edit connections, lanes, demand, buildings and parking using zero-based snapshot indices. Each link must join one street pair. Refresh map_snapshot after each edit. Requires network edit permission.",
             ),
             tool::<Step, Edited>(
                 STEP,
@@ -268,10 +268,14 @@ impl ServerHandler for Server {
                 _ => invalid(),
             },
             NETWORK_EDIT if !self.client.network_edit_granted() => denied(),
-            NETWORK_EDIT => match serde_json::from_value(args.into()) {
-                Ok(edit) => self.dispatch(Command::Network(edit)).await,
-                Err(_) => invalid(),
-            },
+            NETWORK_EDIT => {
+                match tokio::task::spawn_blocking(move || serde_json::from_value(args.into())).await
+                {
+                    Ok(Ok(edit)) => self.dispatch(Command::Network(edit)).await,
+                    Ok(Err(error)) => tool_error("invalid_input", &error.to_string()),
+                    Err(_) => invalid(),
+                }
+            }
             NEW | IMPORT if !self.headless => tool_error(
                 "wrong_backend",
                 "Use workspace_replace for the visible map.",

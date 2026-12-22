@@ -24,6 +24,7 @@ pub struct MapSnapshot {
     generation_override: Option<f64>,
     profiles: Profiles,
     vehicles: Vec<Vehicle>,
+    buildings: Vec<super::buildings::Site>,
     parking: Vec<Parking>,
     /// All available samples, oldest first, including points outside the live chart.
     metric_history: Vec<Sample>,
@@ -204,7 +205,7 @@ impl Buffer {
         let roads = map.model().streets();
         if roads.len() != snapshot.streets.len()
             || live.history.len() > self.history.capacity()
-            || map.buildings().len() > snapshot.parking.capacity()
+            || map.buildings().len() != snapshot.buildings.len()
         {
             return false;
         }
@@ -284,6 +285,14 @@ impl MapSnapshot {
             },
             clock: map.time().clock.parts(),
             vehicles: Vec::new(),
+            buildings: map
+                .buildings()
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    super::buildings::Site::new(b, map.model().parking(i).map(|p| &p.config))
+                })
+                .collect(),
             parking: Vec::with_capacity(map.buildings().len()),
             metric_history: Vec::new(),
             name: map.name().into(),

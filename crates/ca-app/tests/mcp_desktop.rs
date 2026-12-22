@@ -183,6 +183,148 @@ fn edit(
 }
 
 #[test]
+fn building_shapes_and_artwork_round_trip_through_mcp() {
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let (mut child, mut client) = headless();
+    let mut map = client.tool("map_snapshot")["structuredContent"].clone();
+    for (mut shape, field, replacement) in [
+        (
+            json!({"type":"rectangle","center":[10.,20.],"size":[30.,40.]}),
+            "center",
+            json!([50., 60.]),
+        ),
+        (
+            json!({"type":"polygon","vertices":[[0.,0.],[30.,0.],[0.,30.]]}),
+            "vertices",
+            json!([[0., 0.], [40., 0.], [0., 40.]]),
+        ),
+        (
+            json!({"type":"image","center":[10.,20.],"size":[30.,40.],"image":"escom"}),
+            "image",
+            json!("cic"),
+        ),
+        (
+            json!({"type":"image","center":[10.,20.],"size":[30.,30.],"image":PNG}),
+            "size",
+            json!([40., 40.]),
+        ),
+    ] {
+        for action in ["addBuilding", "replaceBuilding"] {
+            let mut change = json!({"type":action,"label":"Library","shape":shape});
+            if action == "replaceBuilding" {
+                change["index"] = json!(0);
+                if field == "image" {
+                    change["shape"]["image"] = json!("missing");
+                    assert_eq!(
+                        edit(&mut client, &map, change.clone())["code"],
+                        "invalid_input"
+                    );
+                    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+                }
+                shape[field] = replacement.clone();
+                change["shape"] = shape.clone();
+            }
+            let result = edit(&mut client, &map, change);
+            assert_eq!(result["status"], "applied", "{result}");
+            map = client.tool("map_snapshot")["structuredContent"].clone();
+            assert_eq!(map["buildings"][0]["shape"], shape);
+            assert_eq!(map["buildings"][0]["label"], "Library");
+        }
+        assert_eq!(
+            edit(
+                &mut client,
+                &map,
+                json!({"type":"deleteBuilding","index":0})
+            )["status"],
+            "applied"
+        );
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+        assert_eq!(map["buildings"], json!([]));
+    }
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn parking_configuration_is_separate_from_live_traffic() {
+    let (mut child, mut client) = headless();
+    let mut map = network(&mut client);
+    let config = json!({"capacity":3,"pairs":[{
+        "entrance":{"street":0,"lane":0,"cell":1},
+        "exit":{"street":1,"lane":0,"cell":3}
+    }],"entryProbabilities":vec![1.;24],"exitProbabilities":vec![0.;24]});
+    let configure =
+        |config: &serde_json::Value| json!({"type":"configureParking","index":0,"config":config});
+    for change in [
+        json!({"type":"addBuilding","label":"Lot","shape":{"type":"rectangle","center":[10,10],"size":[20,20]}}),
+        json!({"type":"laneGeneration","street":0,"lane":1,"enabled":false}),
+        json!({"type":"laneChange","street":0,"probability":0.}),
+        // The default midnight demand profile suppresses generation.
+        json!({"type":"profiles","enabled":false,"week":vec![[1.;24];7]}),
+        json!({"type":"generationOverride","probability":1.}),
+        configure(&config),
+    ] {
+        let result = edit(&mut client, &map, change);
+        assert_eq!(result["status"], "applied", "{result}");
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+    }
+    assert_eq!(map["buildings"][0]["parking"], config);
+    assert_eq!(map["parking"][0]["occupied"], 0);
+    let step = |client: &mut Client, map: &serde_json::Value, ticks: u32| {
+        let result=client.request("tools/call",json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"ticks":ticks}}));
+        assert_eq!(result["structuredContent"]["status"], "applied");
+        client.tool("map_snapshot")["structuredContent"].clone()
+    };
+    map = step(&mut client, &map, 2);
+    assert_eq!(map["parking"][0]["occupied"], 2);
+    assert_eq!(map["vehicles"], json!([]));
+    assert_eq!(map["buildings"][0]["parking"], config);
+    for (path, value) in [
+        ("/capacity", json!(0)),
+        ("/capacity", json!(1)),
+        ("/pairs/0/entrance/cell", json!(6)),
+        ("/pairs/0/exit/lane", json!(2)),
+        ("/entryProbabilities/7", json!(-0.1)),
+        ("/exitProbabilities/23", json!(1.1)),
+    ] {
+        let mut invalid = config.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        assert_eq!(
+            edit(&mut client, &map, configure(&invalid))["code"],
+            "invalid_input"
+        );
+        assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    }
+    let mut exit = config.clone();
+    exit["exitProbabilities"] = json!(vec![1.; 24]);
+    for change in [
+        json!({"type":"replaceBuilding","index":0,"label":"Garage","shape":{"type":"rectangle","center":[20,20],"size":[20,20]}}),
+        json!({"type":"generationOverride","probability":0.}),
+        configure(&exit),
+    ] {
+        assert_eq!(edit(&mut client, &map, change)["status"], "applied");
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+        assert_eq!(map["parking"][0]["occupied"], 2);
+    }
+    map = step(&mut client, &map, 1);
+    assert_eq!(map["parking"][0]["occupied"], 1);
+    assert_eq!(map["vehicles"][0]["street"], 1);
+    assert_eq!(map["vehicles"][0]["cell"], 3);
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"deleteBuilding","index":0})
+        )["status"],
+        "applied"
+    );
+    assert_eq!(
+        client.tool("map_snapshot")["structuredContent"]["parking"],
+        json!([])
+    );
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn headless_edits_can_be_granted_without_execution() {
     let (mut child, mut client) = launch_headless(&["--no-execution"]);
     let map = network(&mut client);

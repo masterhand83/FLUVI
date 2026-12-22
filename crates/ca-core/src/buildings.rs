@@ -417,6 +417,32 @@ impl Building {
         next
     }
 
+    /// Retain imported metadata and parking when replacing a building's appearance.
+    pub fn with_saved_metadata(mut self, previous: Option<&Self>) -> Result<Self, BuildingError> {
+        let mut saved = previous
+            .map(Self::to_json)
+            .unwrap_or_else(|| self.saved.clone());
+        for key in [
+            "geometryType",
+            "vertices",
+            "appearanceMode",
+            "imagen",
+            "imageData",
+            "imageRotationConvention",
+        ] {
+            saved.as_object_mut().expect("building object").remove(key);
+            if let Some(value) = self.saved.get(key) {
+                saved[key] = value.clone();
+            }
+        }
+        if self.vertices.is_none() && !self.is_image() {
+            saved["appearanceMode"] = json!("rectangle");
+        }
+        self.saved = saved;
+        self.validate()?;
+        Ok(self)
+    }
+
     pub fn from_json(value: &Value) -> Result<Self, BuildingError> {
         if !value.is_object()
             || ["x", "y", "width", "height", "angle"]
@@ -432,7 +458,10 @@ impl Building {
         );
         result.saved = value.clone();
         result.label = value["label"].as_str().unwrap_or("").into();
-        if value["geometryType"] != "polygon" && value["appearanceMode"] != "uploaded-image" {
+        if value["geometryType"] != "polygon"
+            && value["appearanceMode"] != "uploaded-image"
+            && value["appearanceMode"] != "rectangle"
+        {
             let key = value["imagen"]
                 .as_str()
                 .filter(|key| !key.is_empty())
