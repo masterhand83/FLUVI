@@ -58,6 +58,9 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `experiment_status`, `experiment_cancel` | Both | `jobId` |
 | `experiment_result` | Both | `jobId`, `runIndex` for batches, optional `offset` |
 | `experiment_export` | Both | `jobId`, `runIndex` for batches, `fileName` |
+| `experiment_bundle` | Both | `jobId`, `fileName` |
+| `scenario_export` | Both | `mapSession`, optional `revision`, `id`, `name`, `fileName` |
+| `map_export` | Desktop | `fileName`, optional `view` (`wholeMap` or `viewport`) |
 | `metrics_start` | Both | `source`, optional `fileName` |
 | `metrics_status` | Both | `analysisId` |
 | `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
@@ -250,6 +253,55 @@ links. If you get `destination_changed`, check the original folder for
 the file and approve the folder again. If you get
 `destination_exists`, choose a new name. Native Save and Export dialogs
 keep their usual replacement behavior.
+
+## Portable experiments
+
+Use the same permissions and file name rules as for research exports.
+Each tool returns the absolute `path` of a new file.
+
+- `scenario_export` takes the same inputs as `scenario_capture` plus
+  `fileName`, for example `dry.json`. It writes scenario JSON and leaves
+  the library unchanged. Pass the file text to `scenario_import`.
+- `map_export` saves a PNG. Use `{"view":"viewport","fileName":"detail.png"}`
+  for the current view. Omit `view` for the whole map. Use `map_capture`
+  when you need an inline image and a matching observation ID.
+- After an experiment or batch stops, call `experiment_bundle` with
+  `{"jobId":"<id>","fileName":"study.json"}`. Move this one file to share it.
+  Check the map metadata and artwork for private information before sharing.
+
+### Bundle schema and replay
+
+`bundleVersion: 1` identifies a JSON object with these fields:
+
+- `progress`: final `experiment_status`, including failure details and batch
+  counts. Tick counts here refer to the last attempted run.
+- `batchRequest`: the original ordered plan, including unstarted runs and
+  limits, or null for one experiment.
+- `records`: ordered `schemaVersion: 1` [run records](#seeded-experiments)
+  with all available samples, initial observations, interventions and final
+  vehicles. A setup failure before a record exists appears in `progress`.
+- `missingDependencies`: locations in `mapJson` of missing or unreadable
+  artwork. Uploaded images stay embedded. Built-in keys use the artwork in
+  the same FLUVI installation version. Export never follows external paths
+  or URLs.
+- `reconstructionLimits`: reasons a seeded MCP restart cannot reproduce
+  the run. Live observations omit prior history and random generator state.
+  A restart does not apply recorded human or agent interventions.
+- `complete`: true only for completed execution with no missing dependencies
+  or known reconstruction limits. Check individual records for partial data.
+
+To repeat a complete record, use the same FLUVI implementation and platform.
+Check `fluviVersion`. In a fresh headless process:
+
+1. Pass `mapJson` to `project_import`. Read `map_snapshot` for the new
+   `mapSession` and `revision`. Refresh them after each change.
+2. Pass `scenarioJson` to `scenario_import`. If `generationOverride` is
+   non-null, use `network_edit` with `type: generationOverride` and that
+   `probability`. If `rainActive` is true, use `simulation_control` with
+   `type: rain`, `active: true` and the imported rain probability (0 to 1).
+3. Replace `mapSession` and `revision` in `request` with the current values.
+   Pass it to `experiment_start`. Compare `actualTicks`, `simulatedSeconds`
+   and the measurements. For a batch, repeat these steps for each record.
 
 ## Metric analysis
 
@@ -512,6 +564,11 @@ Retry `busy` after the active job finishes. Headless returns
 snapshots and stepping remain available without a display.
 
 ## Verification
+
+- `cargo nextest run --locked -p ca-app --test mcp_desktop portable_` checks
+  scenario files, moved bundle replay, missing artwork and failed runs.
+  The desktop activity, visible experiment and PNG checks below also cover
+  cancelled batches, intervention records, continuation limits and PNG files.
 
 - `cargo nextest run --locked -p ca-app --test mcp_desktop metrics_`
   checks file analysis, native fixture values, full run exports, chart

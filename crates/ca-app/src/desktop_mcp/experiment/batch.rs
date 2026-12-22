@@ -1,7 +1,7 @@
 use super::*;
 use ca_core::scenario_json::Scenario;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct BatchStart {
     map_session: String,
@@ -14,14 +14,14 @@ pub(crate) struct BatchStart {
     runs: Vec<Run>,
 }
 
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Limits {
     max_runs: Option<usize>,
     max_total_ticks: Option<u64>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Run {
     /// Compatible scenario from scenario_capture.
@@ -39,6 +39,7 @@ pub(super) struct Counts {
 }
 
 pub(super) struct Batch {
+    request: Arc<BatchStart>,
     labels: Arc<Vec<RunLabel>>,
     id: Arc<str>,
     baseline: MapDocument,
@@ -98,7 +99,7 @@ impl Jobs {
         if labels.try_reserve_exact(start.runs.len()).is_err() {
             return Outcome::ResourceExhausted;
         }
-        for (index, run) in start.runs.into_iter().enumerate() {
+        for (index, run) in start.runs.iter().enumerate() {
             let Ok(scenario) = Scenario::parse(&run.scenario_json) else {
                 return Outcome::Invalid(format!("Invalid scenario at run {index}."));
             };
@@ -143,6 +144,7 @@ impl Jobs {
         };
         job.id.insert_str(0, desktop::BATCH_PREFIX);
         let batch = Batch {
+            request: Arc::new(start),
             labels: Arc::new(labels),
             id: job.id.as_str().into(),
             baseline,
@@ -243,17 +245,46 @@ impl Batch {
         if job.status == Status::Running {
             return Outcome::Busy;
         }
-        let mut response = job.record(page.offset.unwrap_or_default());
-        if let Outcome::Record(record) = &mut response {
-            let mut counts = self.counts(current.status);
-            counts.run_index = index;
-            record.batch = Some(counts);
-            if job.status == Status::Completed {
-                record.delta = Some(
-                    job.final_speed() - self.finished.first().unwrap_or(current).final_speed(),
-                );
-            }
+        let offset = page.offset.unwrap_or_default();
+        if offset > job.metrics.history().len() {
+            return Outcome::Invalid("Offset exceeds recorded ticks.".into());
         }
-        response
+        Outcome::Record(self.record(current, job, index, offset))
+    }
+
+    fn record(&self, current: &Arc<Job>, job: &Arc<Job>, index: usize, offset: usize) -> Finished {
+        let mut record = job.finished(offset);
+        let mut counts = self.counts(current.status);
+        counts.run_index = index;
+        record.batch = Some(counts);
+        if job.status == Status::Completed {
+            record.delta =
+                Some(job.final_speed() - self.finished.first().unwrap_or(current).final_speed());
+        }
+        record
+    }
+
+    pub(super) fn bundle(&self, id: &Id, runs: &ExperimentRuns) -> Outcome {
+        let current = runs.0.as_ref().expect("active batch");
+        if current.id != id.job_id {
+            return Outcome::MissingJob;
+        }
+        if current.status == Status::Running {
+            return Outcome::Busy;
+        }
+        let mut progress = current.progress();
+        self.update_progress(&mut progress);
+        let runs = self
+            .finished
+            .iter()
+            .chain([current])
+            .enumerate()
+            .map(|(index, job)| self.record(current, job, index, 0))
+            .collect();
+        Outcome::Bundle(Box::new(Bundle {
+            progress,
+            runs,
+            batch_request: Some(self.request.clone()),
+        }))
     }
 }

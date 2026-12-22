@@ -65,6 +65,13 @@ pub(super) struct Created {
     pub path: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct BundleRequest {
+    pub job_id: String,
+    pub file_name: String,
+}
+
 pub(super) struct Export {
     _permit: tokio::sync::SemaphorePermit<'static>,
     directory: Arc<ExportDirectory>,
@@ -77,6 +84,7 @@ pub(super) enum Format {
     Csv,
     Json,
     Zip,
+    Png,
 }
 
 pub(super) type Failure = (&'static str, &'static str);
@@ -109,6 +117,7 @@ impl Export {
             Some("csv") => Format::Csv,
             Some("json") => Format::Json,
             Some("zip") => Format::Zip,
+            Some("png") => Format::Png,
             _ => return Err(("invalid_destination", "Use a supported file extension.")),
         };
         if !formats.contains(&format)
@@ -138,12 +147,6 @@ impl Export {
 static EXPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 impl Export {
-    pub fn write(self, client: &Client, run: experiment::Finished) -> Result<Created, Failure> {
-        self.publish(client, |out| {
-            serde_json::to_writer(out, &run.full_record()).map_err(|_| IO_ERROR)
-        })
-    }
-
     pub fn publish(
         self,
         client: &Client,

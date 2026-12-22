@@ -13,6 +13,8 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod batch;
+mod bundle;
+pub(super) use bundle::Bundle;
 mod desktop;
 pub(super) use batch::BatchStart;
 pub use desktop::{BatchActivity, DesktopBatches, RunLabel, VisibleActivity, WatchFrame};
@@ -38,7 +40,7 @@ struct Initial {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Id {
-    job_id: String,
+    pub(super) job_id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -97,6 +99,7 @@ pub(super) enum Operation {
     Status(Id),
     Cancel(Id),
     Result(Page),
+    Bundle(Id),
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, JsonSchema)]
@@ -251,6 +254,11 @@ impl Jobs {
     }
 
     pub fn handle(&mut self, op: Operation, session: &MapSession<()>) -> Outcome {
+        if let Operation::Bundle(id) = &op
+            && let Some(batch) = &self.batch
+        {
+            return batch.bundle(id, &self.runs);
+        }
         let map = match op {
             Operation::Batch(_) if self.runs.running() => return Outcome::Busy,
             Operation::Batch(start) => return self.start_batch(start, session),
@@ -427,7 +435,9 @@ impl ExperimentRuns {
     ) -> (Outcome, Option<MapDocument>) {
         let id = match op {
             Operation::Batch(_) => return (Outcome::Denied, None),
-            Operation::Status(ref id) | Operation::Cancel(ref id) => &id.job_id,
+            Operation::Status(ref id) | Operation::Cancel(ref id) | Operation::Bundle(ref id) => {
+                &id.job_id
+            }
             Operation::Result(ref page) => &page.job_id,
             Operation::Start(input) => {
                 if self.running() {
@@ -446,6 +456,9 @@ impl ExperimentRuns {
         let Some(job) = self.0.as_mut().filter(|job| &job.id == id) else {
             return (Outcome::MissingJob, None);
         };
+        if matches!(op, Operation::Bundle(_)) {
+            return (Bundle::single(job), None);
+        }
         if matches!(op, Operation::Cancel(_)) && job.status == Status::Running {
             Arc::get_mut(job)
                 .expect("running job")
@@ -614,12 +627,16 @@ impl Job {
         if offset > self.metrics.history().len() {
             return Outcome::Invalid("Offset exceeds recorded ticks.".into());
         }
-        Outcome::Record(Finished {
+        Outcome::Record(self.finished(offset))
+    }
+
+    fn finished(self: &Arc<Self>, offset: usize) -> Finished {
+        Finished {
             job: self.clone(),
             offset,
             batch: None,
             delta: None,
-        })
+        }
     }
 }
 

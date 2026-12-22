@@ -1214,6 +1214,43 @@ mod tests {
             result["interventions"][2],
             json!({"origin":"agent","tick":1,"kind":"rain","details":{"active":!active,"probability":0.0}})
         );
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        grant.set_export_directory(Some(
+            ca_app::desktop_mcp::ExportDirectory::open(dir.clone()).unwrap(),
+        ));
+        let read = |result: serde_json::Value| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(result["path"].as_str().unwrap()).unwrap())
+                .unwrap()
+        };
+        let modified = read(call(
+            "experiment_bundle",
+            json!({"jobId":start["jobId"],"fileName":"modified.json"}),
+        ));
+        assert_eq!(modified["complete"], false);
+        assert_eq!(
+            modified["records"][0]["interventions"][1]["origin"],
+            "human"
+        );
+        let next = call(
+            "experiment_continue",
+            json!({"mapSession":map["mapSession"],"revision":map["revision"],"ticks":1,"metricStreets":[0]}),
+        );
+        assert_eq!(next["status"], "running", "{next}");
+        call("experiment_cancel", json!({"jobId":next["jobId"]}));
+        let continued = read(call(
+            "experiment_bundle",
+            json!({"jobId":next["jobId"],"fileName":"continued.json"}),
+        ));
+        assert_eq!(continued["complete"], false);
+        assert_eq!(continued["records"][0]["startTick"], 2);
+        assert!(
+            continued["reconstructionLimits"][0]
+                .as_str()
+                .unwrap()
+                .contains("continuation")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1323,7 +1360,46 @@ mod tests {
             lane: 0,
             index: 4
         })));
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        grant.set_execution(true);
+        grant.set_export_directory(Some(
+            ca_app::desktop_mcp::ExportDirectory::open(dir.clone()).unwrap(),
+        ));
         for (mode, size, offset) in [("viewport", (400, 160), 0), ("wholeMap", (592, 352), 96)] {
+            let name = format!("{mode}.png");
+            let mut export = || {
+                client.with_owner(
+                    &listener,
+                    |c| {
+                        c.request(
+                            "tools/call",
+                            json!({"name":"map_export","arguments":{"view":mode,"fileName":name}}),
+                        )
+                    },
+                    |r| {
+                        let capture = r.apply(|_| unreachable!()).unwrap();
+                        assert!(
+                            commands
+                                .observations
+                                .try_send(capture.prepare(&session, 8))
+                                .is_ok()
+                        );
+                        resources.prepare(&device, &queue);
+                    },
+                )["structuredContent"]
+                    .clone()
+            };
+            let path = dir.canonicalize().unwrap().join(name.clone());
+            let created = export();
+            assert_eq!(created["path"], json!(path), "{created}");
+            assert_eq!(export()["code"], "destination_exists");
+            let saved = image::open(path).unwrap().into_rgba8();
+            assert_eq!(saved.dimensions(), size);
+            assert_eq!(
+                saved.get_pixel(80 + offset, 120 + offset).0,
+                [0, 0, 255, 255]
+            );
             let result = client.with_owner(
                 &listener,
                 |c| {
@@ -1400,6 +1476,7 @@ mod tests {
                 );
             }
         }
+        std::fs::remove_dir_all(dir).unwrap();
         grant.set_map_read(true);
         let mut empty = ca_core::map_json::MapDocument::empty();
         empty.set_map_background(ca_core::map_background::MapBackground::Custom([0; 3]));

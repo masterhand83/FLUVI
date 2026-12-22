@@ -22,7 +22,8 @@ fn desktop_batch_retains_completed_and_partial_runs() {
     let input = json!({"mapSession":session.id().to_string(),"revision":0,"metricStreets":[0],
         "initial":{"clock":[1,8,0,0],"fillProbability":0.1},
         "runs":[{"seed":41,"scenarioJson":scenario,"ticks":2},
-                {"seed":42,"scenarioJson":scenario,"ticks":1000000}]});
+                {"seed":42,"scenarioJson":scenario,"ticks":1000000},
+                {"seed":43,"scenarioJson":scenario,"ticks":3}]});
     let batches = ca_app::desktop_mcp::DesktopBatches::default();
     let mut call = |name: &str, args: Value| {
         client.with_owner(
@@ -80,6 +81,24 @@ fn desktop_batch_retains_completed_and_partial_runs() {
     assert_eq!(record["request"]["seed"], 41);
     assert_eq!(record["batch"]["runIndex"], 0);
     assert_eq!(record["measurements"][1]["elapsedSeconds"], 4);
+    let result = call(
+        "experiment_bundle",
+        json!({"jobId":id,"fileName":"batch.json"}),
+    );
+    assert_eq!(
+        result["path"],
+        json!(dir.canonicalize().unwrap().join("batch.json")),
+        "{result}"
+    );
+    let bundle: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("batch.json")).unwrap()).unwrap();
+    assert_eq!(bundle["complete"], false);
+    assert_eq!(bundle["batchRequest"]["runs"][2]["seed"], 43);
+    assert_eq!(bundle["progress"]["batch"]["completedRuns"], 1);
+    assert_eq!(bundle["records"].as_array().unwrap().len(), 2);
+    assert_eq!(bundle["records"][0]["measurements"][1]["elapsedSeconds"], 4);
+    assert_eq!(bundle["records"][1]["status"], "cancelled");
+    assert_eq!(bundle["records"][1]["measurements"][0]["elapsedSeconds"], 2);
     grant.set_export_directory(None);
     assert_eq!(call("experiment_export", export)["code"], "access_denied");
     std::fs::remove_dir_all(dir).unwrap();

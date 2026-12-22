@@ -79,6 +79,14 @@ pub(super) struct Capture {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Export {
+    #[serde(flatten)]
+    pub capture: Capture,
+    pub file_name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Import {
     pub map_session: String,
     pub revision: Option<u64>,

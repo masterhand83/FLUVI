@@ -240,6 +240,11 @@ impl Work {
                 if let Some(output) = output {
                     stage(Stage::Encoding);
                     let data = match output.format {
+                        Output::Png => {
+                            return Err(
+                                ("invalid_destination", "Use ZIP for metric images.").into()
+                            );
+                        }
                         Output::Csv => csv
                             .unwrap_or_else(|| build_csv(history, &context))
                             .content

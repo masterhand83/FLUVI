@@ -35,6 +35,7 @@ use super::{
 const CAPABILITIES: &str = "backend_capabilities";
 const SNAPSHOT: &str = "map_snapshot";
 const CAPTURE: &str = "map_capture";
+const MAP_EXPORT: &str = "map_export";
 const PRESENTATION: &str = "map_presentation";
 const NEW: &str = "project_new";
 const IMPORT: &str = "project_import";
@@ -43,6 +44,7 @@ const NETWORK_EDIT: &str = "network_edit";
 const STEP: &str = "simulation_step";
 const CONTROL: &str = "simulation_control";
 const SCENARIO_CAPTURE: &str = "scenario_capture";
+const SCENARIO_EXPORT: &str = "scenario_export";
 const SCENARIO_IMPORT: &str = "scenario_import";
 const LIST: &str = "scenario_list";
 const LOAD: &str = "scenario_load";
@@ -56,6 +58,7 @@ const STATUS: &str = "experiment_status";
 const CANCEL: &str = "experiment_cancel";
 const RESULT: &str = "experiment_result";
 const EXPORT: &str = "experiment_export";
+const BUNDLE: &str = "experiment_bundle";
 const METRICS: &str = "metrics_start";
 const METRICS_STATUS: &str = "metrics_status";
 
@@ -112,6 +115,11 @@ async fn reject_replay(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+enum CaptureResult {
+    Saved(Result<exports::Created, exports::Failure>),
+    Inline(Box<MapSnapshot>, [u32; 2], String, View),
+}
+
 enum RecordAction {
     Page,
     Export(exports::Export),
@@ -149,6 +157,13 @@ struct SnapshotRequest {
 struct ImageRequest {
     /// Defaults to wholeMap.
     view: Option<View>,
+}
+
+#[derive(JsonSchema, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImageExport {
+    view: Option<View>,
+    file_name: String,
 }
 
 #[derive(JsonSchema, Deserialize, Serialize)]
@@ -304,6 +319,10 @@ impl ServerHandler for Server {
                 CAPTURE,
                 "Render a desktop PNG. Pass observationId to map_snapshot for the exact data.",
             ),
+            tool::<ImageExport, exports::Created>(
+                MAP_EXPORT,
+                "Save the wholeMap (default) or viewport to a new .png file in the approved folder. Requires desktop rendering, map, execution and export access.",
+            ),
             tool::<super::presentation::Input, Edited>(
                 PRESENTATION,
                 "Set map background, reference image or desktop view. Requires network edit permission.",
@@ -315,6 +334,10 @@ impl ServerHandler for Server {
             tool::<scenarios::Capture, scenarios::Captured>(
                 SCENARIO_CAPTURE,
                 "Capture live disruptions and weather settings as scenarioJson without saving. Requires map access.",
+            ),
+            tool::<scenarios::Export, exports::Created>(
+                SCENARIO_EXPORT,
+                "Capture a scenario to a new .json file in the approved folder without changing the library. Requires map, execution and export access.",
             ),
             tool::<scenarios::Import, Edited>(
                 SCENARIO_IMPORT,
@@ -365,6 +388,10 @@ impl ServerHandler for Server {
                 EXPORT,
                 "Write the finished run record and full history to a new JSON file in the approved directory. Supply runIndex for batches. Requires map, execution and export access.",
             ),
+            tool::<exports::BundleRequest, exports::Created>(
+                BUNDLE,
+                "Write a stopped experiment or batch to a new portable .json file. Check complete and reconstructionLimits before replay. Requires map, execution and export access.",
+            ),
             tool::<metrics::Request, metrics::State>(
                 METRICS,
                 "Analyze FLUVI CSV or JSON content or a finished experiment (add runIndex for a batch). Optional new fileName: .json report or .zip plots for imports; .csv or .json history or .zip charts and heatmap for runs. Poll metrics_status with analysisId.",
@@ -388,6 +415,7 @@ impl ServerHandler for Server {
                 name,
                 SNAPSHOT
                     | CAPTURE
+                    | MAP_EXPORT
                     | PRESENTATION
                     | NEW
                     | IMPORT
@@ -396,6 +424,7 @@ impl ServerHandler for Server {
                     | STEP
                     | CONTROL
                     | SCENARIO_CAPTURE
+                    | SCENARIO_EXPORT
                     | SCENARIO_IMPORT
                     | LIST
                     | LOAD
@@ -408,6 +437,7 @@ impl ServerHandler for Server {
                     | CANCEL
                     | RESULT
                     | EXPORT
+                    | BUNDLE
             ) {
             let (tx, outcome) = crossbeam_channel::bounded(1);
             let _ = self.activity.try_send(super::ToolActivity {
@@ -451,7 +481,7 @@ impl Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
-            EXPORT | METRICS | METRICS_STATUS
+            EXPORT | BUNDLE | MAP_EXPORT | SCENARIO_EXPORT | METRICS | METRICS_STATUS
                 if !self.client.execution_granted() || !self.client.map_read_granted() =>
             {
                 denied()
@@ -482,6 +512,25 @@ impl Server {
                         )
                         .await
                     }
+                }
+            }
+            BUNDLE => {
+                let Ok(input) = serde_json::from_value::<exports::BundleRequest>(args.into())
+                else {
+                    return Ok(invalid());
+                };
+                match exports::Export::new(&self.client, input.file_name, &[exports::Format::Json])
+                {
+                    Ok(output) => {
+                        self.dispatch_record(
+                            Command::Experiment(experiment::Operation::Bundle(experiment::Id {
+                                job_id: input.job_id,
+                            })),
+                            RecordAction::Export(output),
+                        )
+                        .await
+                    }
+                    Err((code, message)) => tool_error(code, message),
                 }
             }
             EXPORT => match serde_json::from_value::<exports::Request>(args.into()) {
@@ -557,23 +606,43 @@ impl Server {
                 }
                 Err(_) => invalid(),
             },
-            CAPTURE if self.headless => tool_error(
+            CAPTURE | MAP_EXPORT if self.headless => tool_error(
                 "rendering_required",
                 "Image capture requires the desktop renderer.",
             ),
-            CAPTURE => match serde_json::from_value::<ImageRequest>(args.into()) {
-                Ok(input) => match crate::capture::CapturePermit::acquire() {
+            CAPTURE | MAP_EXPORT => {
+                let (view, action) = if name == MAP_EXPORT {
+                    let Ok(input) = serde_json::from_value::<ImageExport>(args.into()) else {
+                        return Ok(invalid());
+                    };
+                    match exports::Export::new(
+                        &self.client,
+                        input.file_name,
+                        &[exports::Format::Png],
+                    ) {
+                        Ok(output) => (input.view, RecordAction::Export(output)),
+                        Err((code, message)) => return Ok(tool_error(code, message)),
+                    }
+                } else {
+                    let Ok(input) = serde_json::from_value::<ImageRequest>(args.into()) else {
+                        return Ok(invalid());
+                    };
+                    (input.view, RecordAction::Page)
+                };
+                match crate::capture::CapturePermit::acquire() {
                     Ok(permit) => {
-                        self.dispatch(Command::Snapshot(Some(super::ImageJob {
-                            view: input.view.unwrap_or(View::WholeMap),
-                            permit,
-                        })))
+                        self.dispatch_record(
+                            Command::Snapshot(Some(super::ImageJob {
+                                view: view.unwrap_or(View::WholeMap),
+                                permit,
+                            })),
+                            action,
+                        )
                         .await
                     }
                     Err(_) => tool_error("busy", "Another capture is active."),
-                },
-                Err(_) => invalid(),
-            },
+                }
+            }
             SAVE | UPDATE | DELETE if !self.client.scenario_write_granted() => denied(),
             SCENARIO_CAPTURE | LIST | LOAD | SAVE | UPDATE if !self.client.map_read_granted() => {
                 denied()
@@ -607,6 +676,22 @@ impl Server {
                 Ok(input) => self.write_scenario(Change::Delete(input.id)).await,
                 Err(_) => invalid(),
             },
+            SCENARIO_EXPORT => {
+                let Ok(input) = serde_json::from_value::<scenarios::Export>(args.into()) else {
+                    return Ok(invalid());
+                };
+                match exports::Export::new(&self.client, input.file_name, &[exports::Format::Json])
+                {
+                    Ok(output) => {
+                        self.dispatch_record(
+                            Command::Scenario(Operation::Capture(input.capture, Destination::Json)),
+                            RecordAction::Export(output),
+                        )
+                        .await
+                    }
+                    Err((code, message)) => tool_error(code, message),
+                }
+            }
             SCENARIO_CAPTURE | SAVE | UPDATE => {
                 match serde_json::from_value::<scenarios::Capture>(args.into()) {
                     Ok(input) => {
@@ -629,7 +714,7 @@ impl Server {
                 let Ok(input) = serde_json::from_value::<scenarios::Import>(args.into()) else {
                     return Ok(invalid());
                 };
-                if input.scenario_json.len() > 16 * 1024 * 1024 {
+                if input.scenario_json.len() > super::IMPORT_LIMIT {
                     return Ok(tool_error("import_too_large", "Scenario exceeds 16 MiB."));
                 }
                 match tokio::task::spawn_blocking(move || {
@@ -713,7 +798,7 @@ impl Server {
         let candidate = match source {
             Replacement::Blank {} => MapDocument::empty(),
             Replacement::Import { map_json } => {
-                if map_json.len() > 16 * 1024 * 1024 {
+                if map_json.len() > super::IMPORT_LIMIT {
                     return tool_error("import_too_large", "Project exceeds 16 MiB.");
                 }
                 let Ok(Ok(map)) =
@@ -779,12 +864,18 @@ impl Server {
         }
         // Once accepted, a replacement must report the owner's actual result.
         match result.await {
-            Ok(Outcome::Progress(_) | Outcome::Record(_))
+            Ok(Outcome::Progress(_) | Outcome::Record(_) | Outcome::Bundle(_))
                 if !self.client.map_read_granted() || !self.client.execution_granted() =>
             {
                 denied()
             }
             Ok(Outcome::Progress(progress)) => CallToolResult::structured(json!(progress)),
+            Ok(Outcome::Bundle(bundle)) => {
+                let RecordAction::Export(output) = action else {
+                    return denied();
+                };
+                export_response(self.client.clone(), output, move |out| bundle.write(out)).await
+            }
             Ok(Outcome::Record(run)) => {
                 let export = match action {
                     RecordAction::Page => return CallToolResult::structured(json!(run.page())),
@@ -793,19 +884,22 @@ impl Server {
                     }
                     RecordAction::Export(export) => export,
                 };
-                let client = self.client.clone();
-                match tokio::task::spawn_blocking(move || export.write(&client, run))
-                    .await
-                    .unwrap_or(Err(exports::IO_ERROR))
-                {
-                    Ok(created) => CallToolResult::structured(json!(created)),
-                    Err((code, message)) => tool_error(code, message),
-                }
+                export_response(self.client.clone(), export, move |out| {
+                    serde_json::to_writer(out, &run.full_record()).map_err(|_| exports::IO_ERROR)
+                })
+                .await
             }
             Ok(Outcome::MissingJob) => {
                 tool_error("job_unavailable", "Use the current experiment job ID.")
             }
             Ok(Outcome::Captured(scenario, observation)) if self.client.map_read_granted() => {
+                if let RecordAction::Export(output) = action {
+                    return export_response(self.client.clone(), output, move |out| {
+                        out.write_all(scenario.to_json().as_bytes())
+                            .map_err(|_| exports::IO_ERROR)
+                    })
+                    .await;
+                }
                 match destination {
                     Destination::Create => self.write_scenario(Change::Create(scenario)).await,
                     Destination::Update => self.write_scenario(Change::Update(scenario)).await,
@@ -833,6 +927,7 @@ impl Server {
                 CallToolResult::structured(json!(buffer.into_snapshot()))
             }
             Ok(Outcome::Image(frame, buffer, job)) if self.client.map_read_granted() => {
+                let client = self.client.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     use crate::capture::{capture_viewport, encode_png};
                     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -849,18 +944,32 @@ impl Server {
                             capture_viewport(frame.snapshot, frame.view, frame.pixels)
                         }
                     }?;
-                    let png = STANDARD.encode(encode_png(&image)?);
-                    Ok::<_, String>((buffer.into_snapshot(), image.pixels, png, view))
+                    let png = encode_png(&image)?;
+                    if let RecordAction::Export(output) = action {
+                        return Ok(CaptureResult::Saved(output.publish(&client, |out| {
+                            out.write_all(&png).map_err(|_| exports::IO_ERROR)
+                        })));
+                    }
+                    Ok::<_, String>(CaptureResult::Inline(
+                        Box::new(buffer.into_snapshot()),
+                        image.pixels,
+                        STANDARD.encode(png),
+                        view,
+                    ))
                 })
                 .await;
                 if !self.client.map_read_granted() {
                     return denied();
                 }
-                let Ok(Ok((mut data, [width, height], png, view))) = result else {
+                let Ok(Ok(capture)) = result else {
                     return tool_error(
                         "capture_failed",
                         "Check the map bounds and reference image.",
                     );
+                };
+                let (mut data, [width, height], png, view) = match capture {
+                    CaptureResult::Inline(data, size, png, view) => (*data, size, png, view),
+                    CaptureResult::Saved(result) => return created_response(result),
                 };
                 let observation_id = uuid::Uuid::new_v4().to_string();
                 data.observation_id = Some(observation_id.clone());
@@ -888,6 +997,25 @@ impl Server {
                 "FLUVI did not confirm completion. Check the working map.",
             ),
         }
+    }
+}
+
+async fn export_response(
+    client: std::sync::Arc<Client>,
+    output: exports::Export,
+    write: impl FnOnce(&mut dyn std::io::Write) -> Result<(), exports::Failure> + Send + 'static,
+) -> CallToolResult {
+    created_response(
+        tokio::task::spawn_blocking(move || output.publish(&client, write))
+            .await
+            .unwrap_or(Err(exports::IO_ERROR)),
+    )
+}
+
+fn created_response(result: Result<exports::Created, exports::Failure>) -> CallToolResult {
+    match result {
+        Ok(created) => CallToolResult::structured(json!(created)),
+        Err((code, message)) => tool_error(code, message),
     }
 }
 

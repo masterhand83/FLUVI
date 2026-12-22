@@ -107,7 +107,7 @@ impl DesktopBatches {
         };
         let source = match op {
             Operation::Batch(_) => Some(Box::new(session.batch_snapshot(rain_active))),
-            Operation::Cancel(id) | Operation::Status(id)
+            Operation::Cancel(id) | Operation::Status(id) | Operation::Bundle(id)
                 if id.job_id.starts_with(BATCH_PREFIX) =>
             {
                 None

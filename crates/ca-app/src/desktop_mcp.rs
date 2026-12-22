@@ -154,11 +154,14 @@ impl Client {
     }
 }
 
+const IMPORT_LIMIT: usize = 16 * 1024 * 1024;
+
 enum Outcome {
     LimitExceeded(&'static str),
     ResourceExhausted,
     Progress(experiment::Progress),
     Record(experiment::Finished),
+    Bundle(Box<experiment::Bundle>),
     MissingJob,
     Captured(ca_core::scenario_json::Scenario, scenarios::Observation),
     Applied,

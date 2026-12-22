@@ -40,9 +40,11 @@ fn connects_and_discovers_before_a_project_is_open() {
             "network_edit",
             "simulation_step",
             "map_capture",
+            "map_export",
             "map_presentation",
             "simulation_control",
             "scenario_capture",
+            "scenario_export",
             "scenario_import",
             "scenario_list",
             "scenario_load",
@@ -56,6 +58,7 @@ fn connects_and_discovers_before_a_project_is_open() {
             "experiment_cancel",
             "experiment_result",
             "experiment_export",
+            "experiment_bundle",
             "metrics_start",
             "metrics_status"
         ]
@@ -503,6 +506,167 @@ fn research_export_rejects_a_replaced_approved_folder() {
     assert_eq!(result["code"], "destination_changed", "{result}");
     assert!(!root.join("wrong.json").exists());
     assert!(!moved.join("wrong.json").exists());
+}
+
+#[test]
+fn portable_bundle_identifies_missing_artwork_and_failed_execution() {
+    let Research { client, dir, .. } = &mut Research::new();
+    let mut project: serde_json::Value =
+        serde_json::from_str(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
+    project["imagenReferencia"] = json!({"width":8,"height":8,"url":"file:///missing.png"});
+    project["edificios"] = json!([{"width":5,"height":5,"x":0,"y":0,"imagen":"unknown.png"}]);
+    assert_eq!(
+        call(
+            client,
+            "project_import",
+            json!({"mapJson":project.to_string()})
+        )["saved"],
+        false
+    );
+    let map = call(client, "map_snapshot", json!({}));
+    for (ticks, name) in [(2, "missing.json"), (u64::MAX / 2, "failed.json")] {
+        let request = json!({"mapSession":map["mapSession"],"revision":map["revision"],
+            "seed":93,"ticks":ticks,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0}});
+        let run = if ticks == 2 {
+            run_two_ticks(client, request)
+        } else {
+            call(client, "experiment_start", request)
+        };
+        let result = call(
+            client,
+            "experiment_bundle",
+            json!({"jobId":run["jobId"],"fileName":name}),
+        );
+        assert_eq!(
+            result["path"],
+            json!(dir.canonicalize().unwrap().join(name)),
+            "{result}"
+        );
+        let bundle: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(name)).unwrap()).unwrap();
+        assert_eq!(bundle["complete"], false);
+        assert_eq!(
+            bundle["missingDependencies"],
+            json!(["imagenReferencia", "edificios[0]"])
+        );
+        if ticks != 2 {
+            assert_eq!(bundle["records"][0]["errorCode"], "resource_exhausted");
+            assert_eq!(bundle["records"][0]["actualTicks"], 0);
+        }
+    }
+}
+
+#[test]
+fn portable_bundle_replays_after_source_process_and_folder_are_removed() {
+    let mut recipient = Research::new();
+    let moved = recipient.root.join("shared.json");
+    {
+        let Research { dir, client, .. } = &mut Research::new();
+        let map = network(client);
+        assert_eq!(
+            edit(
+                client,
+                &map,
+                json!({"type":"generationOverride","probability":1})
+            )["status"],
+            "applied"
+        );
+        let map = call(client, "map_snapshot", json!({}));
+        let run = run_two_ticks(
+            client,
+            json!({"mapSession":map["mapSession"],"revision":map["revision"],
+            "seed":93,"ticks":2,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0}}),
+        );
+        let args = json!({"jobId":run["jobId"],"fileName":"experiment.json"});
+        let result = call(client, "experiment_bundle", args.clone());
+        let path = dir.canonicalize().unwrap().join("experiment.json");
+        assert_eq!(result["path"], json!(path), "{result}");
+        assert_eq!(
+            call(client, "experiment_bundle", args)["code"],
+            "destination_exists"
+        );
+        std::fs::rename(path, &moved).unwrap();
+    }
+    let bundle: serde_json::Value = serde_json::from_slice(&std::fs::read(moved).unwrap()).unwrap();
+    assert_eq!(bundle["bundleVersion"], 1);
+    assert_eq!(bundle["complete"], true);
+    let record = &bundle["records"][0];
+    assert_eq!(record["schemaVersion"], 1);
+    assert_eq!(record["request"]["seed"], 93);
+    assert_eq!(record["measurements"][1]["population"], 4);
+    let client = &mut recipient.client;
+    assert_eq!(
+        call(
+            client,
+            "project_import",
+            json!({"mapJson":record["mapJson"]})
+        )["saved"],
+        false
+    );
+    let map = call(client, "map_snapshot", json!({}));
+    assert_eq!(
+        call(
+            client,
+            "scenario_import",
+            json!({"mapSession":map["mapSession"],"scenarioJson":record["scenarioJson"]})
+        )["status"],
+        "applied"
+    );
+    let map = call(client, "map_snapshot", json!({}));
+    assert_eq!(
+        edit(
+            client,
+            &map,
+            json!({"type":"generationOverride","probability":record["generationOverride"]})
+        )["status"],
+        "applied"
+    );
+    let map = call(client, "map_snapshot", json!({}));
+    let mut request = record["request"].clone();
+    request["mapSession"] = map["mapSession"].clone();
+    request["revision"] = map["revision"].clone();
+    let replay = run_two_ticks(client, request);
+    assert_eq!(replay["measurements"][0]["population"], 2);
+    assert_eq!(replay["measurements"][1]["population"], 4);
+    assert_eq!(replay["simulatedSeconds"], 4);
+}
+
+fn run_two_ticks(client: &mut Client, request: serde_json::Value) -> serde_json::Value {
+    let start = call(client, "experiment_start", request);
+    let id = json!({"jobId":start["jobId"]});
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let result = call(client, "experiment_result", id.clone());
+        if result["code"] != "busy" {
+            assert_eq!(result["status"], "completed", "{start} {result}");
+            return result;
+        }
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn portable_scenario_is_a_new_importable_file() {
+    let Research { dir, client, .. } = &mut Research::new();
+    let map = network(client);
+    let mut args = json!({"mapSession":map["mapSession"],"id":"test","name":"Baseline","fileName":"baseline.json"});
+    let result = call(client, "scenario_export", args.clone());
+    let path = dir.canonicalize().unwrap().join("baseline.json");
+    assert_eq!(result["path"], json!(path), "{result}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let scenario = ca_core::scenario_json::Scenario::parse(&text).unwrap();
+    assert_eq!(scenario.name(), "Baseline");
+    args["name"] = json!("Changed");
+    assert_eq!(
+        call(client, "scenario_export", args.clone())["code"],
+        "destination_exists"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    args["fileName"] = json!("../escape.json");
+    assert_eq!(
+        call(client, "scenario_export", args)["code"],
+        "invalid_destination"
+    );
 }
 
 #[test]
