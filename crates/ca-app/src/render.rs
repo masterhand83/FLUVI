@@ -1367,16 +1367,16 @@ mod tests {
             ca_app::desktop_mcp::ExportDirectory::open(dir.clone()).unwrap(),
         ));
         for (mode, size, offset) in [("viewport", (400, 160), 0), ("wholeMap", (592, 352), 96)] {
+            let denied = client.call(
+                "map_export",
+                json!({"view":mode,"fileName":"../outside.png"}),
+            );
+            assert_eq!(denied["structuredContent"]["code"], "invalid_destination");
             let name = format!("{mode}.png");
-            let mut export = || {
+            let mut capture = |tool: &str, arguments: serde_json::Value| {
                 client.with_owner(
                     &listener,
-                    |c| {
-                        c.request(
-                            "tools/call",
-                            json!({"name":"map_export","arguments":{"view":mode,"fileName":name}}),
-                        )
-                    },
+                    |c| c.call(tool, arguments),
                     |r| {
                         let capture = r.apply(|_| unreachable!()).unwrap();
                         assert!(
@@ -1387,10 +1387,13 @@ mod tests {
                         );
                         resources.prepare(&device, &queue);
                     },
-                )["structuredContent"]
+                )
+            };
+            let mut export = || {
+                capture("map_export", json!({"view":mode,"fileName":name}))["structuredContent"]
                     .clone()
             };
-            let path = dir.canonicalize().unwrap().join(name.clone());
+            let path = dir.canonicalize().unwrap().join(&name);
             let created = export();
             assert_eq!(created["path"], json!(path), "{created}");
             assert_eq!(export()["code"], "destination_exists");
@@ -1400,25 +1403,7 @@ mod tests {
                 saved.get_pixel(80 + offset, 120 + offset).0,
                 [0, 0, 255, 255]
             );
-            let result = client.with_owner(
-                &listener,
-                |c| {
-                    c.request(
-                        "tools/call",
-                        json!({"name":"map_capture","arguments":{"view":mode}}),
-                    )
-                },
-                |r| {
-                    let capture = r.apply(|_| unreachable!()).unwrap();
-                    assert!(
-                        commands
-                            .observations
-                            .try_send(capture.prepare(&session, 8))
-                            .is_ok()
-                    );
-                    resources.prepare(&device, &queue);
-                },
-            );
+            let result = capture("map_capture", json!({"view":mode}));
             let meta = &result["structuredContent"];
             assert_eq!(meta["tick"], 0, "{meta}");
             let image = decode(&result);

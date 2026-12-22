@@ -106,7 +106,8 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
     and `main.rs` (`--export-dir`).
     For [portable experiments](desktop-mcp.md#portable-experiments) see
     `desktop_mcp/experiment/bundle.rs`, `experiment/batch.rs` (`Batch::bundle`),
-    `desktop_mcp/protocol.rs` and `desktop_mcp/exports.rs`.
+    `desktop_mcp/protocol.rs`, `desktop_mcp/exports.rs` and Core
+    `scenario_json.rs` (`Scenario::has_unique_street_ids`).
    For [metric analysis](desktop-mcp.md#metric-analysis) see
    `desktop_mcp/metrics.rs`, `desktop_mcp/protocol.rs`, `desktop_mcp/experiment.rs`
    (`Finished`), GPU `TrafficScene::update_heatmap_street`, Core

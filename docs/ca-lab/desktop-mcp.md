@@ -261,7 +261,9 @@ Each tool returns the absolute `path` of a new file.
 
 - `scenario_export` takes the same inputs as `scenario_capture` plus
   `fileName`, for example `dry.json`. It writes scenario JSON and leaves
-  the library unchanged. Pass the file text to `scenario_import`.
+  the library unchanged. Pass the file text to `scenario_import`. Use
+  distinct street IDs (or distinct names if IDs are absent). The export
+  rejects ambiguous IDs and scenarios larger than the 16 MiB import limit.
 - `map_export` saves a PNG. Use `{"view":"viewport","fileName":"detail.png"}`
   for the current view. Omit `view` for the whole map. Use `map_capture`
   when you need an inline image and a matching observation ID.

@@ -563,6 +563,10 @@ fn portable_bundle_replays_after_source_process_and_folder_are_removed() {
     {
         let Research { dir, client, .. } = &mut Research::new();
         let map = network(client);
+        let building = json!({"type":"addBuilding","label":"Library","shape":{
+            "type":"image","center":[10.,20.],"size":[30.,30.],"image":PNG}});
+        assert_eq!(edit(client, &map, building)["status"], "applied");
+        let map = call(client, "map_snapshot", json!({}));
         assert_eq!(
             edit(
                 client,
@@ -575,9 +579,17 @@ fn portable_bundle_replays_after_source_process_and_folder_are_removed() {
         let run = run_two_ticks(
             client,
             json!({"mapSession":map["mapSession"],"revision":map["revision"],
-            "seed":93,"ticks":2,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0}}),
+            "seed":93,"ticks":2,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0.05}}),
         );
         let args = json!({"jobId":run["jobId"],"fileName":"experiment.json"});
+        assert_eq!(
+            call(
+                client,
+                "experiment_bundle",
+                json!({"jobId":run["jobId"],"fileName":"../outside.json"})
+            )["code"],
+            "invalid_destination"
+        );
         let result = call(client, "experiment_bundle", args.clone());
         let path = dir.canonicalize().unwrap().join("experiment.json");
         assert_eq!(result["path"], json!(path), "{result}");
@@ -604,6 +616,14 @@ fn portable_bundle_replays_after_source_process_and_folder_are_removed() {
         false
     );
     let map = call(client, "map_snapshot", json!({}));
+    let image = map["buildings"][0]["shape"]["image"].as_str().unwrap();
+    assert_eq!(image, PNG);
+    assert_eq!(
+        ca_app::building_images::DecodedImage::from_data(image)
+            .unwrap()
+            .pixels,
+        [1, 1]
+    );
     assert_eq!(
         call(
             client,
@@ -626,6 +646,15 @@ fn portable_bundle_replays_after_source_process_and_folder_are_removed() {
     request["mapSession"] = map["mapSession"].clone();
     request["revision"] = map["revision"].clone();
     let replay = run_two_ticks(client, request);
+    // Seed 93: the 15th and 23rd SplitMix64 draws fall below 0.05.
+    // Each success consumes one extra draw for the state (0.9313, 0.8209).
+    assert_eq!(
+        replay["initialVehicles"],
+        json!([
+            {"street":1,"lane":0,"cell":2,"state":6},
+            {"street":1,"lane":1,"cell":3,"state":5}
+        ])
+    );
     assert_eq!(replay["measurements"][0]["population"], 2);
     assert_eq!(replay["measurements"][1]["population"], 4);
     assert_eq!(replay["simulatedSeconds"], 4);
@@ -656,6 +685,14 @@ fn portable_scenario_is_a_new_importable_file() {
     let text = std::fs::read_to_string(&path).unwrap();
     let scenario = ca_core::scenario_json::Scenario::parse(&text).unwrap();
     assert_eq!(scenario.name(), "Baseline");
+    assert_eq!(
+        call(
+            client,
+            "scenario_import",
+            json!({"mapSession":map["mapSession"],"scenarioJson":text})
+        )["status"],
+        "applied"
+    );
     args["name"] = json!("Changed");
     assert_eq!(
         call(client, "scenario_export", args.clone())["code"],
@@ -667,6 +704,32 @@ fn portable_scenario_is_a_new_importable_file() {
         call(client, "scenario_export", args)["code"],
         "invalid_destination"
     );
+}
+
+#[test]
+fn portable_scenario_refuses_ambiguous_street_ids() {
+    let Research { dir, client, .. } = &mut Research::new();
+    let mut project: serde_json::Value =
+        serde_json::from_str(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
+    for street in project["calles"].as_array_mut().unwrap() {
+        street["id"] = json!("duplicate");
+    }
+    assert_eq!(
+        call(
+            client,
+            "project_import",
+            json!({"mapJson":project.to_string()})
+        )["saved"],
+        false
+    );
+    let map = call(client, "map_snapshot", json!({}));
+    let result = call(
+        client,
+        "scenario_export",
+        json!({"mapSession":map["mapSession"],"id":"test","name":"Ambiguous","fileName":"bad.json"}),
+    );
+    assert_eq!(result["code"], "invalid_input", "{result}");
+    assert!(!dir.join("bad.json").exists());
 }
 
 #[test]
@@ -1119,9 +1182,10 @@ fn edit(
         .clone()
 }
 
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
 #[test]
 fn building_shapes_and_artwork_round_trip_through_mcp() {
-    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let (mut child, mut client) = headless();
     let mut map = client.tool("map_snapshot")["structuredContent"].clone();
     for (mut shape, field, replacement) in [

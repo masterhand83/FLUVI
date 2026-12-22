@@ -122,6 +122,16 @@ impl Scenario {
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(&self.0).expect("scenario JSON")
     }
+    /// A captured road ID can also be a legacy street name. The loader
+    /// rejects ambiguous IDs even if the street geometry matches.
+    pub fn has_unique_street_ids(&self) -> bool {
+        let mut ids = HashSet::new();
+        self.0["callesConfig"]
+            .as_array()
+            .expect("validated roads")
+            .iter()
+            .all(|road| road["id"].as_str().is_some_and(|id| ids.insert(id)))
+    }
     pub fn to_value(&self) -> Value {
         self.0.clone()
     }

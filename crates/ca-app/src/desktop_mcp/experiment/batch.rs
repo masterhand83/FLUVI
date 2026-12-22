@@ -245,23 +245,22 @@ impl Batch {
         if job.status == Status::Running {
             return Outcome::Busy;
         }
-        let offset = page.offset.unwrap_or_default();
-        if offset > job.metrics.history().len() {
-            return Outcome::Invalid("Offset exceeds recorded ticks.".into());
+        let mut response = job.record(page.offset.unwrap_or_default());
+        if let Outcome::Record(record) = &mut response {
+            self.describe(current, record, index);
         }
-        Outcome::Record(self.record(current, job, index, offset))
+        response
     }
 
-    fn record(&self, current: &Arc<Job>, job: &Arc<Job>, index: usize, offset: usize) -> Finished {
-        let mut record = job.finished(offset);
+    fn describe(&self, current: &Arc<Job>, record: &mut Finished, index: usize) {
         let mut counts = self.counts(current.status);
         counts.run_index = index;
         record.batch = Some(counts);
-        if job.status == Status::Completed {
-            record.delta =
-                Some(job.final_speed() - self.finished.first().unwrap_or(current).final_speed());
+        if record.job.status == Status::Completed {
+            record.delta = Some(
+                record.job.final_speed() - self.finished.first().unwrap_or(current).final_speed(),
+            );
         }
-        record
     }
 
     pub(super) fn bundle(&self, id: &Id, runs: &ExperimentRuns) -> Outcome {
@@ -279,7 +278,11 @@ impl Batch {
             .iter()
             .chain([current])
             .enumerate()
-            .map(|(index, job)| self.record(current, job, index, 0))
+            .map(|(index, job)| {
+                let mut record = job.finished(0);
+                self.describe(current, &mut record, index);
+                record
+            })
             .collect();
         Outcome::Bundle(Box::new(Bundle {
             progress,

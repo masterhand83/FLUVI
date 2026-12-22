@@ -120,8 +120,8 @@ enum CaptureResult {
     Inline(Box<MapSnapshot>, [u32; 2], String, View),
 }
 
-enum RecordAction {
-    Page,
+enum ResponseAction {
+    Inline,
     Export(exports::Export),
     Analyze(Option<exports::Export>),
 }
@@ -504,11 +504,11 @@ impl Server {
                         self.start_metrics(metrics::Work::File(format, content, output))
                     }
                     Source::Run { job_id, run_index } => {
-                        self.dispatch_record(
+                        self.dispatch_with(
                             Command::Experiment(experiment::Operation::Result(
                                 experiment::Page::first(job_id, run_index),
                             )),
-                            RecordAction::Analyze(output),
+                            ResponseAction::Analyze(output),
                         )
                         .await
                     }
@@ -519,26 +519,20 @@ impl Server {
                 else {
                     return Ok(invalid());
                 };
-                match exports::Export::new(&self.client, input.file_name, &[exports::Format::Json])
-                {
-                    Ok(output) => {
-                        self.dispatch_record(
-                            Command::Experiment(experiment::Operation::Bundle(experiment::Id {
-                                job_id: input.job_id,
-                            })),
-                            RecordAction::Export(output),
-                        )
-                        .await
-                    }
-                    Err((code, message)) => tool_error(code, message),
-                }
+                self.export_json(
+                    input.file_name,
+                    Command::Experiment(experiment::Operation::Bundle(experiment::Id {
+                        job_id: input.job_id,
+                    })),
+                )
+                .await
             }
             EXPORT => match serde_json::from_value::<exports::Request>(args.into()) {
                 Ok(request) => match request.prepare(&self.client) {
                     Ok((page, export)) => {
-                        self.dispatch_record(
+                        self.dispatch_with(
                             Command::Experiment(experiment::Operation::Result(page)),
-                            RecordAction::Export(export),
+                            ResponseAction::Export(export),
                         )
                         .await
                     }
@@ -620,18 +614,18 @@ impl Server {
                         input.file_name,
                         &[exports::Format::Png],
                     ) {
-                        Ok(output) => (input.view, RecordAction::Export(output)),
+                        Ok(output) => (input.view, ResponseAction::Export(output)),
                         Err((code, message)) => return Ok(tool_error(code, message)),
                     }
                 } else {
                     let Ok(input) = serde_json::from_value::<ImageRequest>(args.into()) else {
                         return Ok(invalid());
                     };
-                    (input.view, RecordAction::Page)
+                    (input.view, ResponseAction::Inline)
                 };
                 match crate::capture::CapturePermit::acquire() {
                     Ok(permit) => {
-                        self.dispatch_record(
+                        self.dispatch_with(
                             Command::Snapshot(Some(super::ImageJob {
                                 view: view.unwrap_or(View::WholeMap),
                                 permit,
@@ -680,17 +674,11 @@ impl Server {
                 let Ok(input) = serde_json::from_value::<scenarios::Export>(args.into()) else {
                     return Ok(invalid());
                 };
-                match exports::Export::new(&self.client, input.file_name, &[exports::Format::Json])
-                {
-                    Ok(output) => {
-                        self.dispatch_record(
-                            Command::Scenario(Operation::Capture(input.capture, Destination::Json)),
-                            RecordAction::Export(output),
-                        )
-                        .await
-                    }
-                    Err((code, message)) => tool_error(code, message),
-                }
+                self.export_json(
+                    input.file_name,
+                    Command::Scenario(Operation::Capture(input.capture, Destination::Json)),
+                )
+                .await
             }
             SCENARIO_CAPTURE | SAVE | UPDATE => {
                 match serde_json::from_value::<scenarios::Capture>(args.into()) {
@@ -842,10 +830,20 @@ impl Server {
     }
 
     async fn dispatch(&self, command: Command) -> CallToolResult {
-        self.dispatch_record(command, RecordAction::Page).await
+        self.dispatch_with(command, ResponseAction::Inline).await
     }
 
-    async fn dispatch_record(&self, command: Command, action: RecordAction) -> CallToolResult {
+    async fn export_json(&self, name: String, command: Command) -> CallToolResult {
+        match exports::Export::new(&self.client, name, &[exports::Format::Json]) {
+            Ok(output) => {
+                self.dispatch_with(command, ResponseAction::Export(output))
+                    .await
+            }
+            Err((code, message)) => tool_error(code, message),
+        }
+    }
+
+    async fn dispatch_with(&self, command: Command, action: ResponseAction) -> CallToolResult {
         let destination = match &command {
             Command::Scenario(Operation::Capture(_, destination)) => *destination,
             _ => Destination::Json,
@@ -871,18 +869,18 @@ impl Server {
             }
             Ok(Outcome::Progress(progress)) => CallToolResult::structured(json!(progress)),
             Ok(Outcome::Bundle(bundle)) => {
-                let RecordAction::Export(output) = action else {
+                let ResponseAction::Export(output) = action else {
                     return denied();
                 };
                 export_response(self.client.clone(), output, move |out| bundle.write(out)).await
             }
             Ok(Outcome::Record(run)) => {
                 let export = match action {
-                    RecordAction::Page => return CallToolResult::structured(json!(run.page())),
-                    RecordAction::Analyze(output) => {
+                    ResponseAction::Inline => return CallToolResult::structured(json!(run.page())),
+                    ResponseAction::Analyze(output) => {
                         return self.start_metrics(metrics::Work::Run(run, output));
                     }
-                    RecordAction::Export(export) => export,
+                    ResponseAction::Export(export) => export,
                 };
                 export_response(self.client.clone(), export, move |out| {
                     serde_json::to_writer(out, &run.full_record()).map_err(|_| exports::IO_ERROR)
@@ -893,9 +891,22 @@ impl Server {
                 tool_error("job_unavailable", "Use the current experiment job ID.")
             }
             Ok(Outcome::Captured(scenario, observation)) if self.client.map_read_granted() => {
-                if let RecordAction::Export(output) = action {
+                if let ResponseAction::Export(output) = action {
                     return export_response(self.client.clone(), output, move |out| {
-                        out.write_all(scenario.to_json().as_bytes())
+                        if !scenario.has_unique_street_ids() {
+                            return Err((
+                                "invalid_input",
+                                "Use distinct street IDs before exporting a scenario.",
+                            ));
+                        }
+                        let text = scenario.to_json();
+                        if text.len() > super::IMPORT_LIMIT {
+                            return Err((
+                                "limit_exceeded",
+                                "Scenario exceeds the 16 MiB MCP import limit.",
+                            ));
+                        }
+                        out.write_all(text.as_bytes())
                             .map_err(|_| exports::IO_ERROR)
                     })
                     .await;
@@ -945,7 +956,7 @@ impl Server {
                         }
                     }?;
                     let png = encode_png(&image)?;
-                    if let RecordAction::Export(output) = action {
+                    if let ResponseAction::Export(output) = action {
                         return Ok(CaptureResult::Saved(output.publish(&client, |out| {
                             out.write_all(&png).map_err(|_| exports::IO_ERROR)
                         })));
@@ -958,9 +969,6 @@ impl Server {
                     ))
                 })
                 .await;
-                if !self.client.map_read_granted() {
-                    return denied();
-                }
                 let Ok(Ok(capture)) = result else {
                     return tool_error(
                         "capture_failed",
@@ -971,6 +979,9 @@ impl Server {
                     CaptureResult::Inline(data, size, png, view) => (*data, size, png, view),
                     CaptureResult::Saved(result) => return created_response(result),
                 };
+                if !self.client.map_read_granted() {
+                    return denied();
+                }
                 let observation_id = uuid::Uuid::new_v4().to_string();
                 data.observation_id = Some(observation_id.clone());
                 let mut response = CallToolResult::structured(json!(ImageResult {
