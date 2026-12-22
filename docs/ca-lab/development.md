@@ -153,8 +153,13 @@ the source waits rather than trying another target.
 Legacy `weightedSplit` links retain their saved weighted-choice behavior.
 
 The test demo connects both lane directions across its three streets.
-`TrafficScene::connection_arrows` exports world-space cell-center endpoints on
-topology changes. `ca-app::connections::ConnectionOverlays` transforms them with
+`TrafficScene::connection_arrows` exports world-space cell-center endpoints and
+the source lane's travel direction on topology changes. Saved links, highlights
+and draft previews use the same filled Kite head. At coincident centers only
+the head appears, centered on the cell and facing along the source lane.
+Otherwise the tip stays on the target and the tail extends for short links.
+The head is 10 × 12 screen points, scaled down to a minimum of 55% when cells
+are narrower than 14 points. `ca-app::connections::ConnectionOverlays` transforms endpoints with
 the same view as the GPU map, clips them to the map panel, and draws after the
 map callback. The toolbar checkbox hides all arrows without changing transfers.
 Visibility is session-only and starts on. Its checkbox is in Tools → Map display.

@@ -559,10 +559,10 @@ fn live_map_preview_draws_only_enabled_merge_sources_and_tracks_endpoint_edits()
             .shapes
             .iter()
             .find_map(|s| match s.shape {
-                egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == egui::Color32::from_rgb(249, 115, 22) =>
+                egui::Shape::QuadraticBezier(ref wing)
+                    if wing.fill == egui::Color32::from_rgb(249, 115, 22) =>
                 {
-                    Some(points[1])
+                    Some(wing.points[0])
                 }
                 _ => None,
             })
@@ -723,10 +723,10 @@ fn unfinished_line_follows_the_pointer_over_empty_map_space() {
             .shapes
             .iter()
             .find_map(|s| match s.shape {
-                egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == egui::Color32::from_rgb(34, 197, 94) =>
+                egui::Shape::QuadraticBezier(ref wing)
+                    if wing.fill == egui::Color32::from_rgb(34, 197, 94) =>
                 {
-                    Some(points[1])
+                    Some(wing.points[0])
                 }
                 _ => None,
             })
@@ -792,10 +792,10 @@ fn incorporation_target_cell_input_moves_the_line_while_the_field_has_focus() {
             .shapes
             .iter()
             .find_map(|s| match s.shape {
-                egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == egui::Color32::from_rgb(249, 115, 22) =>
+                egui::Shape::QuadraticBezier(ref wing)
+                    if wing.fill == egui::Color32::from_rgb(249, 115, 22) =>
                 {
-                    Some(points[1])
+                    Some(wing.points[0])
                 }
                 _ => None,
             })

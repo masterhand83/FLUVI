@@ -4,6 +4,77 @@ use ca_gpu::TrafficScene;
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 
 #[test]
+fn kite_keeps_its_tip_on_target_and_centers_on_a_reverse_lane_overlap() {
+    use ca_core::{
+        connections::{Connection, Mapping},
+        map_json::MapDocument,
+    };
+    let mut doc = MapDocument::parse(
+        r#"{"calles":[
+        {"nombre":"A","tipo":"conexion","tamano":4,"x":25,"y":25,"laneDirections":[-1]},
+        {"nombre":"B","tipo":"conexion","tamano":4,"x":25,"y":25}
+    ]}"#,
+    )
+    .unwrap();
+    doc.add_connection(Connection::Lineal(Mapping {
+        source_street: 0,
+        source_lane: 0,
+        source_cell: 0,
+        destination_street: 1,
+        destination_lane: 0,
+        destination_cell: 0,
+    }))
+    .unwrap();
+    let mut arrows = TrafficScene::from_document(&doc).connection_arrows();
+    assert_eq!(arrows[0].endpoints[0], arrows[0].endpoints[1]);
+    let ctx = egui::Context::default();
+    let view = WorldView {
+        origin: [0.; 2],
+        span: [30.; 2],
+    };
+    // View size, gap in cells, expected tip, wing back, half-height and tail in points.
+    for (size, gap, tip_x, back_x, half_height, tail_x) in [
+        (600., 0., 55., 65., 6., None),
+        (600., 0.1, 62., 52., 6., Some(47.)),
+        (600., 20., 460., 450., 6., Some(60.)),
+        (60., 20., 46., 40.5, 3.3, Some(6.)),
+    ] {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(size));
+        arrows[0].endpoints = [[3., 3.], [3. + gap, 3.]];
+        let overlay = ConnectionOverlays::new(arrows.clone());
+        let output = ctx.run(Default::default(), |ctx| {
+            overlay.paint(&ctx.debug_painter(), view, rect);
+        });
+        let mut wings = Vec::new();
+        let mut shafts = Vec::new();
+        for s in output.shapes {
+            match s.shape {
+                egui::Shape::LineSegment { points, .. } => shafts.push(points),
+                egui::Shape::QuadraticBezier(wing)
+                    if wing.fill == egui::Color32::from_rgb(34, 197, 94) =>
+                {
+                    wings.push(wing.points)
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(wings.len(), 2);
+        let y = size / 10.;
+        for [tip, _, back] in wings {
+            assert!(tip.distance(egui::pos2(tip_x, y)) < 0.001);
+            assert!((back.x - back_x).abs() < 0.001);
+            assert!(((back.y - y).abs() - half_height).abs() < 0.001);
+        }
+        if let Some(x) = tail_x {
+            assert_eq!(shafts.len(), 2);
+            assert!((shafts[0][0].x - x).abs() < 0.001);
+        } else {
+            assert!(shafts.is_empty());
+        }
+    }
+}
+
+#[test]
 fn toolbar_hides_and_shows_every_arrow_at_physical_cell_centers() {
     let scene = TrafficScene::demo();
     let mut overlays = ConnectionOverlays::new(scene.connection_arrows());
@@ -70,8 +141,15 @@ fn toolbar_hides_and_shows_every_arrow_at_physical_cell_centers() {
             .iter()
             .filter(|s| matches!(s.shape, egui::Shape::LineSegment { .. }))
             .count();
-        // Each arrow has a shaft and two head segments, with a dark outline.
-        assert_eq!(lines, expected * 6);
+        assert_eq!(lines, expected * 2);
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .filter(|s| matches!(s.shape, egui::Shape::QuadraticBezier(_)))
+                .count(),
+            expected * 4
+        );
     }
 }
 
@@ -165,8 +243,8 @@ fn saved_connection_arrows_keep_their_type_colors_after_map_load() {
             _ => None,
         })
         .collect();
-    assert_eq!(lines.len(), 30);
-    for (arrow, rgb) in lines.as_chunks::<6>().0.iter().zip([
+    assert_eq!(lines.len(), 10);
+    for (arrow, rgb) in lines.as_chunks::<2>().0.iter().zip([
         [34, 197, 94],
         [249, 115, 22],
         [168, 85, 247],
@@ -174,11 +252,10 @@ fn saved_connection_arrows_keep_their_type_colors_after_map_load() {
         [168, 85, 247],
     ]) {
         let color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-        for ((outline_points, outline), (points, stroke)) in arrow[..3].iter().zip(&arrow[3..]) {
-            assert_eq!(outline_points, points);
-            assert_eq!(outline.color, egui::Color32::BLACK);
-            assert!(outline.width > stroke.width);
-            assert_eq!(stroke.color, color);
-        }
+        let [(outline_points, outline), (points, stroke)] = arrow;
+        assert_eq!(outline_points, points);
+        assert_eq!(outline.color, egui::Color32::BLACK);
+        assert!(outline.width > stroke.width);
+        assert_eq!(stroke.color, color);
     }
 }

@@ -418,6 +418,27 @@ impl MapInteraction {
             let point = camera.world_to_screen(point);
             rect.min + egui::vec2(point[0], point[1])
         };
+        let draw = |cell: CellRef, end| {
+            let Some(center) = self.index.cell_center(cell) else {
+                return;
+            };
+            let start = screen(center);
+            let Some(axis) = self.index.cell_axis(cell) else {
+                return;
+            };
+            let heading = document.model().streets()[cell.street].travel_axis(cell.lane, axis);
+            crate::connections::paint_kite(
+                &painter,
+                start,
+                end,
+                heading,
+                rect.width() / camera.view().span[0],
+                color,
+            );
+            if start.distance(end) >= crate::connections::SHARED_CENTER_TOLERANCE {
+                ink::marker(&painter, start, 3., color);
+            }
+        };
         for row in draft.preview_mappings(document) {
             let source = if row.source_cell == -1 {
                 self.street_sizes
@@ -427,12 +448,10 @@ impl MapInteraction {
             } else {
                 usize::try_from(row.source_cell).ok()
             };
-            let Some(source) = source.and_then(|index| {
-                self.index.cell_center(CellRef {
-                    street: row.source_street,
-                    lane: row.source_lane,
-                    index,
-                })
+            let Some(source) = source.map(|index| CellRef {
+                street: row.source_street,
+                lane: row.source_lane,
+                index,
             }) else {
                 continue;
             };
@@ -443,12 +462,7 @@ impl MapInteraction {
             }) else {
                 continue;
             };
-            let start = screen(source);
-            let end = screen(destination);
-            for stroke in ink::strokes(2.5, color) {
-                painter.arrow(start, end - start, stroke);
-            }
-            ink::marker(&painter, start, 3., color);
+            draw(source, screen(destination));
         }
         if draft.picking()
             && let Some(pointer) = painter
@@ -468,17 +482,11 @@ impl MapInteraction {
                     }
                 }
                 Some(crate::connection_draft::PickPreview::Link { source, target }) => {
-                    if let Some(source) = self.index.cell_center(source) {
-                        let start = screen(source);
-                        let end = target
-                            .and_then(|cell| self.index.cell_center(cell))
-                            .map(screen)
-                            .unwrap_or(pointer);
-                        for stroke in ink::strokes(2.5, color) {
-                            painter.arrow(start, end - start, stroke);
-                        }
-                        ink::marker(&painter, start, 3., color);
-                    }
+                    let end = target
+                        .and_then(|cell| self.index.cell_center(cell))
+                        .map(screen)
+                        .unwrap_or(pointer);
+                    draw(source, end);
                 }
                 None => {}
             }

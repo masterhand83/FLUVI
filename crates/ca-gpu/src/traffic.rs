@@ -512,7 +512,9 @@ impl TrafficScene {
 
     /// World-space arrow endpoints, built on topology edits, never per tick.
     pub fn connection_arrows(&self) -> Vec<ca_core::connections::ConnectionArrow> {
-        self.document.model().connection_arrows(&self.geometry)
+        self.document
+            .model()
+            .connection_arrows(&self.geometry, &self.axes)
     }
 
     /// Topology-only edit: retain live traffic, tick state, and display buffers.

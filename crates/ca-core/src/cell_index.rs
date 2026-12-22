@@ -148,14 +148,19 @@ impl CellIndex {
             .copied()
     }
 
-    pub fn cell_corners(&self, cell: CellRef) -> Option<[[f32; 2]; 4]> {
+    pub fn cell_axis(&self, cell: CellRef) -> Option<[f32; 2]> {
         let center = self.cell_center(cell)?;
         let entry = self
             .buckets
             .get(&self.key(center))?
             .iter()
             .find(|entry| entry.cell == cell)?;
-        let axis = entry.axis;
+        Some(entry.axis)
+    }
+
+    pub fn cell_corners(&self, cell: CellRef) -> Option<[[f32; 2]; 4]> {
+        let center = self.cell_center(cell)?;
+        let axis = self.cell_axis(cell)?;
         Some(
             [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|[x, y]| {
                 [

@@ -75,6 +75,8 @@ pub enum ConnectionKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ConnectionArrow {
     pub endpoints: [[f32; 2]; 2],
+    /// Direction of travel out of the source, even for coincident centers.
+    pub source_heading: [f32; 2],
     pub kind: ConnectionKind,
 }
 
@@ -462,6 +464,7 @@ impl TrafficModel {
     pub fn connection_arrows(
         &self,
         geometry: &[crate::cell_index::StreetGeometry],
+        axes: &[Vec<Vec<[f32; 2]>>],
     ) -> Vec<ConnectionArrow> {
         self.connections
             .iter()
@@ -476,6 +479,10 @@ impl TrafficModel {
                     .expect("registered source");
                 ConnectionArrow {
                     kind,
+                    source_heading: self.streets[row.source_street].travel_axis(
+                        row.source_lane,
+                        axes[row.source_street][row.source_lane][source],
+                    ),
                     endpoints: [
                         geometry[row.source_street].centers[row.source_lane][source],
                         geometry[row.destination_street].centers[row.destination_lane]

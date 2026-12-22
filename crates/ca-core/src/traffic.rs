@@ -229,6 +229,14 @@ impl Calle {
         &self.marks
     }
 
+    /// Orient a physical cell tangent in the lane's direction of travel.
+    pub fn travel_axis(&self, lane: usize, axis: [f32; 2]) -> [f32; 2] {
+        match self.lane_direction(lane) {
+            LaneDirection::Forward => axis,
+            LaneDirection::Reverse => axis.map(|v| -v),
+        }
+    }
+
     /// Panics if `lane` is out of bounds.
     pub fn lane_direction(&self, lane: usize) -> LaneDirection {
         assert!(lane < self.config.carriles);

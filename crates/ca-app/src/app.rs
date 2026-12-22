@@ -933,14 +933,13 @@ impl App {
     fn refresh_connection_arrows(&mut self) {
         let document = self.session.as_ref().expect("session").document();
         if let Some(connections) = &mut self.connections {
-            let mut geometry = document.geometry();
-            for street in &mut geometry {
-                for point in street.centers.iter_mut().flatten() {
-                    point[0] += self.map_shift[0];
-                    point[1] += self.map_shift[1];
-                }
-            }
-            connections.set_arrows(document.model().connection_arrows(&geometry));
+            let mut geometry = document.geometry_snapshot();
+            geometry.translate(self.map_shift);
+            connections.set_arrows(
+                document
+                    .model()
+                    .connection_arrows(&geometry.streets, &geometry.axes),
+            );
         }
     }
 
@@ -1150,7 +1149,7 @@ impl App {
                 session
                     .document()
                     .model()
-                    .connection_arrows(&geometry.streets),
+                    .connection_arrows(&geometry.streets, &geometry.axes),
             );
         }
         self.edit_pause.begin(&mut self.playing);
@@ -1634,7 +1633,9 @@ impl eframe::App for App {
                         .expect("map")
                         .configure(document, self.map_shift);
                     self.metrics.configure(document, None);
-                    let arrows = document.model().connection_arrows(&geometry.streets);
+                    let arrows = document
+                        .model()
+                        .connection_arrows(&geometry.streets, &geometry.axes);
                     if let Some(connections) = &mut self.connections {
                         connections.set_arrows(arrows);
                     }
