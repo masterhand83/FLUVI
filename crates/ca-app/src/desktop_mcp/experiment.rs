@@ -11,6 +11,8 @@ use ca_core::{
 };
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
+mod batch;
+pub(super) use batch::BatchStart;
 
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -40,6 +42,7 @@ pub(super) struct Id {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Page {
     job_id: String,
+    run_index: Option<usize>,
     /// Number of measurements to skip. Defaults to zero.
     offset: Option<usize>,
 }
@@ -76,6 +79,7 @@ impl Input {
 }
 
 pub(super) enum Operation {
+    Batch(BatchStart),
     Start(Input),
     Status(Id),
     Cancel(Id),
@@ -94,6 +98,8 @@ enum Status {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Progress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    batch: Option<batch::Counts>,
     job_id: String,
     status: Status,
     requested_ticks: u64,
@@ -101,12 +107,17 @@ pub(super) struct Progress {
     simulated_seconds: u64,
     complete: bool,
     modified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_code: Option<&'static str>,
     error: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Record {
+    /// Final speed minus run zero's final speed, for completed batch runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_delta_percentage_points: Option<f64>,
     #[serde(flatten)]
     progress: Progress,
     schema_version: u32,
@@ -188,6 +199,7 @@ struct Intervention {
 
 #[derive(Default)]
 pub(super) struct Jobs {
+    batch: Option<batch::Batch>,
     runs: ExperimentRuns,
     isolated: Option<MapDocument>,
 }
@@ -198,11 +210,31 @@ impl Jobs {
             let map = self.isolated.as_mut().expect("seeded job");
             map.tick();
             self.runs.sample(map);
+            if !self.runs.running()
+                && let Some(batch) = &mut self.batch
+            {
+                batch.next(&mut self.runs, &mut self.isolated);
+            }
         }
         self.runs.running()
     }
 
     pub fn handle(&mut self, op: Operation, session: &MapSession<()>) -> Outcome {
+        if let Operation::Batch(start) = op {
+            if self.runs.running() {
+                return Outcome::Busy;
+            }
+            return self.start_batch(start, session);
+        }
+        if let Operation::Result(page) = &op {
+            if let Some(batch) = &self.batch {
+                return batch.result(page, &self.runs);
+            }
+            if page.run_index.is_some() {
+                return Outcome::Invalid("Only batches accept runIndex.".into());
+            }
+        }
+        let starting = matches!(op, Operation::Start(_));
         if let Operation::Start(input) = &op
             && !input.matches(session)
         {
@@ -213,7 +245,14 @@ impl Jobs {
         } else {
             session.document()
         };
-        let (response, seeded) = self.runs.apply(op, map, 0);
+        let (mut response, seeded) = self.runs.apply(op, map, 0);
+        if let Outcome::Progress(progress) = &mut response {
+            if starting {
+                self.batch = None;
+            } else if let Some(batch) = &self.batch {
+                progress.batch = Some(batch.counts(progress.status));
+            }
+        }
         if seeded.is_some() {
             self.isolated = seeded;
         }
@@ -360,13 +399,14 @@ impl ExperimentRuns {
         tick: u64,
     ) -> (Outcome, Option<MapDocument>) {
         let id = match op {
+            Operation::Batch(_) => return (Outcome::Denied, None),
             Operation::Status(ref id) | Operation::Cancel(ref id) => &id.job_id,
             Operation::Result(ref page) => &page.job_id,
             Operation::Start(input) => {
                 if self.running() {
                     return (Outcome::Busy, None);
                 }
-                match Job::new(input, map, tick) {
+                match Job::new(input, map, tick, None) {
                     Ok((job, seeded)) => {
                         let progress = job.progress();
                         self.0 = Some(job);
@@ -410,6 +450,7 @@ impl Job {
         request: Input,
         source: &MapDocument,
         tick: u64,
+        supplied: Option<ca_core::scenario_json::Scenario>,
     ) -> Result<(Self, Option<MapDocument>), &'static str> {
         let ticks = request.run().ticks;
         let roads = &request.run().metric_streets;
@@ -427,9 +468,10 @@ impl Job {
             }
             *flag = true;
         }
-        let (map_json, scenario) = source
+        let (map_json, working) = source
             .experiment_inputs()
             .map_err(|_| "Cannot capture the working scenario.")?;
+        let scenario = supplied.unwrap_or(working);
         let seeded = if let Input::Fresh(request) = &request {
             let [d, h, m, s] = request.initial.clock;
             let clock = Clock::new(d, h, m, s).ok_or("Invalid initial clock.")?;
@@ -437,9 +479,9 @@ impl Job {
                 .map_err(|_| "Cannot reconstruct the working map.")?;
             map.load_scenario(&scenario)
                 .map_err(|_| "Cannot restore the working scenario.")?;
-            let (active, probability) = source.model().rain();
+            let active = source.model().rain().0;
             map.model_mut()
-                .set_rain(active, probability)
+                .set_rain(active, scenario.probability())
                 .expect("working rain");
             map.model_mut()
                 .set_generation_override(source.model().generation_override())
@@ -491,6 +533,7 @@ impl Job {
     fn progress(&self) -> Progress {
         let history = self.metrics.history();
         Progress {
+            batch: None,
             job_id: self.id.clone(),
             status: self.status,
             requested_ticks: self.ticks,
@@ -498,6 +541,7 @@ impl Job {
             actual_ticks: history.len() as u64,
             simulated_seconds: history.last().map_or(0, |p| p.elapsed_seconds),
             complete: self.status == Status::Completed,
+            error_code: (self.status == Status::Failed).then_some("resource_exhausted"),
             error: (self.status == Status::Failed)
                 .then(|| "Cannot allocate metric history.".into()),
         }
@@ -510,6 +554,7 @@ impl Job {
         };
         let end = rest.len().min(1024);
         Outcome::Record(Box::new(Record {
+            speed_delta_percentage_points: None,
             progress: self.progress(),
             schema_version: 1,
             fluvi_version: env!("CARGO_PKG_VERSION").into(),

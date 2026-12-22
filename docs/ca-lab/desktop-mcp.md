@@ -216,6 +216,41 @@ replaces the previous record. Closing standard input stops the process
 between operations and discards the job and results. The simulation checks
 for shutdown between ticks and never waits for a client to read progress.
 
+## Batch comparisons
+
+On the headless endpoint, call `experiment_batch_start` with the same
+permissions as `experiment_start`. Use compatible `scenarioJson` strings
+from `scenario_capture`. For example:
+
+```json
+{"mapSession":"<session>","revision":4,"metricStreets":[0],
+ "initial":{"clock":[1,8,0,0],"fillProbability":0.05},
+ "runs":[{"scenarioJson":"<clear JSON>","seed":0,"ticks":600},
+         {"scenarioJson":"<flood JSON>","seed":0,"ticks":600}]}
+```
+
+FLUVI runs each entry once in list order, including duplicates. Each run
+starts from the same unsaved map, generation override and rain switch.
+The supplied scenario sets the marks, rain probability and accident settings.
+The seed, initial fill, clock and metric history restart for each run.
+Optionally add `"limits":{"maxRuns":10,"maxTotalTicks":6000}`. Each
+limit is independent and inclusive. FLUVI checks the full list before
+starting. `limit_exceeded` leaves the previous job available. Omit
+`limits` to use no research quota.
+
+Pass `jobId` to `experiment_status` or `experiment_cancel`. Check
+`batch.completedRuns`, `batch.totalRuns` and `batch.runIndex` (zero-based).
+Tick counts and seconds refer to that run. A cancellation or failure stops
+the batch. Earlier results remain available until the next accepted start.
+If FLUVI cannot reserve the measurement history, the affected run reports
+`failed`, `errorCode: "resource_exhausted"` and zero completed ticks.
+
+For `experiment_result`, add `runIndex` to `jobId` and keep both when
+paging. You can read completed runs while later runs execute. Each record
+has its own status. For completed runs, `speedDeltaPercentagePoints` is
+the final speed minus the final speed of run 0. Use equal tick counts
+to compare at the same elapsed time.
+
 ## Visible experiments
 
 Grant map access and execution. Read `map_snapshot` after the window opens.
@@ -368,6 +403,8 @@ snapshots and stepping remain available without a display.
 
 ## Verification
 
+- `cargo nextest run --locked -p ca-app --test mcp_desktop batch_` checks
+  explicit combinations, known traffic outcomes and speed comparisons.
 - `cargo nextest run --locked -p ca-app --bin ca-app --test mcp_desktop visible_`
   checks seeded starts, live continuation, recorded edits and step limits.
   In a native window, start a 25-tick experiment. Click Clear Vehicles during

@@ -50,6 +50,7 @@ const SAVE: &str = "scenario_save";
 const UPDATE: &str = "scenario_update";
 const DELETE: &str = "scenario_delete";
 const START: &str = "experiment_start";
+const BATCH: &str = "experiment_batch_start";
 const CONTINUE: &str = "experiment_continue";
 const STATUS: &str = "experiment_status";
 const CANCEL: &str = "experiment_cancel";
@@ -328,6 +329,10 @@ impl ServerHandler for Server {
                 START,
                 "Start a fresh seeded run from the unsaved configuration. Desktop replaces live traffic, clock and history. Requires execution and map access.",
             ),
+            tool::<experiment::BatchStart, experiment::Progress>(
+                BATCH,
+                "Headless only. Run explicit scenario and seed pairs in order from one snapshot. Use experiment_status, experiment_cancel and experiment_result with jobId.",
+            ),
             tool::<experiment::Continue, experiment::Progress>(
                 CONTINUE,
                 "Desktop only. Run additional ticks with live vehicles, clock, random streams and history intact.",
@@ -339,7 +344,7 @@ impl ServerHandler for Server {
             ),
             tool::<experiment::Page, experiment::Record>(
                 RESULT,
-                "Read a finished job. Pass nextOffset as offset until null.",
+                "Read a finished run. Supply zero-based runIndex for batches. Pass nextOffset as offset until null.",
             ),
         ]))
     }
@@ -353,13 +358,14 @@ impl ServerHandler for Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
-            START | CONTINUE | STATUS | CANCEL | RESULT => {
+            START | BATCH | CONTINUE | STATUS | CANCEL | RESULT => {
                 use experiment::Operation;
                 let args = args.into();
                 let operation = match name {
                     START => serde_json::from_value(args)
                         .map(experiment::Input::Fresh)
                         .map(Operation::Start),
+                    BATCH => serde_json::from_value(args).map(Operation::Batch),
                     CONTINUE => serde_json::from_value(args)
                         .map(experiment::Input::Continue)
                         .map(Operation::Start),
@@ -369,6 +375,8 @@ impl ServerHandler for Server {
                 };
                 if self.headless && name == CONTINUE {
                     tool_error("desktop_required", "Use a visible FLUVI workspace.")
+                } else if !self.headless && name == BATCH {
+                    tool_error("headless_required", "Use a headless FLUVI workspace.")
                 } else if !self.client.execution_granted() || !self.client.map_read_granted() {
                     denied()
                 } else if let Ok(op) = operation {
@@ -660,6 +668,7 @@ impl Server {
                 tool_error("state_changed", "Read map_snapshot again before editing.")
             }
             Ok(Outcome::Invalid(message)) => tool_error("invalid_input", &message),
+            Ok(Outcome::LimitExceeded(message)) => tool_error("limit_exceeded", message),
             Ok(Outcome::Snapshot(buffer)) if self.client.map_read_granted() => {
                 CallToolResult::structured(json!(buffer.into_snapshot()))
             }

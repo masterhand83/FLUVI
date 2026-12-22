@@ -50,6 +50,7 @@ fn connects_and_discovers_before_a_project_is_open() {
             "scenario_update",
             "scenario_delete",
             "experiment_start",
+            "experiment_batch_start",
             "experiment_continue",
             "experiment_status",
             "experiment_cancel",
@@ -497,6 +498,191 @@ fn seeded_experiment_rebuilds_traffic_clock_and_metrics_after_random_use() {
         assert_eq!(client.tool("map_snapshot")["structuredContent"], before);
     }
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn batch_compares_explicit_runs_from_one_seeded_baseline() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"generationOverride","probability":0.0})
+        )["status"],
+        "applied"
+    );
+    let map = client.tool("map_snapshot")["structuredContent"].clone();
+    let clear = scenario(
+        &mut client,
+        "scenario_capture",
+        &map,
+        json!({"name":"Clear","id":"clear"}),
+    );
+    let map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"disrupt","street":0,"lane":0,"cell":4,"kind":"flood"}),
+    );
+    let flood = scenario(
+        &mut client,
+        "scenario_capture",
+        &map,
+        json!({"name":"Flood","id":"flood"}),
+    );
+    let input = json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "metricStreets":[0],"initial":{"clock":[6,23,59,58],"fillProbability":0.05},
+        "runs":[{"seed":0,"scenarioJson":clear["scenarioJson"],"ticks":1},
+                {"seed":0,"scenarioJson":flood["scenarioJson"],"ticks":1},
+                {"seed":7,"scenarioJson":clear["scenarioJson"],"ticks":2},
+                {"seed":0,"scenarioJson":clear["scenarioJson"],"ticks":1}]});
+    let start = call_tool(&mut client, "experiment_batch_start", input);
+    assert_eq!(start["batch"]["totalRuns"], 4, "{start}");
+    let id = json!({"jobId":start["jobId"]});
+    let done = batch_progress(&mut client, &id, 4);
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["batch"]["completedRuns"], 4);
+    for (index, seed) in [0, 0, 7, 0].into_iter().enumerate() {
+        let result = call_tool(
+            &mut client,
+            "experiment_result",
+            json!({"jobId":id["jobId"],"runIndex":index}),
+        );
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["request"]["seed"], seed);
+        assert_eq!(result["units"]["speed"], "%");
+        assert_eq!(result["simulatedSeconds"], if index == 2 { 4 } else { 2 });
+        if seed == 0 {
+            assert_eq!(result["vehicles"][0]["cell"], 3);
+            assert_eq!(result["measurements"].as_array().unwrap().len(), 1);
+            assert_eq!(result["measurements"][0]["clock"], json!([0, 0, 0, 0]));
+            assert_eq!(
+                result["measurements"][0]["speed"],
+                if index == 1 { 0.0 } else { 100.0 }
+            );
+            assert_eq!(
+                result["speedDeltaPercentagePoints"],
+                if index == 1 { -100.0 } else { 0.0 }
+            );
+        }
+    }
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    stop_headless(&mut child);
+}
+
+fn batch_progress(
+    client: &mut Client,
+    id: &serde_json::Value,
+    completed: u64,
+) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let p = call_tool(client, "experiment_status", id.clone());
+        if p["status"] != "running"
+            || p["batch"]["completedRuns"] == completed && p["actualTicks"].as_u64().unwrap() > 0
+        {
+            return p;
+        }
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn batch_retains_results_after_later_cancellation_or_resource_failure() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    let clear = scenario(
+        &mut client,
+        "scenario_capture",
+        &map,
+        json!({"name":"Clear","id":"clear"}),
+    );
+    for (ticks, status) in [(5_000_000, "cancelled"), (u64::MAX / 2, "failed")] {
+        let start = call_tool(
+            &mut client,
+            "experiment_batch_start",
+            json!({
+                "mapSession":map["mapSession"],"revision":map["revision"],"metricStreets":[0],
+                "initial":{"clock":[1,0,0,0],"fillProbability":0},
+                "runs":[{"seed":0,"scenarioJson":clear["scenarioJson"],"ticks":2},
+                        {"seed":1,"scenarioJson":clear["scenarioJson"],"ticks":ticks},
+                        {"seed":2,"scenarioJson":clear["scenarioJson"],"ticks":1}]
+            }),
+        );
+        let id = json!({"jobId":start["jobId"]});
+        let progress = batch_progress(&mut client, &id, 1);
+        assert_eq!(progress["batch"]["runIndex"], 1, "{progress}");
+        assert_eq!(progress["requestedTicks"], ticks);
+        let stopped = if status == "cancelled" {
+            assert_eq!(progress["status"], "running");
+            assert!(progress["actualTicks"].as_u64().unwrap() > 0);
+            call_tool(&mut client, "experiment_cancel", id.clone())
+        } else {
+            assert_eq!(progress["actualTicks"], 0);
+            assert_eq!(progress["errorCode"], "resource_exhausted");
+            progress
+        };
+        assert_eq!(stopped["status"], status);
+        assert_eq!(stopped["batch"]["completedRuns"], 1);
+        let mut result = |index| {
+            call_tool(
+                &mut client,
+                "experiment_result",
+                json!({"jobId":id["jobId"],"runIndex":index}),
+            )
+        };
+        let first = result(0);
+        assert_eq!(first["status"], "completed");
+        assert_eq!(first["measurements"][1]["elapsedSeconds"], 4);
+        assert_eq!(result(1)["status"], status);
+        assert_eq!(result(2)["code"], "invalid_input");
+    }
+    stop_headless(&mut child);
+}
+
+#[test]
+fn batch_checks_user_limits_before_replacing_results() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    let clear = scenario(
+        &mut client,
+        "scenario_capture",
+        &map,
+        json!({"name":"Clear","id":"clear"}),
+    );
+    let mut input = json!({
+        "mapSession":map["mapSession"],"revision":map["revision"],"metricStreets":[0],
+        "initial":{"clock":[1,0,0,0],"fillProbability":0},
+        "runs":[{"seed":0,"scenarioJson":clear["scenarioJson"],"ticks":2},
+                {"seed":1,"scenarioJson":clear["scenarioJson"],"ticks":3}],
+        "limits":{"maxRuns":2,"maxTotalTicks":5}
+    });
+    let start = call_tool(&mut client, "experiment_batch_start", input.clone());
+    assert!(start["jobId"].is_string(), "{start}");
+    let id = json!({"jobId":start["jobId"]});
+    assert_eq!(batch_progress(&mut client, &id, 2)["status"], "completed");
+    for limits in [json!({"maxRuns":1}), json!({"maxTotalTicks":4})] {
+        input["limits"] = limits;
+        assert_eq!(
+            call_tool(&mut client, "experiment_batch_start", input.clone())["code"],
+            "limit_exceeded"
+        );
+    }
+    input["limits"] = json!({"maxTotalTicks":u64::MAX});
+    for run in input["runs"].as_array_mut().unwrap() {
+        run["ticks"] = json!(u64::MAX / 2);
+    }
+    let extra = input["runs"][0].clone();
+    input["runs"].as_array_mut().unwrap().push(extra);
+    assert_eq!(
+        call_tool(&mut client, "experiment_batch_start", input)["code"],
+        "limit_exceeded"
+    );
+    assert_eq!(
+        call_tool(&mut client, "experiment_status", id)["batch"]["completedRuns"],
+        2
+    );
+    stop_headless(&mut child);
 }
 
 #[test]
