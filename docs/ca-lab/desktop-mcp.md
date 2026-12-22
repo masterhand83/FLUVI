@@ -5,6 +5,9 @@ No map file or account is necessary. Open **Map Constructor → MCP Connections*
 and select **Copy URL**. In your harness, add a Streamable HTTP MCP server with
 the copied URL: `http://127.0.0.1:43489/mcp`.
 
+See [client setup and manual test results](mcp-clients.md) for OpenCode,
+Claude Code, Codex and Google Antigravity.
+
 1. Connect the harness. Its session appears in **MCP Connections**.
 2. For that session, select **Allow map access**. The harness can now use
    `map_snapshot` to read the live simulation, including accepted unsaved

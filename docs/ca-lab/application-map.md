@@ -126,7 +126,8 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
   For [presentation and capture](desktop-mcp.md#presentation-and-capture)
   see `desktop_mcp/presentation.rs`, `render.rs` (`PresentationControls`,
   `Resources::prepare`) and `desktop_mcp/protocol.rs` (`Server::dispatch`).
-  Use the [MCP checks](desktop-mcp.md#verification).
+  Use the [MCP checks](desktop-mcp.md#verification) and
+  [manual client checks](mcp-clients.md).
 - Desktop builds, packaging and releases: `scripts/desktop_build.py`,
   `scripts/package_native.py`, `scripts/desktop_release.py` and corresponding
   `scripts/test_*.py` files. Packaged MCP: `scripts/check_packaged_mcp.py`.
