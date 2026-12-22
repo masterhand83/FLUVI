@@ -256,80 +256,98 @@ fn call_tool(client: &mut Client, name: &str, args: serde_json::Value) -> serde_
     client.request("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
 }
 
+struct Visible {
+    listener: Listener,
+    client: Client,
+    workspace: MapSession<()>,
+    scene: ca_gpu::TrafficScene,
+    runs: ca_app::desktop_mcp::ExperimentRuns,
+}
+
+impl Visible {
+    fn new(workspace: MapSession<()>) -> Self {
+        let listener = Listener::start(0);
+        let client = Client::connect(&listener.url(), "Research");
+        let grant = grant_client(&listener, "Research");
+        grant.set_map_read(true);
+        grant.set_execution(true);
+        let scene = ca_gpu::TrafficScene::from_document(workspace.document());
+        Self {
+            listener,
+            client,
+            workspace,
+            scene,
+            runs: Default::default(),
+        }
+    }
+
+    fn tick(&mut self) {
+        self.scene.tick();
+        self.runs.sample(self.scene.document());
+    }
+
+    fn call(&mut self, name: &str, mut input: serde_json::Value) -> serde_json::Value {
+        if matches!(name, "experiment_start" | "experiment_continue") {
+            let map = snapshot(&self.listener, &self.workspace, &mut self.client);
+            input["mapSession"] = map["mapSession"].clone();
+            input["revision"] = map["revision"].clone();
+        }
+        self.client.with_owner(
+            &self.listener,
+            |c| call_tool(c, name, input),
+            |r| {
+                self.runs.handle(
+                    r.experiment(&self.workspace, false).unwrap(),
+                    &mut self.scene,
+                );
+            },
+        )
+    }
+}
+
 #[test]
 fn visible_experiment_starts_from_unsaved_traffic_settings() {
-    let listener = Listener::start(0);
-    let mut client = Client::connect(&listener.url(), "Research");
-    let grant = grant_client(&listener, "Research");
-    grant.set_map_read(true);
-    grant.set_execution(true);
     let mut workspace = MapSession::new(
         MapDocument::parse(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap(),
     );
     workspace.set_generation_override(Some(0.));
-    let map = snapshot(&listener, &workspace, &mut client);
-    let mut scene = ca_gpu::TrafficScene::from_document(workspace.document());
-    scene.tick();
-    let mut runs = ca_app::desktop_mcp::VisibleExperiments::default();
-    let mut call = |name: &str, input, ticks: usize| {
-        for _ in 0..ticks {
-            scene.tick();
-            runs.sample(scene.document());
-        }
-        client.with_owner(
-            &listener,
-            |c| call_tool(c, name, input),
-            |r| {
-                runs.handle(r.experiment(&workspace, false).unwrap(), &mut scene);
-            },
-        )
-    };
-    let start = call(
+    let mut desktop = Visible::new(workspace);
+    desktop.tick();
+    let start = desktop.call(
         "experiment_start",
-        json!({"mapSession":map["mapSession"],"revision":map["revision"],
-        "seed":0,"ticks":2,"metricStreets":[0],"initial":{"clock":[6,23,59,58],"fillProbability":0.0}}),
-        0,
+        json!({"seed":0,"ticks":2,"metricStreets":[0],"initial":{"clock":[6,23,59,58],"fillProbability":0.0}}),
     );
     let id = json!({"jobId":start["jobId"]});
-    assert_eq!(call("experiment_status", id.clone(), 1)["actualTicks"], 1);
-    let result = call("experiment_result", id, 1);
+    desktop.tick();
+    assert_eq!(
+        desktop.call("experiment_status", id.clone())["actualTicks"],
+        1
+    );
+    desktop.tick();
+    let result = desktop.call("experiment_result", id);
     assert_eq!(result["status"], "completed");
     assert_eq!(result["modified"], false);
     assert_eq!(result["measurements"][1]["clock"], json!([0, 0, 0, 2]));
     assert_eq!(result["vehicles"], json!([]));
-    assert_eq!(scene.metrics().history().len(), 2);
+    assert_eq!(desktop.scene.metrics().history().len(), 2);
 }
 
 #[test]
 fn visible_continuation_uses_the_next_generation_draw() {
-    let listener = Listener::start(0);
-    let mut client = Client::connect(&listener.url(), "Draw");
-    let grant = grant_client(&listener, "Draw");
-    grant.set_map_read(true);
-    grant.set_execution(true);
     let mut document=MapDocument::parse_seeded(r#"{"calles":[{"nombre":"A","tamano":10,"tipo":"generador","probabilidadGeneracion":0.5}]}"#,42).unwrap();
     let mut time = document.time().clone();
     time.enabled = false;
     document.set_time(time);
-    let workspace = MapSession::new(document);
-    let map = snapshot(&listener, &workspace, &mut client);
-    let mut scene = ca_gpu::TrafficScene::from_document(workspace.document());
-    let mut runs = ca_app::desktop_mcp::VisibleExperiments::default();
+    let mut desktop = Visible::new(MapSession::new(document));
     // SplitMix64 seed 42: 0.742 misses, 0.160 generates, 0.279 selects state 2.
-    scene.tick();
-    assert_eq!(scene.population(), 0);
-    let start=client.with_owner(&listener,|c|call_tool(c,"experiment_continue",json!({
-        "mapSession":map["mapSession"],"revision":map["revision"],"metricStreets":[0],"ticks":1
-    })),|r|{runs.handle(r.experiment(&workspace,false).unwrap(),&mut scene);});
-    scene.tick();
-    runs.sample(scene.document());
-    let result = client.with_owner(
-        &listener,
-        |c| call_tool(c, "experiment_result", json!({"jobId":start["jobId"]})),
-        |r| {
-            runs.handle(r.experiment(&workspace, false).unwrap(), &mut scene);
-        },
+    desktop.tick();
+    assert_eq!(desktop.scene.population(), 0);
+    let start = desktop.call(
+        "experiment_continue",
+        json!({"metricStreets":[0],"ticks":1}),
     );
+    desktop.tick();
+    let result = desktop.call("experiment_result", json!({"jobId":start["jobId"]}));
     assert_eq!(
         result["vehicles"],
         json!([{"street":0,"lane":0,"cell":1,"state":2}])
@@ -338,12 +356,36 @@ fn visible_continuation_uses_the_next_generation_draw() {
 }
 
 #[test]
+fn visible_continuation_includes_temporary_accidents_in_the_baseline() {
+    let mut document =
+        MapDocument::parse(r#"{"calles":[{"nombre":"A","tamano":10,"tipo":"conexion"}]}"#).unwrap();
+    document
+        .model_mut()
+        .toggle_vehicle(ca_core::cell_index::CellRef {
+            street: 0,
+            lane: 0,
+            index: 0,
+        });
+    document
+        .model_mut()
+        .set_accidents(ca_core::accidents::AccidentSettings::new(true, 1., 10).unwrap());
+    let mut desktop = Visible::new(MapSession::new(document));
+    desktop.tick();
+    let start = desktop.call(
+        "experiment_continue",
+        json!({"metricStreets":[0],"ticks":1}),
+    );
+    desktop.tick();
+    let result = desktop.call("experiment_result", json!({"jobId":start["jobId"]}));
+    assert_eq!(
+        result["initialAccidents"],
+        json!([{"street":0,"lane":0,"cell":1,"remainingTicks":5}])
+    );
+    assert_eq!(result["modified"], false);
+}
+
+#[test]
 fn visible_continuation_preserves_history_and_records_interventions() {
-    let listener = Listener::start(0);
-    let mut client = Client::connect(&listener.url(), "Continue");
-    let grant = grant_client(&listener, "Continue");
-    grant.set_map_read(true);
-    grant.set_execution(true);
     let mut document =
         MapDocument::parse(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
     document
@@ -358,48 +400,27 @@ fn visible_continuation_preserves_history_and_records_interventions() {
             lane: 0,
             index: 0,
         });
-    let workspace = MapSession::new(document);
-    let map = snapshot(&listener, &workspace, &mut client);
-    let mut scene = ca_gpu::TrafficScene::from_document(workspace.document());
-    scene.tick();
-    let mut runs = ca_app::desktop_mcp::VisibleExperiments::default();
-    let mut call = |name: &str,
-                    input,
-                    scene: &mut ca_gpu::TrafficScene,
-                    runs: &mut ca_app::desktop_mcp::VisibleExperiments| {
-        client.with_owner(
-            &listener,
-            |c| call_tool(c, name, input),
-            |r| {
-                runs.handle(r.experiment(&workspace, false).unwrap(), scene);
-            },
-        )
-    };
-    let start = call(
+    let mut desktop = Visible::new(MapSession::new(document));
+    desktop.tick();
+    let start = desktop.call(
         "experiment_continue",
-        json!({"mapSession":map["mapSession"],"revision":map["revision"],
-        "ticks":2,"metricStreets":[0]}),
-        &mut scene,
-        &mut runs,
+        json!({"ticks":2,"metricStreets":[0]}),
     );
-    scene.tick();
-    runs.sample(scene.document());
-    scene.set_rain(true, 0.).unwrap();
-    runs.intervene("human", "rain", json!({"active":true,"probability":0.0}));
-    scene.tick();
-    runs.sample(scene.document());
-    scene.tick();
-    let result = call(
-        "experiment_result",
-        json!({"jobId":start["jobId"]}),
-        &mut scene,
-        &mut runs,
+    desktop.tick();
+    desktop.scene.set_rain(true, 0.).unwrap();
+    desktop.runs.intervene(
+        ca_app::desktop_mcp::Origin::Human,
+        "rain",
+        json!({"active":true,"probability":0.0}),
     );
+    desktop.tick();
+    desktop.tick();
+    let result = desktop.call("experiment_result", json!({"jobId":start["jobId"]}));
     assert_eq!(result["startTick"], 1);
     assert_eq!(result["initialVehicles"][0]["cell"], 1);
     assert_eq!(result["vehicles"][0]["cell"], 3);
     assert_eq!(result["measurements"][1]["clock"], json!([1, 8, 0, 6]));
-    assert_eq!(scene.metrics().history().len(), 4);
+    assert_eq!(desktop.scene.metrics().history().len(), 4);
     assert_eq!(result["rainActive"], false);
     assert_eq!(result["modified"], true);
     assert_eq!(

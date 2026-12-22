@@ -101,7 +101,7 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
    `map_json.rs` (`MapDocument::parse_seeded`), `metrics.rs`.
    For [visible experiments](desktop-mcp.md#visible-experiments) see
    `App::live_request`, `Resources::prepare`, `Edit::intervention`,
-   `desktop_mcp/experiment.rs` (`VisibleExperiments`) and GPU
+   `desktop_mcp/experiment.rs` (`ExperimentRuns`) and GPU
    `TrafficScene::restart_traffic`.
   For [scenario exchange and persistence](desktop-mcp.md#scenarios)
   see `desktop_mcp/scenarios.rs`, `desktop_mcp/protocol.rs`,

@@ -11,6 +11,7 @@ use eframe::egui;
 use crate::render::{
     Commands, Edit, Event, Paint, PaintCallback, Progress, Requests, Resources, command_channel,
 };
+use ca_app::desktop_mcp::Origin;
 use ca_app::map::{CellPickMode, MapInteraction};
 use ca_app::map_files::{self, FileResult};
 use ca_app::map_session::{MapSession, ResetPhase};
@@ -1079,7 +1080,7 @@ impl App {
                 self.refresh_connection_arrows();
             }
         }
-        next?.apply(|map| self.replace_map(map, "agent"))
+        next?.apply(|map| self.replace_map(map, Origin::Agent))
     }
 
     fn refresh_connection_arrows(&mut self) {
@@ -1126,7 +1127,7 @@ impl App {
         }
     }
 
-    fn replace_map(&mut self, mut document: MapDocument, origin: &'static str) -> bool {
+    fn replace_map(&mut self, mut document: MapDocument, origin: Origin) -> bool {
         if self.scenario_exchange.scenario_pending {
             return false;
         }
@@ -1366,7 +1367,7 @@ impl App {
                 self.file_job = None;
                 match result {
                     FileResult::Opened(map) => {
-                        self.replace_map(map, "human");
+                        self.replace_map(map, Origin::Human);
                     }
                     FileResult::Saved => self.shell.notify(
                         ca_app::shell::Severity::Success,
@@ -1384,7 +1385,7 @@ impl App {
                 Ok(accepted) => {
                     self.map_confirmation = None;
                     if accepted {
-                        self.replace_map(MapDocument::empty(), "human");
+                        self.replace_map(MapDocument::empty(), Origin::Human);
                     }
                 }
                 Err(TryRecvError::Disconnected) => self.map_confirmation = None,

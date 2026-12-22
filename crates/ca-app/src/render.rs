@@ -8,7 +8,7 @@ use eframe::{egui, wgpu};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::timing::TickControl;
-use ca_app::desktop_mcp::{Action, Live, Observation, Simulation};
+use ca_app::desktop_mcp::{Action, Live, Observation, Origin, Simulation};
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
@@ -69,15 +69,24 @@ pub enum Edit {
 }
 
 impl Edit {
-    fn intervention(&self) -> Option<(&'static str, serde_json::Value)> {
+    fn intervention(&self, scene: &TrafficScene) -> Option<(&'static str, serde_json::Value)> {
         use ca_core::streets::StreetEdit;
         use serde_json::json;
+        let model = scene.document().model();
         Some(match self {
             Self::Background(_)
             | Self::Reference(_)
             | Self::CaptureScenario(..)
             | Self::MetricStreets(_)
             | Self::Street(StreetEdit::BeginSession(_) | StreetEdit::SaveSession) => return None,
+            Self::Rain(active, p) if model.rain() == (*active, *p) => return None,
+            Self::Accidents(settings) if model.accidents() == *settings => return None,
+            Self::Profiles(time)
+                if time.enabled == scene.time().enabled
+                    && time.profiles() == scene.time().profiles() =>
+            {
+                return None;
+            }
             Self::Rain(active, p) => ("rain", json!({"active":active,"probability":p})),
             Self::Accidents(settings) => (
                 "accidents",
@@ -92,11 +101,24 @@ impl Edit {
             Self::ScenarioTime(clock) => ("resetTime", json!(clock.parts())),
             Self::Profiles(time) => ("profiles", time.to_json()),
             Self::LoadScenario(scenario) => ("loadScenario", scenario.to_json().into()),
+            Self::Vertex(v) => (
+                "vertex",
+                json!({"street":v.street,"vertex":v.vertex,"offset":v.offset}),
+            ),
+            Self::Building(edit) => {
+                use ca_core::buildings::BuildingEdit;
+                (
+                    "building",
+                    match edit {
+                        BuildingEdit::Create(b) => json!({"create":b.to_json()}),
+                        BuildingEdit::Update(i, b) => json!({"update":i,"building":b.to_json()}),
+                        BuildingEdit::Delete(i) => json!({"delete":i}),
+                    },
+                )
+            }
             Self::Scenario(_) => ("disruption", format!("{self:?}").into()),
             Self::Parking(..) => ("parking", format!("{self:?}").into()),
-            Self::Building(_) => ("building", format!("{self:?}").into()),
             Self::Street(_) => ("street", format!("{self:?}").into()),
-            Self::Vertex(_) => ("vertex", format!("{self:?}").into()),
             Self::Connection(_) | Self::ReplaceConnection(..) | Self::DeleteConnection(_) => {
                 ("connection", format!("{self:?}").into())
             }
@@ -172,7 +194,7 @@ pub struct Commands {
     stale_state: Receiver<Paint>,
     edits: Sender<QueuedEdit>,
     stale_edits: Receiver<QueuedEdit>,
-    replacement: Sender<(TrafficScene, &'static str)>,
+    replacement: Sender<(TrafficScene, Origin)>,
 }
 
 pub struct Requests {
@@ -190,7 +212,7 @@ pub struct Requests {
     buildings: Receiver<Vec<ca_core::map_json::BackgroundZone>>,
     state: Receiver<Paint>,
     edits: Receiver<QueuedEdit>,
-    replacement: Receiver<(TrafficScene, &'static str)>,
+    replacement: Receiver<(TrafficScene, Origin)>,
 }
 
 pub fn command_channel() -> (Commands, Requests) {
@@ -352,10 +374,10 @@ impl Commands {
     }
     #[cfg(test)]
     pub fn replace(&self, scene: TrafficScene) -> bool {
-        self.replace_from(scene, "human")
+        self.replace_from(scene, Origin::Human)
     }
 
-    pub fn replace_from(&self, scene: TrafficScene, origin: &'static str) -> bool {
+    pub fn replace_from(&self, scene: TrafficScene, origin: Origin) -> bool {
         if self.replacement.try_send((scene, origin)).is_err() {
             return false;
         }
@@ -425,7 +447,7 @@ impl Commands {
 }
 
 pub struct Resources {
-    experiments: ca_app::desktop_mcp::VisibleExperiments,
+    experiments: ca_app::desktop_mcp::ExperimentRuns,
     edit_revision: u64,
     road_preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
     road_error: Option<&'static str>,
@@ -526,14 +548,11 @@ impl Resources {
             .expect("UI probability is in 0..=1");
         let mut override_changed = previous.generation_override != request.generation_override;
         if self.experiments.running() {
-            if previous.playing != request.playing {
-                self.experiments
-                    .intervene("human", "playing", request.playing.into());
-            }
-            if previous.rate != request.rate {
-                self.experiments
-                    .intervene("human", "speed", request.rate.into());
-            }
+            self.experiments.playback(
+                Origin::Human,
+                (previous.playing, previous.rate),
+                (request.playing, request.rate),
+            );
         }
         let mut edited = false;
         let mut buildings_edited = false;
@@ -548,9 +567,9 @@ impl Resources {
             && let Ok(item) = self.requests.edits.try_recv()
         {
             let origin = if matches!(item, QueuedEdit::Local(_)) {
-                "human"
+                Origin::Human
             } else {
-                "agent"
+                Origin::Agent
             };
             let edit = match item {
                 QueuedEdit::Experiment(command) => {
@@ -573,7 +592,7 @@ impl Resources {
                         && self.experiments.running()
                     {
                         self.experiments.intervene(
-                            "agent",
+                            Origin::Agent,
                             "generationOverride",
                             serde_json::json!(value),
                         );
@@ -592,21 +611,26 @@ impl Resources {
                     }
                     match action {
                         Action::Playing(value) => {
-                            if request.playing != value {
-                                self.experiments.intervene("agent", "playing", value.into());
-                            }
+                            self.experiments.playback(
+                                origin,
+                                (request.playing, request.rate),
+                                (value, request.rate),
+                            );
                             request.playing = value;
                             break;
                         }
                         Action::Speed(rate) => {
-                            if request.rate != rate {
-                                self.experiments.intervene("agent", "speed", rate.into());
-                            }
+                            self.experiments.playback(
+                                origin,
+                                (request.playing, request.rate),
+                                (request.playing, rate),
+                            );
                             request.rate = rate;
                             break;
                         }
                         Action::Step(n) => {
-                            manual = Some(n);
+                            result = self.experiments.check_step(n);
+                            manual = Some(if result.is_ok() { n } else { 0 });
                             break;
                         }
                         Action::Rain(active, p) => Edit::Rain(active, p),
@@ -621,7 +645,7 @@ impl Resources {
             let intervention = self
                 .experiments
                 .running()
-                .then(|| edit.intervention())
+                .then(|| edit.intervention(&self.scene))
                 .flatten();
             edited |= match edit {
                 Edit::MetricStreets(included) => {
@@ -665,6 +689,12 @@ impl Resources {
                     if live.is_some() {
                         result = Action::check_count(action, count);
                     }
+                    accepted = count > 0
+                        || matches!(
+                            action,
+                            ca_core::disruptions::ScenarioAction::MassFlood
+                                | ca_core::disruptions::ScenarioAction::RandomPotholes
+                        );
                     scenario_edited |= count > 0
                         || matches!(
                             action,
@@ -766,7 +796,7 @@ impl Resources {
         }
         if override_changed && self.progress.experiment && self.experiments.running() {
             self.experiments.intervene(
-                "human",
+                Origin::Human,
                 "generationOverride",
                 serde_json::json!(request.generation_override),
             );
@@ -1015,6 +1045,95 @@ mod mcp_client;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_experiment_records_only_applied_changes_and_limits_steps() {
+        use serde_json::json;
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let session =
+            ca_app::map_session::MapSession::<()>::new(ca_core::map_json::MapDocument::demo());
+        let scene = TrafficScene::from_document(session.document());
+        let (active, p) = scene.document().model().rain();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let display = TrafficDisplay::new(&device, &scene, format);
+        let (commands, requests) = command_channel();
+        let mut owner = Resources::new(scene, display, bounded(1).0, requests, format);
+        let listener = ca_app::desktop_mcp::Listener::start(0);
+        let mut client = mcp_client::Client::connect(&listener.url(), "Visible");
+        client.tool("backend_capabilities");
+        let grant = listener.clients().unwrap().pop().unwrap();
+        grant.set_map_read(true);
+        grant.set_execution(true);
+        let mut call = |name: &str, arguments: serde_json::Value| {
+            client.with_owner(
+                &listener,
+                |c| c.request("tools/call", json!({"name":name,"arguments":arguments})),
+                |r| {
+                    if r.is_experiment() {
+                        commands.experiment(r.experiment(&session, false).unwrap());
+                    } else if r.is_live() {
+                        assert!(
+                            commands.live(r.live(&session, owner.request.playing, false).unwrap())
+                        );
+                    } else {
+                        assert!(
+                            commands
+                                .observations
+                                .try_send(
+                                    r.apply(|_| unreachable!()).unwrap().prepare(&session, 16)
+                                )
+                                .is_ok()
+                        );
+                    }
+                    owner.prepare(&device, &queue);
+                },
+            )["structuredContent"]
+                .clone()
+        };
+        let map = call("map_snapshot", json!({}));
+        let start = call(
+            "experiment_start",
+            json!({"mapSession":map["mapSession"],"revision":map["revision"],"seed":1,"metricStreets":[0],"ticks":2,"initial":{"clock":[0,0,0,0],"fillProbability":1.0}}),
+        );
+        let id = json!({"jobId":start["jobId"]});
+        assert!(commands.edit(Edit::Rain(active, p)));
+        let control = |change: serde_json::Value| json!({"mapSession":map["mapSession"],"revision":map["revision"],"change":change});
+        assert_eq!(
+            call("simulation_control", control(json!({"type":"pause"})))["status"],
+            "applied"
+        );
+        let step = |ticks: u32| json!({"mapSession":map["mapSession"],"ticks":ticks});
+        assert_eq!(call("simulation_step", step(8))["code"], "invalid_input");
+        assert_eq!(call("experiment_status", id.clone())["actualTicks"], 0);
+        assert!(commands.edit(Edit::Vehicles(VehicleAction::Clear)));
+        assert_eq!(call("simulation_step", step(1))["status"], "applied");
+        assert_eq!(
+            call(
+                "simulation_control",
+                control(json!({"type":"rain","active":!active,"probability":0.0}))
+            )["status"],
+            "applied"
+        );
+        assert_eq!(call("simulation_step", step(1))["status"], "applied");
+        let result = call("experiment_result", id);
+        assert_eq!(result["actualTicks"], 2);
+        assert_eq!(result["interventions"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            result["interventions"][0],
+            json!({"origin":"agent","tick":0,"kind":"playing","details":false})
+        );
+        assert_eq!(
+            result["interventions"][1],
+            json!({"origin":"human","tick":0,"kind":"clearVehicles","details":null})
+        );
+        assert_eq!(
+            result["interventions"][2],
+            json!({"origin":"agent","tick":1,"kind":"rain","details":{"active":!active,"probability":0.0}})
+        );
+    }
 
     #[test]
     fn mcp_png_and_retained_snapshot_share_one_frame() {

@@ -15,13 +15,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Start {
-    map_session: String,
-    revision: u64,
+    #[serde(flatten)]
+    run: Continue,
     seed: u64,
-    /// Positive number of two-second simulation steps.
-    ticks: u64,
-    /// Nonempty list of distinct zero-based street indices.
-    metric_streets: Vec<usize>,
     initial: Initial,
 }
 
@@ -53,7 +49,9 @@ pub(super) struct Page {
 pub(super) struct Continue {
     map_session: String,
     revision: u64,
+    /// Positive number of two-second simulation steps.
     ticks: u64,
+    /// Nonempty list of distinct zero-based street indices.
     metric_streets: Vec<usize>,
 }
 
@@ -65,12 +63,15 @@ pub(super) enum Input {
 }
 
 impl Input {
+    fn run(&self) -> &Continue {
+        match self {
+            Self::Fresh(i) => &i.run,
+            Self::Continue(i) => i,
+        }
+    }
+
     fn matches<S>(&self, session: &MapSession<S>) -> bool {
-        let (id, revision) = match self {
-            Self::Fresh(i) => (&i.map_session, i.revision),
-            Self::Continue(i) => (&i.map_session, i.revision),
-        };
-        session.matches_snapshot(id, Some(revision))
+        session.matches_snapshot(&self.run().map_session, Some(self.run().revision))
     }
 }
 
@@ -111,14 +112,11 @@ pub(super) struct Record {
     schema_version: u32,
     fluvi_version: String,
     request: Input,
-    start_tick: u64,
-    start_clock: [u8; 4],
-    initial_vehicles: Vec<Vehicle>,
+    #[serde(flatten)]
+    initial: StartingState,
     interventions: Vec<Intervention>,
     map_json: String,
     scenario_json: String,
-    rain_active: bool,
-    generation_override: Option<f64>,
     vehicles: Vec<Vehicle>,
     units: serde_json::Value,
     measurements: Vec<Sample>,
@@ -126,17 +124,71 @@ pub(super) struct Record {
 }
 
 #[derive(Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct StartingState {
+    start_tick: u64,
+    start_clock: [u8; 4],
+    initial_vehicles: Vec<Vehicle>,
+    /// Pairs of building index and occupied spaces.
+    initial_parking: Vec<(usize, usize)>,
+    initial_accidents: Vec<Accident>,
+    rain_active: bool,
+    generation_override: Option<f64>,
+}
+
+#[derive(Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Accident {
+    street: usize,
+    lane: usize,
+    cell: usize,
+    remaining_ticks: u32,
+}
+
+impl StartingState {
+    fn capture(map: &MapDocument, start_tick: u64) -> Self {
+        let model = map.model();
+        Self {
+            start_tick,
+            start_clock: map.time().clock.parts(),
+            initial_vehicles: Vehicle::collect(map),
+            initial_parking: (0..map.buildings().len())
+                .filter_map(|i| model.parking(i).map(|p| (i, p.occupied())))
+                .collect(),
+            initial_accidents: model
+                .active_accidents()
+                .map(|(cell, remaining_ticks)| Accident {
+                    street: cell.street,
+                    lane: cell.lane,
+                    cell: cell.index,
+                    remaining_ticks,
+                })
+                .collect(),
+            rain_active: model.rain().0,
+            generation_override: model.generation_override(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    Human,
+    Agent,
+}
+
+#[derive(Clone, Serialize, JsonSchema)]
 struct Intervention {
     /// Completed experiment ticks before this change, independent of clock edits.
     tick: u64,
-    origin: &'static str,
+    origin: Origin,
     kind: &'static str,
     details: serde_json::Value,
 }
 
 #[derive(Default)]
 pub(super) struct Jobs {
-    runs: VisibleExperiments,
+    runs: ExperimentRuns,
     isolated: Option<MapDocument>,
 }
 
@@ -208,15 +260,29 @@ impl super::Request {
 }
 
 #[derive(Default)]
-pub struct VisibleExperiments(Option<Job>);
+pub struct ExperimentRuns(Option<Job>);
 
-impl VisibleExperiments {
-    pub fn intervene(
-        &mut self,
-        origin: &'static str,
-        kind: &'static str,
-        details: serde_json::Value,
-    ) {
+impl ExperimentRuns {
+    pub fn check_step(&self, ticks: u32) -> Result<(), &'static str> {
+        if let Some(job) = &self.0
+            && job.status == Status::Running
+            && u64::from(ticks) > job.ticks - job.metrics.history().len() as u64
+        {
+            return Err("Step exceeds the remaining experiment ticks.");
+        }
+        Ok(())
+    }
+
+    pub fn playback(&mut self, origin: Origin, before: (bool, f64), after: (bool, f64)) {
+        if before.0 != after.0 {
+            self.intervene(origin, "playing", after.0.into());
+        }
+        if before.1 != after.1 {
+            self.intervene(origin, "speed", after.1.into());
+        }
+    }
+
+    pub fn intervene(&mut self, origin: Origin, kind: &'static str, details: serde_json::Value) {
         if let Some(job) = &mut self.0
             && job.status == Status::Running
         {
@@ -234,6 +300,8 @@ impl VisibleExperiments {
             && job.status == Status::Running
         {
             let streets = map.model().streets();
+            job.vehicles
+                .reserve(streets.iter().map(|s| s.cells().len()).sum());
             let mut included = job.metrics.included().to_vec();
             if let Some(index) = deleted {
                 included.remove(index);
@@ -244,7 +312,7 @@ impl VisibleExperiments {
         }
     }
 
-    pub fn replaced(&mut self, map: &MapDocument, origin: &'static str) {
+    pub fn replaced(&mut self, map: &MapDocument, origin: Origin) {
         if self.running() {
             self.intervene(origin, "workspaceReplace", serde_json::Value::Null);
             self.0.as_mut().unwrap().finish(Status::Cancelled, map);
@@ -329,12 +397,8 @@ struct Job {
     id: String,
     request: Input,
     ticks: u64,
-    start_tick: u64,
-    start_clock: [u8; 4],
-    initial_vehicles: Vec<Vehicle>,
+    initial: StartingState,
     vehicles: Vec<Vehicle>,
-    rain_active: bool,
-    generation_override: Option<f64>,
     status: Status,
     map_json: String,
     scenario_json: String,
@@ -347,10 +411,8 @@ impl Job {
         source: &MapDocument,
         tick: u64,
     ) -> Result<(Self, Option<MapDocument>), &'static str> {
-        let (ticks, roads) = match &request {
-            Input::Fresh(i) => (i.ticks, &i.metric_streets),
-            Input::Continue(i) => (i.ticks, &i.metric_streets),
-        };
+        let ticks = request.run().ticks;
+        let roads = &request.run().metric_streets;
         if ticks == 0 || ticks.checked_mul(SECONDS_PER_TICK.into()).is_none() {
             return Err("Supply positive ticks with a duration that fits in u64 seconds.");
         }
@@ -400,6 +462,10 @@ impl Job {
             } else {
                 Status::Failed
             };
+        let mut vehicles = Vec::with_capacity(streets.iter().map(|s| s.cells().len()).sum());
+        if status == Status::Failed {
+            Vehicle::collect_into(map, &mut vehicles);
+        }
         Ok((
             Self {
                 interventions: Vec::new(),
@@ -409,16 +475,8 @@ impl Job {
                 map_json,
                 scenario_json: scenario.to_json(),
                 ticks,
-                start_tick: if seeded.is_some() { 0 } else { tick },
-                start_clock: map.time().clock.parts(),
-                initial_vehicles: Vehicle::collect(map),
-                vehicles: if status == Status::Failed {
-                    Vehicle::collect(map)
-                } else {
-                    Vec::new()
-                },
-                rain_active: map.model().rain().0,
-                generation_override: map.model().generation_override(),
+                initial: StartingState::capture(map, if seeded.is_some() { 0 } else { tick }),
+                vehicles,
                 metrics,
             },
             seeded.filter(|_| status == Status::Running),
@@ -427,7 +485,7 @@ impl Job {
 
     fn finish(&mut self, status: Status, map: &MapDocument) {
         self.status = status;
-        self.vehicles = Vehicle::collect(map);
+        Vehicle::collect_into(map, &mut self.vehicles);
     }
 
     fn progress(&self) -> Progress {
@@ -458,12 +516,8 @@ impl Job {
             request: self.request.clone(),
             map_json: self.map_json.clone(),
             scenario_json: self.scenario_json.clone(),
-            start_tick: self.start_tick,
-            start_clock: self.start_clock,
-            initial_vehicles: self.initial_vehicles.clone(),
+            initial: self.initial.clone(),
             interventions: self.interventions.clone(),
-            rain_active: self.rain_active,
-            generation_override: self.generation_override,
             vehicles: self.vehicles.clone(),
             units: serde_json::json!({"population":"vehicles","density":"%","speed":"%",
                 "netChange":"vehicles/s","throughput":"vehicles/s","entropy":"bits","elapsedSeconds":"s"}),

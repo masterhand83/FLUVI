@@ -50,6 +50,27 @@ impl AccidentSettings {
 }
 
 impl TrafficModel {
+    /// Temporary blocks are excluded from saved scenarios. Report the
+    /// remaining lifetime in ticks when observing a live simulation.
+    pub fn active_accidents(&self) -> impl Iterator<Item = (crate::cell_index::CellRef, u32)> + '_ {
+        self.streets.iter().enumerate().flat_map(|(street, road)| {
+            let length = road.config.tamano;
+            road.accident_ticks
+                .iter()
+                .enumerate()
+                .filter_map(move |(i, &ticks)| {
+                    (ticks > 0).then_some((
+                        crate::cell_index::CellRef {
+                            street,
+                            lane: i / length,
+                            index: i % length,
+                        },
+                        ticks,
+                    ))
+                })
+        })
+    }
+
     pub(crate) fn is_accident(&self, cell: crate::cell_index::CellRef) -> bool {
         let street = &self.streets[cell.street];
         street.accident_ticks[cell.lane * street.config.tamano + cell.index] > 0

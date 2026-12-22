@@ -102,6 +102,12 @@ impl Vehicle {
 
     pub(super) fn collect(map: &MapDocument) -> Vec<Self> {
         let mut vehicles = Vec::new();
+        Self::collect_into(map, &mut vehicles);
+        vehicles
+    }
+
+    pub(super) fn collect_into(map: &MapDocument, vehicles: &mut Vec<Self>) {
+        vehicles.clear();
         for (street, road) in map.model().streets().iter().enumerate() {
             let length = road.config().tamano;
             for (index, &state) in road.cells().iter().enumerate() {
@@ -110,7 +116,6 @@ impl Vehicle {
                 }
             }
         }
-        vehicles
     }
 }
 

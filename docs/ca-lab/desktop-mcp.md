@@ -232,13 +232,16 @@ chart history, call `experiment_continue` instead:
 
 Both operations use the normal view and playback rate. You can edit the map
 while it runs. Pause and resume remain available. Completion and cancellation
-stop playback. Replacing the workspace cancels the run and retains its partial
+stop playback. When paused, `simulation_step` rejects requests that exceed
+the remaining ticks. Replacing the workspace cancels the run and retains its partial
 record. Read the record before starting the next experiment.
 
 Use `experiment_status` to check `actualTicks` and `modified`. Result samples
 count from the start of this job. The live chart keeps its own road selection.
 The result includes `startTick`, `startClock`, `initialVehicles`, and the
-original settings. Continuation uses live state and has no restart seed.
+original settings. `initialParking` lists building indices and occupied
+spaces. `initialAccidents` gives the physical cells and remaining ticks.
+Continuation uses live state and has no restart seed.
 The record is not a checkpoint.
 
 Each `interventions` entry gives the number of completed job ticks before the
@@ -365,6 +368,12 @@ snapshots and stepping remain available without a display.
 
 ## Verification
 
+- `cargo nextest run --locked -p ca-app --bin ca-app --test mcp_desktop visible_`
+  checks seeded starts, live continuation, recorded edits and step limits.
+  In a native window, start a 25-tick experiment. Click Clear Vehicles during
+  playback and change rain through MCP. Check progress, both intervention
+  origins and final tick 25. Continue for three ticks. Check that the live
+  history has 28 samples and the continuation record has three.
 - `cargo nextest run --locked -p ca-app --test mcp_desktop` checks the public MCP
   interface with the reusable client in `crates/ca-app/tests/support/mcp_client.rs`.
   The test reads geometry after edits through the same `MapSession` used by the
