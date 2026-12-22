@@ -12,6 +12,7 @@ pub mod connection_draft;
 pub mod connections;
 mod contrast;
 pub mod control_panel;
+pub mod desktop_mcp;
 pub mod graphics;
 mod handles;
 pub mod heatmap;

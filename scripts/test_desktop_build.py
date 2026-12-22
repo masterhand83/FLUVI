@@ -25,12 +25,13 @@ class DesktopBuild(unittest.TestCase):
                     patch.object(desktop_build, "verify_architecture"), \
                     patch.object(desktop_build, "run_stage") as stages:
                 def check_launch(name, command, diagnostics, *, cwd, timeout):
-                    executable = Path(command[0] if name == "v2-packaged-smoke" else command[-1])
+                    executable = Path(command[-1])
                     self.assertEqual(executable.parent, cwd)
                     self.assertNotEqual(cwd, packages)
                     self.assertEqual(executable.read_bytes(), b"final portable bytes")
                     if name == "v2-packaged-smoke":
-                        self.assertEqual(command, [cwd / names[1], "--smoke-frames", "180"])
+                        self.assertEqual(Path(command[1]).name, "check_packaged_mcp.py")
+                        self.assertEqual(command[2], cwd / names[1])
                 stages.side_effect = check_launch
                 desktop_build.check_packages("windows-x64", packages, root / "diagnostics")
                 self.assertEqual([call.args[0] for call in stages.call_args_list],

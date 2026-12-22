@@ -24,6 +24,8 @@ pub enum PanelAction {
     Open,
     Save,
     New,
+    Close,
+    Mcp,
     Profiler(bool),
 }
 
@@ -137,6 +139,10 @@ impl ControlPanel<'_> {
             );
             if let Some(value) = section_action.inner {
                 action = Some(value);
+            }
+            // Access controls must remain available during a street edit.
+            if section == "constructor" && ui.button(shell.tr("mcp.title", &[])).clicked() {
+                action = Some(PanelAction::Mcp);
             }
         });
         shell.road_appearance = appearance;

@@ -112,7 +112,7 @@ pub fn initialize_vertices(length: usize) -> Vec<Vertex> {
 
 impl StreetPlacement {
     pub fn has_legacy_curve(&self) -> bool {
-        self.curved && self.vertices.len() >= 2
+        self.legacy_vertices().is_some()
     }
 
     pub fn set_vertex_offset(&mut self, vertex: usize, offset: f64) -> bool {
@@ -132,6 +132,10 @@ impl StreetPlacement {
         self.vertices[vertex].offset = offset;
         self.curved = true;
         true
+    }
+
+    pub fn legacy_vertices(&self) -> Option<&[Vertex]> {
+        (self.curved && self.vertices.len() >= 2).then_some(&self.vertices)
     }
 
     pub fn angle_at(&self, index: usize) -> f64 {
@@ -190,7 +194,7 @@ impl StreetPlacement {
             return;
         }
         let mut prefix = self.origin;
-        let curved = self.has_legacy_curve();
+        let curved = self.legacy_vertices().is_some();
         for index in 0..length {
             let rad = -self.angle_at(index).to_radians();
             let axis = [rad.cos(), rad.sin()];

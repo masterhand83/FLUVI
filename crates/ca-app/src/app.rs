@@ -1,3 +1,5 @@
+#[path = "mcp_panel.rs"]
+mod mcp_panel;
 #[path = "simulation_data.rs"]
 mod simulation_data;
 
@@ -70,7 +72,8 @@ pub struct App {
     connections: Option<ca_app::connections::ConnectionOverlays>,
     session: Option<MapSession<App>>,
     file_job: Option<Receiver<FileResult>>,
-    new_confirmation: Option<Receiver<bool>>,
+    map_confirmation: Option<Receiver<bool>>,
+    mcp: mcp_panel::Panel,
     background: ca_app::background::Background,
     map_shift: [f32; 2],
     inspector: ca_app::inspector::StreetInspector,
@@ -190,7 +193,7 @@ impl App {
             }
         }
         let ready = self.file_job.is_none()
-            && self.new_confirmation.is_none()
+            && self.map_confirmation.is_none()
             && self
                 .session
                 .as_ref()
@@ -352,14 +355,16 @@ impl App {
         smoke_frames: Option<u64>,
         report_tx: Sender<Report>,
     ) -> anyhow::Result<Self> {
-        Self::with_document(
+        let mut app = Self::with_document(
             cc,
             smoke_frames,
             report_tx,
             MapDocument::campus(),
             10.0,
             true,
-        )
+        )?;
+        app.mcp.start();
+        Ok(app)
     }
 
     pub fn with_document(
@@ -462,7 +467,8 @@ impl App {
             connections: None,
             session: Some(session),
             file_job: None,
-            new_confirmation: None,
+            map_confirmation: None,
+            mcp: Default::default(),
             background: ca_app::background::Background::new(&[], [0.0; 2]),
             map_shift: [0.0; 2],
             inspector: Default::default(),
@@ -671,14 +677,17 @@ impl App {
             enabled: self.smoke_frames.is_none(),
             files_ready: self.file_job.is_none()
                 && self.capture_job.is_none()
-                && self.new_confirmation.is_none()
+                && self.map_confirmation.is_none()
                 && !self.scenario_exchange.busy(),
         }
         .show_at(ctx, &mut self.shell, self.progress.clock);
         if action.as_ref().is_some_and(|a| {
             !matches!(
                 a,
-                PanelAction::Metrics(_) | PanelAction::Screenshot | PanelAction::Profiler(_)
+                PanelAction::Metrics(_)
+                    | PanelAction::Screenshot
+                    | PanelAction::Profiler(_)
+                    | PanelAction::Mcp
             )
         }) || self.map.as_ref().is_some_and(|map| map.drawing())
         {
@@ -848,12 +857,18 @@ impl App {
             }
             Some(PanelAction::Open) => self.start_file(false, ctx),
             Some(PanelAction::Save) => self.start_file(true, ctx),
-            Some(PanelAction::New) => {
-                self.new_confirmation = Some(self.shell.confirm(
-                    self.shell.tr("mapFiles.new", &[]),
-                    self.shell.tr("mapFiles.newConfirm", &[]),
-                ));
+            Some(action @ (PanelAction::New | PanelAction::Close)) => {
+                let (title, confirmation) = if matches!(action, PanelAction::Close) {
+                    ("mapFiles.close", "mapFiles.closeConfirm")
+                } else {
+                    ("mapFiles.new", "mapFiles.newConfirm")
+                };
+                self.map_confirmation = Some(
+                    self.shell
+                        .confirm(self.shell.tr(title, &[]), self.shell.tr(confirmation, &[])),
+                );
             }
+            Some(PanelAction::Mcp) => self.mcp.open(),
             None => {}
         }
         if self.map.as_ref().is_some_and(|map| map.drawing()) {
@@ -1139,7 +1154,7 @@ impl App {
     fn map_files(&mut self, ctx: &egui::Context) {
         if self.file_job.is_none()
             && !self.scenario_exchange.busy()
-            && self.new_confirmation.is_none()
+            && self.map_confirmation.is_none()
             && self.smoke_frames.is_none()
             && self
                 .session
@@ -1173,15 +1188,15 @@ impl App {
                 }
             }
         }
-        if let Some(answer) = &self.new_confirmation {
+        if let Some(answer) = &self.map_confirmation {
             match answer.try_recv() {
                 Ok(accepted) => {
-                    self.new_confirmation = None;
+                    self.map_confirmation = None;
                     if accepted {
                         self.replace_map(MapDocument::empty());
                     }
                 }
-                Err(TryRecvError::Disconnected) => self.new_confirmation = None,
+                Err(TryRecvError::Disconnected) => self.map_confirmation = None,
                 Err(TryRecvError::Empty) => {}
             }
         }
@@ -1347,6 +1362,7 @@ impl eframe::App for App {
             self.select_metric_streets(included);
         }
         self.time.clock = self.progress.clock;
+        self.mcp.show(ctx, &self.shell);
         let map_panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         map_panel.show(ctx, |ui| {
             let rect = ui.available_rect_before_wrap();
@@ -1757,6 +1773,7 @@ impl eframe::App for App {
             }
         });
         let session = self.session.as_ref().expect("session");
+        self.mcp.observe(session.document(), session.revision());
         if self.parking_pending.is_none()
             && let Some((building, config)) = self
                 .buildings
@@ -1787,6 +1804,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.mcp.stop();
         self.handle_messages();
         let _ = self.report_tx.try_send(Report {
             progress: self.progress,

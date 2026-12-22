@@ -60,6 +60,11 @@ impl CalleConfig {
             lane_generation_enabled: Vec::new(),
         }
     }
+
+    /// Missing lane settings use v1's default: generation is enabled.
+    pub fn generation_enabled(&self, lane: usize) -> bool {
+        self.lane_generation_enabled.get(lane) != Some(&Some(false))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -236,7 +241,7 @@ impl Calle {
     }
 
     pub fn lane_generation_enabled(&self, lane: usize) -> bool {
-        self.config.lane_generation_enabled.get(lane) != Some(&Some(false))
+        self.config.generation_enabled(lane)
     }
 
     pub fn entry_cell(&self, lane: usize) -> usize {
@@ -375,7 +380,7 @@ impl Calle {
         let probability =
             override_probability.unwrap_or(self.config.generation_probability) * multiplier;
         for lane in 0..self.config.carriles {
-            if !self.lane_generation_enabled(lane) {
+            if !self.config.generation_enabled(lane) {
                 continue;
             }
             let entry = lane * self.config.tamano + self.entry_cell(lane);

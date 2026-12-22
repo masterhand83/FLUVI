@@ -8,6 +8,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -94,8 +95,8 @@ def check_packages(target, packages, diagnostics):
         verify_architecture(v2, target)
         if target != "windows-x64":
             verify_architecture(v1, target)
-        run_stage("v2-packaged-smoke", [v2, "--smoke-frames", "180"], diagnostics,
-                  cwd=outside, timeout=180)
+        run_stage("v2-packaged-smoke", [sys.executable, ROOT / "scripts/check_packaged_mcp.py", v2],
+                  diagnostics, cwd=outside, timeout=180)
         run_stage("v1-packaged-smoke", ["node", ROOT / "apps/desktop/tests/packaged-launch.mjs", v1],
                   diagnostics, cwd=outside, timeout=180)
 

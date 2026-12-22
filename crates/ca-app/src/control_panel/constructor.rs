@@ -61,6 +61,9 @@ impl ControlPanel<'_> {
                         }
                     }
                 });
+                if ui.button(shell.tr("mapFiles.close", &[])).clicked() {
+                    action = Some(PanelAction::Close);
+                }
             });
         });
 

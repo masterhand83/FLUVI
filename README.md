@@ -15,6 +15,7 @@ list all recipes. Use `just v1-setup` to install the JavaScript dependencies and
 | Run delivery checks | `just v1-test-full` | `just v2-delivery` |
 
 For desktop packaging, see the [release guide](docs/releases/desktop.md).
+To connect an MCP client to the native editor, see [Desktop MCP](docs/ca-lab/desktop-mcp.md).
 
 ## FLUVI v2 — native Rust application
 
