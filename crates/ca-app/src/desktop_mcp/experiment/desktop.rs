@@ -42,7 +42,7 @@ impl ExperimentRuns {
 
     pub fn cancel_visible(&mut self, id: uuid::Uuid, map: &MapDocument) -> bool {
         if self.running() && self.activity().is_some_and(|a| a.id == id) {
-            self.0.as_mut().unwrap().finish(Status::Cancelled, map);
+            self.active().unwrap().finish(Status::Cancelled, map);
             return true;
         }
         false

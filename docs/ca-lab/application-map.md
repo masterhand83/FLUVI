@@ -101,6 +101,9 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
    `map_json.rs` (`MapDocument::parse_seeded`), `metrics.rs`.
    For [batch comparisons](desktop-mcp.md#batch-comparisons) see
    `desktop_mcp/experiment/batch.rs` and `experiment.rs` (`Jobs::advance`).
+   For [research exports](desktop-mcp.md#research-exports) see
+   `desktop_mcp/exports.rs`, `experiment.rs` (`Finished`), `mcp_panel.rs`
+   and `main.rs` (`--export-dir`).
    For [desktop activity](desktop-mcp.md#desktop-activity) see
    `desktop_mcp/experiment/desktop.rs` (`DesktopBatches`), `mcp_timeline.rs`,
    `App::live_request` and `render.rs` (`Resources::prepare_watch`).

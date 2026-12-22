@@ -4,7 +4,7 @@ use std::{
 };
 
 use ca_app::{
-    desktop_mcp::{Client, Listener, PORT, Status},
+    desktop_mcp::{Client, ExportDirectory, Listener, PORT, Status},
     shell::Shell,
 };
 use eframe::egui;
@@ -18,6 +18,8 @@ pub(super) struct Panel {
     listener: Option<Listener>,
     clients: Vec<Arc<Client>>,
     refreshed: Option<Instant>,
+    selecting: Option<crossbeam_channel::Receiver<std::io::Result<()>>>,
+    folder_error: bool,
 }
 
 impl Panel {
@@ -36,6 +38,8 @@ impl Panel {
     pub fn stop(&mut self) {
         self.listener = None;
         self.clients.clear();
+        self.selecting = None;
+        self.folder_error = false;
         self.refreshed = None;
     }
 
@@ -107,6 +111,22 @@ impl Panel {
                     self.timeline.open = true;
                 }
                 ui.label(shell.tr("mcp.accessHelp", &[]));
+                if let Some(rx) = &self.selecting {
+                    match rx.try_recv() {
+                        Ok(result) => {
+                            self.folder_error = result.is_err();
+                            self.selecting = None;
+                        }
+                        Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                            self.selecting = None;
+                            self.folder_error = true;
+                        }
+                        Err(crossbeam_channel::TryRecvError::Empty) => {}
+                    }
+                }
+                if self.folder_error {
+                    ui.label(shell.tr("mcp.folderError", &[]));
+                }
                 if self.clients.is_empty() {
                     ui.weak(shell.tr("mcp.noClients", &[]));
                 }
@@ -146,6 +166,32 @@ impl Panel {
                                     .changed()
                                 {
                                     client.set_scenario_write(writes);
+                                }
+                                if let Some(folder) = client.export_directory() {
+                                    ui.label(folder.path().display().to_string());
+                                    if ui.button(shell.tr("mcp.revokeExport", &[])).clicked() {
+                                        client.set_export_directory(None);
+                                    }
+                                } else if ui
+                                    .add_enabled(
+                                        self.selecting.is_none(),
+                                        egui::Button::new(shell.tr("mcp.allowExport", &[])),
+                                    )
+                                    .clicked()
+                                {
+                                    let client = client.clone();
+                                    let ctx = ctx.clone();
+                                    let (tx, rx) = crossbeam_channel::bounded(1);
+                                    self.selecting = Some(rx);
+                                    std::thread::spawn(move || {
+                                        let result = rfd::FileDialog::new()
+                                            .pick_folder()
+                                            .map(ExportDirectory::open)
+                                            .transpose()
+                                            .map(|folder| client.set_export_directory(folder));
+                                        let _ = tx.try_send(result);
+                                        ctx.request_repaint();
+                                    });
                                 }
                                 let mut replace = client.replace_granted();
                                 if ui

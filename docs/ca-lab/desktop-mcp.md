@@ -57,6 +57,7 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `experiment_continue` | Desktop | `mapSession`, `revision`, `ticks`, `metricStreets` |
 | `experiment_status`, `experiment_cancel` | Both | `jobId` |
 | `experiment_result` | Both | `jobId`, `runIndex` for batches, optional `offset` |
+| `experiment_export` | Both | `jobId`, `runIndex` for batches, `fileName` |
 | `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
 | `scenario_import` | Both | `mapSession`, optional `revision`, `scenarioJson` |
 | `scenario_list` | Both | `{}` |
@@ -216,6 +217,36 @@ Retrieve all pages before starting another job. The next accepted start
 replaces the previous record. Closing standard input stops the process
 between operations and discards the job and results. The simulation checks
 for shutdown between ticks and never waits for a client to read progress.
+
+## Research exports
+
+On the desktop, grant map access and execution. Select **Allow exports to a
+folder…** for the same client. Select an existing folder. To stop exports,
+select **Revoke export access**. For headless use, start FLUVI with
+`--headless --export-dir DIR`. This grants export access to all clients
+of that process. Without a folder, `backend_capabilities.exportGranted`
+is false. Scenario library access is separate.
+
+After the run stops, call `experiment_export`:
+
+```json
+{"jobId":"<id>","fileName":"run-42.json"}
+```
+
+For a batch, add `runIndex`. Use an ASCII file name with letters, digits,
+underscores, dashes and dots. Start with a character other than a dot.
+Use the `.json` extension. Do not include a directory.
+
+Pass the returned absolute `path` to the next tool. The JSON file has the
+same fields as `experiment_result`, with all measurements and `nextOffset`
+set to null. Check `complete` before using the data. Cancelled and failed
+runs can have partial results.
+
+FLUVI writes a temporary file in the approved folder and creates a hard
+link to publish the completed file. Use a file system that supports hard
+links. Keep the folder in place during export. If you get
+`destination_exists`, choose a new name. Native Save and Export dialogs
+keep their usual replacement behavior.
 
 ## Batch comparisons
 

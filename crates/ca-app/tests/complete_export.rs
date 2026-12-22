@@ -217,8 +217,11 @@ fn analyzer_failure_keeps_base_files_and_gives_a_translated_warning() {
             Err("forced analyzer failure".into())
         })
         .unwrap();
-    let path =
-        std::env::temp_dir().join(format!("fluvi-complete-export-{}.zip", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "fluvi-complete-export-{}.zip",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&path, b"previous native export").unwrap();
     let result = save_file(&path, &archive.bytes, archive.analysis_error.clone());
     let saved = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();

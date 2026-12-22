@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+cap-std.workspace = true
 ca-core.workspace = true
 ca-gpu.workspace = true
 ca-analysis.workspace = true

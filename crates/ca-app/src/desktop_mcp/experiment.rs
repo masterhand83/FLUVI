@@ -44,10 +44,10 @@ pub(super) struct Id {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Page {
-    job_id: String,
-    run_index: Option<usize>,
+    pub(super) job_id: String,
+    pub(super) run_index: Option<usize>,
     /// Number of measurements to skip. Defaults to zero.
-    offset: Option<usize>,
+    pub(super) offset: Option<usize>,
 }
 
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
@@ -117,7 +117,7 @@ pub(super) struct Progress {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Record {
+pub(super) struct Record<'a> {
     /// Final speed minus run zero's final speed, for completed batch runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     speed_delta_percentage_points: Option<f64>,
@@ -125,16 +125,33 @@ pub(super) struct Record {
     progress: Progress,
     schema_version: u32,
     fluvi_version: String,
-    request: Input,
+    request: &'a Input,
     #[serde(flatten)]
-    initial: StartingState,
-    interventions: Vec<Intervention>,
-    map_json: String,
-    scenario_json: String,
-    vehicles: Vec<Vehicle>,
+    initial: &'a StartingState,
+    interventions: &'a [Intervention],
+    map_json: &'a str,
+    scenario_json: &'a str,
+    vehicles: &'a [Vehicle],
     units: serde_json::Value,
-    measurements: Vec<Sample>,
+    #[schemars(with = "Vec<Sample>")]
+    measurements: Measurements<'a>,
     next_offset: Option<usize>,
+}
+
+struct Measurements<'a>(&'a [ca_core::metrics::Point]);
+
+impl Serialize for Measurements<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(Sample::from))
+    }
+}
+
+/// Only terminal jobs can be shared with a reader.
+pub(super) struct Finished {
+    job: Arc<Job>,
+    offset: usize,
+    batch: Option<batch::Counts>,
+    delta: Option<f64>,
 }
 
 #[derive(Clone, Serialize, JsonSchema)]
@@ -292,9 +309,15 @@ impl super::Request {
 }
 
 #[derive(Default)]
-pub struct ExperimentRuns(Option<Job>);
+pub struct ExperimentRuns(Option<Arc<Job>>);
 
 impl ExperimentRuns {
+    fn active(&mut self) -> Option<&mut Job> {
+        self.0
+            .as_mut()
+            .filter(|job| job.status == Status::Running)
+            .map(|job| Arc::get_mut(job).expect("running jobs are private"))
+    }
     pub fn check_step(&self, ticks: u32) -> Result<(), &'static str> {
         if let Some(job) = &self.0
             && job.status == Status::Running
@@ -315,9 +338,7 @@ impl ExperimentRuns {
     }
 
     pub fn intervene(&mut self, origin: Origin, kind: &'static str, details: serde_json::Value) {
-        if let Some(job) = &mut self.0
-            && job.status == Status::Running
-        {
+        if let Some(job) = self.active() {
             job.interventions.push(Intervention {
                 tick: job.metrics.history().len() as u64,
                 origin,
@@ -328,9 +349,7 @@ impl ExperimentRuns {
     }
 
     pub fn reconcile(&mut self, map: &MapDocument, deleted: Option<usize>) {
-        if let Some(job) = &mut self.0
-            && job.status == Status::Running
-        {
+        if let Some(job) = self.active() {
             let streets = map.model().streets();
             job.vehicles
                 .reserve(streets.iter().map(|s| s.cells().len()).sum());
@@ -347,7 +366,7 @@ impl ExperimentRuns {
     pub fn replaced(&mut self, map: &MapDocument, origin: Origin) {
         if self.running() {
             self.intervene(origin, "workspaceReplace", serde_json::Value::Null);
-            self.0.as_mut().unwrap().finish(Status::Cancelled, map);
+            self.active().unwrap().finish(Status::Cancelled, map);
         }
     }
 
@@ -356,9 +375,7 @@ impl ExperimentRuns {
     }
 
     pub fn sample(&mut self, map: &MapDocument) {
-        if let Some(job) = &mut self.0
-            && job.status == Status::Running
-        {
+        if let Some(job) = self.active() {
             job.metrics.update(map.model().streets(), map.time().clock);
             if job.metrics.history().len() as u64 == job.ticks {
                 job.finish(Status::Completed, map);
@@ -402,7 +419,7 @@ impl ExperimentRuns {
                 match Job::new(input, map, tick, None) {
                     Ok((job, seeded)) => {
                         let progress = job.progress();
-                        self.0 = Some(job);
+                        self.0 = Some(Arc::new(job));
                         return (Outcome::Progress(progress), seeded);
                     }
                     Err(message) => return (Outcome::Invalid(message.into()), None),
@@ -413,7 +430,9 @@ impl ExperimentRuns {
             return (Outcome::MissingJob, None);
         };
         if matches!(op, Operation::Cancel(_)) && job.status == Status::Running {
-            job.finish(Status::Cancelled, map);
+            Arc::get_mut(job)
+                .expect("running job")
+                .finish(Status::Cancelled, map);
         }
         if let Operation::Result(page) = op {
             if page.run_index.is_some() {
@@ -568,27 +587,41 @@ impl Job {
         }
     }
 
-    fn record(&self, offset: usize) -> Outcome {
-        let history = self.metrics.history();
-        let Some(rest) = history.get(offset..) else {
+    fn record(self: &Arc<Self>, offset: usize) -> Outcome {
+        if offset > self.metrics.history().len() {
             return Outcome::Invalid("Offset exceeds recorded ticks.".into());
-        };
-        let end = rest.len().min(1024);
-        Outcome::Record(Box::new(Record {
-            speed_delta_percentage_points: None,
-            progress: self.progress(),
+        }
+        Outcome::Record(Finished {
+            job: self.clone(),
+            offset,
+            batch: None,
+            delta: None,
+        })
+    }
+}
+
+impl Finished {
+    pub(super) fn record(&self, limit: usize) -> Record<'_> {
+        let job = &self.job;
+        let rest = &job.metrics.history()[self.offset..];
+        let end = rest.len().min(limit);
+        let mut progress = job.progress();
+        progress.batch = self.batch.clone().map(Box::new);
+        Record {
+            speed_delta_percentage_points: self.delta,
+            progress,
             schema_version: 1,
             fluvi_version: env!("CARGO_PKG_VERSION").into(),
-            request: self.request.clone(),
-            map_json: self.map_json.to_string(),
-            scenario_json: self.scenario_json.clone(),
-            initial: self.initial.clone(),
-            interventions: self.interventions.clone(),
-            vehicles: self.vehicles.clone(),
+            request: &job.request,
+            map_json: &job.map_json,
+            scenario_json: &job.scenario_json,
+            initial: &job.initial,
+            interventions: &job.interventions,
+            vehicles: &job.vehicles,
             units: serde_json::json!({"population":"vehicles","density":"%","speed":"%",
                 "netChange":"vehicles/s","throughput":"vehicles/s","entropy":"bits","elapsedSeconds":"s"}),
-            measurements: rest[..end].iter().map(Sample::from).collect(),
-            next_offset: (end < rest.len()).then_some(offset + end),
-        }))
+            measurements: Measurements(&rest[..end]),
+            next_offset: (end < rest.len()).then_some(self.offset + end),
+        }
     }
 }

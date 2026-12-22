@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::{
-    Client, Clients, Command, MapSnapshot, Outcome, experiment,
+    Client, Clients, Command, MapSnapshot, Outcome, experiment, exports,
     scenarios::{self, Destination, Operation},
 };
 
@@ -55,6 +55,7 @@ const CONTINUE: &str = "experiment_continue";
 const STATUS: &str = "experiment_status";
 const CANCEL: &str = "experiment_cancel";
 const RESULT: &str = "experiment_result";
+const EXPORT: &str = "experiment_export";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -205,6 +206,7 @@ struct Capabilities {
     network_edit_granted: bool,
     execution_granted: bool,
     scenario_write_granted: bool,
+    export_granted: bool,
 }
 
 #[derive(JsonSchema, Serialize)]
@@ -349,6 +351,10 @@ impl ServerHandler for Server {
                 RESULT,
                 "Read a finished run. Supply zero-based runIndex for batches. Pass nextOffset as offset until null.",
             ),
+            tool::<exports::Request, exports::Created>(
+                EXPORT,
+                "Write the finished run record and full history to a new JSON file in the approved directory. Supply runIndex for batches. Requires map, execution and export access.",
+            ),
         ]))
     }
 
@@ -383,6 +389,7 @@ impl ServerHandler for Server {
                     | CONTINUE
                     | CANCEL
                     | RESULT
+                    | EXPORT
             ) {
             let (tx, outcome) = crossbeam_channel::bounded(1);
             let _ = self.activity.try_send(super::ToolActivity {
@@ -414,6 +421,22 @@ impl Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
+            EXPORT if !self.client.execution_granted() || !self.client.map_read_granted() => {
+                denied()
+            }
+            EXPORT => match serde_json::from_value::<exports::Request>(args.into()) {
+                Ok(request) => match request.prepare(&self.client) {
+                    Ok((page, export)) => {
+                        self.dispatch_with_export(
+                            Command::Experiment(experiment::Operation::Result(page)),
+                            Some(export),
+                        )
+                        .await
+                    }
+                    Err((code, message)) => tool_error(code, message),
+                },
+                Err(_) => invalid(),
+            },
             START | BATCH | CONTINUE | STATUS | CANCEL | RESULT => {
                 use experiment::Operation;
                 let args = args.into();
@@ -453,6 +476,7 @@ impl Server {
                 network_edit_granted: self.client.network_edit_granted(),
                 execution_granted: self.client.execution_granted(),
                 scenario_write_granted: self.client.scenario_write_granted(),
+                export_granted: self.client.export_directory().is_some(),
             })),
             SNAPSHOT | CAPTURE if !self.client.map_read_granted() => denied(),
             SNAPSHOT => match serde_json::from_value::<SnapshotRequest>(args.into()) {
@@ -673,6 +697,14 @@ impl Server {
     }
 
     async fn dispatch(&self, command: Command) -> CallToolResult {
+        self.dispatch_with_export(command, None).await
+    }
+
+    async fn dispatch_with_export(
+        &self,
+        command: Command,
+        export: Option<exports::Export>,
+    ) -> CallToolResult {
         let destination = match &command {
             Command::Scenario(Operation::Capture(_, destination)) => *destination,
             _ => Destination::Json,
@@ -697,7 +729,19 @@ impl Server {
                 denied()
             }
             Ok(Outcome::Progress(progress)) => CallToolResult::structured(json!(progress)),
-            Ok(Outcome::Record(record)) => CallToolResult::structured(json!(record)),
+            Ok(Outcome::Record(run)) => {
+                let Some(export) = export else {
+                    return CallToolResult::structured(json!(run.record(1024)));
+                };
+                let client = self.client.clone();
+                match tokio::task::spawn_blocking(move || export.write(&client, run))
+                    .await
+                    .unwrap_or(Err(exports::IO_ERROR))
+                {
+                    Ok(created) => CallToolResult::structured(json!(created)),
+                    Err((code, message)) => tool_error(code, message),
+                }
+            }
             Ok(Outcome::MissingJob) => {
                 tool_error("job_unavailable", "Use the current experiment job ID.")
             }

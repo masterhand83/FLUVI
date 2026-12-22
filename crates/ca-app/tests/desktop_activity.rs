@@ -60,6 +60,29 @@ fn desktop_batch_retains_completed_and_partial_runs() {
     assert_eq!(first["status"], "completed");
     assert_eq!(first["actualTicks"], 2);
     assert_eq!(first["measurements"][1]["elapsedSeconds"], 4);
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let export = json!({"jobId":id,"runIndex":0,"fileName":"first.json"});
+    assert_eq!(
+        call("experiment_export", export.clone())["code"],
+        "access_denied"
+    );
+    grant.set_export_directory(Some(
+        ca_app::desktop_mcp::ExportDirectory::open(dir.clone()).unwrap(),
+    ));
+    let result = call("experiment_export", export.clone());
+    assert_eq!(
+        result["path"],
+        json!(dir.canonicalize().unwrap().join("first.json"))
+    );
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("first.json")).unwrap()).unwrap();
+    assert_eq!(record["request"]["seed"], 41);
+    assert_eq!(record["batch"]["runIndex"], 0);
+    assert_eq!(record["measurements"][1]["elapsedSeconds"], 4);
+    grant.set_export_directory(None);
+    assert_eq!(call("experiment_export", export)["code"], "access_denied");
+    std::fs::remove_dir_all(dir).unwrap();
     let partial = call("experiment_result", json!({"jobId":id,"runIndex":1}));
     assert_eq!(partial["status"], "cancelled");
     assert_eq!(partial["actualTicks"], state["actualTicks"]);

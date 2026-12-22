@@ -41,7 +41,21 @@ fn connects_and_discovers_before_a_project_is_open() {
             "simulation_step",
             "map_capture",
             "map_presentation",
-            "simulation_control"
+            "simulation_control",
+            "scenario_capture",
+            "scenario_import",
+            "scenario_list",
+            "scenario_load",
+            "scenario_save",
+            "scenario_update",
+            "scenario_delete",
+            "experiment_start",
+            "experiment_batch_start",
+            "experiment_continue",
+            "experiment_status",
+            "experiment_cancel",
+            "experiment_result",
+            "experiment_export"
         ]
     );
     let schema = &tools["tools"][1];
@@ -57,7 +71,7 @@ fn connects_and_discovers_before_a_project_is_open() {
     let capabilities = client.tool("backend_capabilities");
     assert_eq!(
         capabilities["structuredContent"],
-        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false,"renderingAvailable":true})
+        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false,"renderingAvailable":true,"scenarioWriteGranted":false,"exportGranted":false})
     );
     let denied = client.tool("map_snapshot");
     assert_eq!(denied["isError"], true);
@@ -116,6 +130,186 @@ fn presentation_edits_are_conditional_and_headless_keeps_document_settings() {
 
 fn headless() -> (std::process::Child, Client) {
     launch_headless(&[])
+}
+
+fn call(client: &mut Client, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+    client.call(name, arguments)["structuredContent"].clone()
+}
+
+fn empty_run(client: &mut Client) -> serde_json::Value {
+    let map = network(client);
+    assert_eq!(
+        edit(
+            client,
+            &map,
+            json!({"type":"generationOverride","probability":0})
+        )["status"],
+        "applied"
+    );
+    let map = client.tool("map_snapshot")["structuredContent"].clone();
+    let start = call(
+        client,
+        "experiment_start",
+        json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "seed":42,"ticks":1025,"metricStreets":[0],"initial":{"clock":[1,8,0,0],"fillProbability":0}}),
+    );
+    let id = json!({"jobId":start["jobId"]});
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = call(client, "experiment_status", id.clone());
+        if state["status"] == "completed" {
+            return id;
+        }
+        assert!(
+            state["status"] == "running" && Instant::now() < deadline,
+            "{start} {state}"
+        );
+    }
+}
+
+#[test]
+fn research_export_includes_the_entire_seeded_record() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let (mut child, mut client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
+    let mut args = empty_run(&mut client);
+    args["fileName"] = json!("empty.json");
+    let result = call(&mut client, "experiment_export", args);
+    let path = dir.canonicalize().unwrap().join("empty.json");
+    assert_eq!(result["path"], json!(path), "{result}");
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["request"]["seed"], 42);
+    assert_eq!(record["status"], "completed");
+    assert_eq!(record["measurements"].as_array().unwrap().len(), 1025);
+    assert_eq!(record["measurements"][1024]["elapsedSeconds"], 2050);
+    assert_eq!(record["measurements"][1024]["population"], 0);
+    assert_eq!(record["nextOffset"], serde_json::Value::Null);
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn research_export_requires_a_separate_session_grant() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Research");
+    let grant = grant_client(&listener, "Research");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    grant.set_scenario_write(true);
+    let args = json!({"jobId":"missing","fileName":"data.json"});
+    assert_eq!(
+        call(&mut client, "experiment_export", args.clone())["code"],
+        "access_denied"
+    );
+    grant.set_export_directory(Some(
+        ca_app::desktop_mcp::ExportDirectory::open(std::env::temp_dir()).unwrap(),
+    ));
+    assert_eq!(
+        client.tool("backend_capabilities")["structuredContent"]["exportGranted"],
+        true
+    );
+    let mut second = client.reconnect();
+    assert_eq!(
+        second.tool("backend_capabilities")["structuredContent"]["exportGranted"],
+        false
+    );
+    grant.set_export_directory(None);
+    assert_eq!(
+        call(&mut client, "experiment_export", args)["code"],
+        "access_denied"
+    );
+}
+
+#[test]
+fn research_export_refuses_source_aliases_and_directory_traversal() {
+    use std::fs;
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let dir = root.join("approved");
+    fs::create_dir_all(&dir).unwrap();
+    let (mut child, mut client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
+    let mut args = empty_run(&mut client);
+    let source = dir.join("source.json");
+    let original = include_bytes!("../../ca-core/tests/fixtures/map-v1.json");
+    fs::write(&source, original).unwrap();
+    fs::hard_link(&source, dir.join("alias.json")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&root, dir.join("outside")).unwrap();
+        symlink(&source, dir.join("link.json")).unwrap();
+        symlink(root.join("escape.json"), dir.join("dangling.json")).unwrap();
+    }
+    for name in [
+        "source.json",
+        "alias.json",
+        #[cfg(unix)]
+        "link.json",
+        #[cfg(unix)]
+        "dangling.json",
+    ] {
+        args["fileName"] = json!(name);
+        let error = call(&mut client, "experiment_export", args.clone());
+        assert_eq!(error["code"], "destination_exists", "{error}");
+        assert!(error["message"].as_str().unwrap().contains("new fileName"));
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    for name in [
+        "../escape.json",
+        "outside/escape.json",
+        r"..\escape.json",
+        "source.json:stream.json",
+        root.join("escape.json").to_str().unwrap(),
+    ] {
+        args["fileName"] = json!(name);
+        assert_eq!(
+            call(&mut client, "experiment_export", args.clone())["code"],
+            "invalid_destination"
+        );
+    }
+    assert!(!root.join("escape.json").exists());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn research_export_race_publishes_one_complete_file() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let (mut child, mut client) = launch_headless(&["--export-dir", dir.to_str().unwrap()]);
+    let mut other = client.reconnect();
+    let mut args = empty_run(&mut client);
+    args["fileName"] = json!("race.json");
+    let gate = std::sync::Barrier::new(2);
+    let race = |c: &mut Client| {
+        gate.wait();
+        call(c, "experiment_export", args.clone())
+    };
+    let results = std::thread::scope(|scope| {
+        let task = scope.spawn(|| race(&mut other));
+        [race(&mut client), task.join().unwrap()]
+    });
+    assert_eq!(
+        results.iter().filter(|r| r["path"].is_string()).count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| r["code"] == "destination_exists")
+            .count(),
+        1
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("race.json")).unwrap()).unwrap();
+    assert_eq!(record["measurements"].as_array().unwrap().len(), 1025);
+    assert_eq!(record["measurements"][1024]["elapsedSeconds"], 2050);
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn launch_headless(options: &[&str]) -> (std::process::Child, Client) {

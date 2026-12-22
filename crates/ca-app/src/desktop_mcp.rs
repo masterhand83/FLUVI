@@ -1,10 +1,12 @@
 //! Loopback MCP listener and the application boundary for both map owners.
 mod buildings;
 mod experiment;
+mod exports;
 pub use experiment::{
     BatchActivity, DesktopBatches, ExperimentRequest, ExperimentRuns, Origin, RunLabel,
     Status as RunStatus, VisibleActivity, WatchFrame,
 };
+pub use exports::ExportDirectory;
 mod live;
 mod network;
 mod presentation;
@@ -51,6 +53,7 @@ pub enum Status {
 
 #[derive(Default)]
 struct Clients {
+    output: Option<Arc<ExportDirectory>>,
     headless: bool,
     initial_access: u8,
     next_id: AtomicU64,
@@ -65,6 +68,7 @@ impl Clients {
             return Err(io::Error::other("Too many MCP sessions"));
         }
         let client = Arc::new(Client {
+            output: Mutex::new(self.output.clone()),
             id: self.next_id.fetch_add(1, Ordering::Relaxed) + 1,
             name: OnceLock::new(),
             access: AtomicU8::new(self.initial_access),
@@ -77,6 +81,7 @@ impl Clients {
 /// An authorization belongs to one initialized MCP session. The display name
 /// is supplied by the client and is not used to identify or authorize it.
 pub struct Client {
+    output: Mutex<Option<Arc<ExportDirectory>>>,
     id: u64,
     name: OnceLock<String>,
     access: AtomicU8,
@@ -152,7 +157,7 @@ enum Outcome {
     LimitExceeded(&'static str),
     ResourceExhausted,
     Progress(experiment::Progress),
-    Record(Box<experiment::Record>),
+    Record(experiment::Finished),
     MissingJob,
     Captured(ca_core::scenario_json::Scenario, scenarios::Observation),
     Applied,
@@ -379,10 +384,10 @@ pub struct ToolActivity {
 
 impl Listener {
     pub fn start(port: u16) -> Self {
-        Self::bind(port, None)
+        Self::bind(port, None, None)
     }
 
-    fn bind(port: u16, headless_access: Option<u8>) -> Self {
+    fn bind(port: u16, headless_access: Option<u8>, output: Option<Arc<ExportDirectory>>) -> Self {
         let headless = headless_access.is_some();
         let (request_tx, requests) = bounded(4);
         let (activity_tx, activity) = bounded(32);
@@ -391,6 +396,7 @@ impl Listener {
             port,
             status: Status::Unavailable,
             clients: Arc::new(Clients {
+                output,
                 headless,
                 initial_access: headless_access.unwrap_or(DENIED),
                 ..Default::default()
@@ -488,14 +494,22 @@ impl Listener {
 }
 
 /// An independent process owns one paused map. Only the printed URL grants access.
-pub fn run_headless(execute: bool, writes: bool) -> io::Result<()> {
+pub fn run_headless(
+    execute: bool,
+    writes: bool,
+    output: Option<std::path::PathBuf>,
+) -> io::Result<()> {
     use std::io::Write;
     let access = MAP_READ
         | REPLACE
         | NETWORK
         | if execute { EXECUTE } else { 0 }
         | if writes { SCENARIO_WRITE } else { 0 };
-    let listener = Listener::bind(0, Some(access));
+    let listener = Listener::bind(
+        0,
+        Some(access),
+        output.map(ExportDirectory::open).transpose()?,
+    );
     if listener.status() != Status::Listening || listener.port == PORT {
         return Err(io::Error::other("Cannot start headless MCP"));
     }

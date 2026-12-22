@@ -81,7 +81,11 @@ impl Client {
     }
 
     pub fn tool(&mut self, name: &str) -> Value {
-        self.request("tools/call", json!({"name": name, "arguments": {}}))
+        self.call(name, json!({}))
+    }
+
+    pub fn call(&mut self, name: &str, arguments: Value) -> Value {
+        result(self.unread_tool(name, arguments))
     }
 
     pub fn reconnect(&self) -> Self {

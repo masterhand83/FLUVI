@@ -30,7 +30,7 @@ struct Run {
     ticks: u64,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Counts {
     total_runs: usize,
@@ -43,7 +43,7 @@ pub(super) struct Batch {
     id: Arc<str>,
     baseline: MapDocument,
     pending: std::vec::IntoIter<(Input, Scenario)>,
-    finished: Vec<Job>,
+    finished: Vec<Arc<Job>>,
     setup_failure: Option<(u64, &'static str)>,
 }
 
@@ -154,7 +154,7 @@ impl Jobs {
         progress.batch = Some(Box::new(batch.counts(job.status)));
         self.batch = Some(batch);
         self.isolated = map;
-        self.runs.0 = Some(job);
+        self.runs.0 = Some(Arc::new(job));
         Outcome::Progress(progress)
     }
 }
@@ -200,7 +200,7 @@ impl Batch {
         }
     }
 
-    pub(super) fn next(&mut self, current: &mut Job) -> Option<MapDocument> {
+    pub(super) fn next(&mut self, current: &mut Arc<Job>) -> Option<MapDocument> {
         let (input, scenario) = self.pending.next()?;
         let ticks = input.run().ticks;
         let (mut job, map) = match Job::new(
@@ -216,8 +216,12 @@ impl Batch {
             }
         };
         job.id.clone_from(&current.id);
-        current.vehicles.shrink_to_fit();
-        self.finished.push(std::mem::replace(current, job));
+        Arc::get_mut(current)
+            .expect("just completed")
+            .vehicles
+            .shrink_to_fit();
+        self.finished
+            .push(std::mem::replace(current, Arc::new(job)));
         map
     }
 
@@ -243,9 +247,9 @@ impl Batch {
         if let Outcome::Record(record) = &mut response {
             let mut counts = self.counts(current.status);
             counts.run_index = index;
-            record.progress.batch = Some(Box::new(counts));
+            record.batch = Some(counts);
             if job.status == Status::Completed {
-                record.speed_delta_percentage_points = Some(
+                record.delta = Some(
                     job.final_speed() - self.finished.first().unwrap_or(current).final_speed(),
                 );
             }
