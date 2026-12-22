@@ -941,7 +941,7 @@ impl App {
         }
     }
 
-    fn replace_map(&mut self, mut document: MapDocument) {
+    fn replace_map(&mut self, mut document: MapDocument) -> bool {
         document.inherit_profile_switch(self.time.enabled);
         let time = document.time().clone();
         let rain_probability = document.model().rain().1;
@@ -960,7 +960,7 @@ impl App {
                 ca_app::shell::Severity::Warning,
                 self.shell.tr("shell.cellEditBusy", &[]),
             );
-            return;
+            return false;
         }
         let mut session = self.session.take().expect("session");
         session.replace(true, document, self);
@@ -982,6 +982,7 @@ impl App {
         } else {
             self.connections = Some(ca_app::connections::ConnectionOverlays::new(arrows));
         }
+        true
     }
 
     fn time_dialogs(&mut self, ctx: &egui::Context) {
@@ -1176,7 +1177,9 @@ impl App {
             if let Some(result) = result {
                 self.file_job = None;
                 match result {
-                    FileResult::Opened(map) => self.replace_map(map),
+                    FileResult::Opened(map) => {
+                        self.replace_map(map);
+                    }
                     FileResult::Saved => self.shell.notify(
                         ca_app::shell::Severity::Success,
                         self.shell.tr("mapFiles.saved", &[]),
@@ -1337,6 +1340,10 @@ impl eframe::App for App {
             return;
         }
         self.map_files(ctx);
+        let capture = self
+            .mcp
+            .next_request()
+            .and_then(|request| request.apply(|map| self.replace_map(map)));
         self.scenario_library(ctx);
         if self.error.is_some() || self.smoke_frames.is_some_and(|n| self.progress.frames >= n) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1772,8 +1779,14 @@ impl eframe::App for App {
                 );
             }
         });
+        if let Some(capture) = capture {
+            let session = self.session.as_ref().expect("session");
+            let _ =
+                self.commands
+                    .observations
+                    .try_send((capture, session.id(), session.revision()));
+        }
         let session = self.session.as_ref().expect("session");
-        self.mcp.observe(session.document(), session.revision());
         if self.parking_pending.is_none()
             && let Some((building, config)) = self
                 .buildings

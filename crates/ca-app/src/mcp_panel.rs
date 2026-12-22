@@ -7,7 +7,6 @@ use ca_app::{
     desktop_mcp::{Client, Listener, PORT, Status},
     shell::Shell,
 };
-use ca_core::map_json::MapDocument;
 use eframe::egui;
 
 #[derive(Default)]
@@ -34,10 +33,8 @@ impl Panel {
         self.refreshed = None;
     }
 
-    pub fn observe(&self, document: &MapDocument, revision: u64) {
-        if let Some(listener) = &self.listener {
-            listener.observe(document, revision);
-        }
+    pub fn next_request(&self) -> Option<ca_app::desktop_mcp::Request> {
+        self.listener.as_ref()?.next_request()
     }
 
     pub fn show(&mut self, ctx: &egui::Context, shell: &Shell) {
@@ -105,6 +102,13 @@ impl Panel {
                                     .changed()
                                 {
                                     client.set_map_read(granted);
+                                }
+                                let mut replace = client.replace_granted();
+                                if ui
+                                    .checkbox(&mut replace, shell.tr("mcp.replace", &[]))
+                                    .changed()
+                                {
+                                    client.set_replace(replace);
                                 }
                             });
                         }

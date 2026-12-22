@@ -8,6 +8,9 @@ use eframe::{egui, wgpu};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::timing::TickControl;
+use ca_app::desktop_mcp::{Capture, Simulation};
+
+type Observation = (Capture, uuid::Uuid, u64);
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
@@ -104,6 +107,7 @@ struct RoadControls {
 }
 
 pub struct Commands {
+    pub observations: Sender<Observation>,
     roads: Sender<RoadControls>,
     stale_roads: Receiver<RoadControls>,
     metric_exports: Sender<MetricExportRequest>,
@@ -123,6 +127,7 @@ pub struct Commands {
 }
 
 pub struct Requests {
+    observations: Receiver<Observation>,
     roads: Receiver<RoadControls>,
     metric_exports: Receiver<MetricExportRequest>,
     captures: Receiver<Sender<ca_app::capture::Snapshot>>,
@@ -139,6 +144,7 @@ pub struct Requests {
 }
 
 pub fn command_channel() -> (Commands, Requests) {
+    let (observations_tx, observations) = bounded(1);
     let (roads_tx, roads) = bounded(1);
     let (metric_exports_tx, metric_exports) = bounded(1);
     let (captures_tx, captures) = bounded(1);
@@ -154,6 +160,7 @@ pub fn command_channel() -> (Commands, Requests) {
     let (replacement_tx, replacement) = bounded(1);
     (
         Commands {
+            observations: observations_tx,
             roads: roads_tx,
             stale_roads: roads.clone(),
             metric_exports: metric_exports_tx,
@@ -172,6 +179,7 @@ pub fn command_channel() -> (Commands, Requests) {
             replacement: replacement_tx,
         },
         Requests {
+            observations,
             roads,
             metric_exports,
             captures,
@@ -268,6 +276,7 @@ impl Commands {
 }
 
 pub struct Resources {
+    edit_revision: u64,
     road_preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
     road_error: Option<&'static str>,
     road_appearance: ca_gpu::RoadAppearance,
@@ -297,6 +306,7 @@ impl Resources {
         let population = scene.population();
         let span = scene.extent().map(|v| v as f32);
         Self {
+            edit_revision: 0,
             road_preview: None,
             road_error: None,
             road_appearance: Default::default(),
@@ -332,6 +342,9 @@ impl Resources {
 
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if let Ok(request) = self.requests.state.try_recv() {
+            if self.request.generation_override != request.generation_override {
+                self.edit_revision += 1;
+            }
             self.request = request;
         }
         let request = self.request;
@@ -348,6 +361,7 @@ impl Resources {
             while self.requests.metric_exports.try_recv().is_ok() {}
             self.display = TrafficDisplay::new(device, &scene, self.format);
             self.scene = scene;
+            self.edit_revision = 0;
             self.metric_delivery.reset();
             self.ticks = TickControl::default();
             self.last_tick = Instant::now();
@@ -365,6 +379,7 @@ impl Resources {
         let mut reset_time = false;
         let mut scenario_edited = false;
         while let Ok(edit) = self.requests.edits.try_recv() {
+            let mut accepted = !matches!(edit, Edit::CaptureScenario(..));
             edited |= match edit {
                 Edit::MetricStreets(included) => {
                     self.scene.set_metric_streets(included);
@@ -381,6 +396,7 @@ impl Resources {
                 Edit::LoadScenario(scenario) => {
                     let result = self.scene.load_scenario(&scenario).map(|()| *scenario);
                     let changed = result.is_ok();
+                    accepted = changed;
                     let _ = self
                         .requests
                         .scenario_results
@@ -413,6 +429,7 @@ impl Resources {
                 }
                 Edit::Parking(building, config) => {
                     let result = self.scene.configure_parking(building, config.map(|c| *c));
+                    accepted = result.is_ok();
                     // At most one UI parking request can be in flight.
                     let _ = self.requests.parking_results.try_send((building, result));
                     false
@@ -461,7 +478,10 @@ impl Resources {
                         .expect("validated ordered connection edit");
                     false
                 }
-                Edit::Toggle(cell) => self.scene.toggle_vehicle(cell, !request.playing),
+                Edit::Toggle(cell) => {
+                    accepted = self.scene.toggle_vehicle(cell, !request.playing);
+                    accepted
+                }
                 Edit::Vehicles(action) => {
                     self.scene
                         .edit_vehicles(action, !request.playing)
@@ -469,10 +489,10 @@ impl Resources {
                     true
                 }
                 Edit::Vertex(edit) => {
-                    if self
+                    accepted = self
                         .scene
-                        .set_vertex_offset(edit.street, edit.vertex, edit.offset)
-                    {
+                        .set_vertex_offset(edit.street, edit.vertex, edit.offset);
+                    if accepted {
                         self.display.upload_street(queue, &self.scene, edit.street);
                     }
                     false
@@ -484,6 +504,7 @@ impl Resources {
                     true
                 }
             };
+            self.edit_revision += u64::from(accepted);
         }
         if let Ok(zones) = self.requests.buildings.try_recv() {
             self.display
@@ -556,6 +577,19 @@ impl Resources {
             self.frame_window = now;
         }
         let _ = self.events.try_send(Event::Progress(self.progress));
+        if let Ok((capture, session, revision)) = self.requests.observations.try_recv() {
+            capture.finish(
+                session,
+                revision,
+                self.scene.document(),
+                Simulation {
+                    edit_revision: self.edit_revision,
+                    tick: self.progress.generation,
+                    generation_override: request.generation_override,
+                    history: self.scene.metrics().history(),
+                },
+            );
+        }
         if let Ok(sender) = self.requests.captures.try_recv() {
             // The worker owns all capture allocations and GPU waits. Clone only on
             // a user request; never change the simulation or the display uniform.

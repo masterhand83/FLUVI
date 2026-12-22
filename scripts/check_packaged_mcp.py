@@ -73,11 +73,27 @@ def check(executable):
                 raise RuntimeError("Expected a session from the packaged FLUVI process")
             post("notifications/initialized", {}, session=session)
             tools, _ = post("tools/list", {}, message_id=2, session=session)
-            if not {"backend_capabilities", "map_snapshot"} <= {tool["name"] for tool in tools["tools"]}:
+            expected = {"backend_capabilities", "map_snapshot", "project_new", "project_import", "workspace_replace"}
+            if not expected <= {tool["name"] for tool in tools["tools"]}:
                 raise RuntimeError(f"Unexpected desktop tools: {tools}")
             result, _ = post("tools/call", {"name": "map_snapshot"}, message_id=3, session=session)
             if result.get("isError") is not True or result["structuredContent"]["code"] != "access_denied":
                 raise RuntimeError("A client without desktop approval must not read the map")
+            result, _ = post("tools/call", {"name": "workspace_replace", "arguments": {"source": "blank"}},
+                             message_id=4, session=session)
+            if result.get("isError") is not True or result["structuredContent"]["code"] != "access_denied":
+                raise RuntimeError("Unapproved desktop replacement")
+            connection = HTTPConnection(HOST, PORT, timeout=5)
+            try:
+                connection.request("DELETE", "/mcp", headers={
+                    "Mcp-Session-Id": session, "Mcp-Protocol-Version": VERSION,
+                })
+                if connection.getresponse().status != 202:
+                    raise RuntimeError("MCP disconnect failed")
+            finally:
+                connection.close()
+            if app.poll() is not None or not can_connect():
+                raise RuntimeError("Desktop stopped on MCP disconnect")
             if app.wait(timeout=90):
                 raise RuntimeError(f"Packaged FLUVI smoke check exited with {app.returncode}")
             if can_connect():

@@ -31,6 +31,7 @@ anyhow = "=1.0.105"
 serde_json = { version = "=1.0.149", features = ["preserve_order"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 rmcp = { version = "=3.16.0", default-features = false }
+uuid = { version = "=1.29.3", features = ["v4"] }
 tokio = "=1.54.1"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 thiserror = "=2.0.21"

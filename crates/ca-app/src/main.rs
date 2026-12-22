@@ -25,6 +25,12 @@ fn smoke_frames(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option
 }
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--headless")])
+    {
+        return Ok(ca_app::desktop_mcp::run_headless()?);
+    }
     let mut args = std::env::args_os().skip(1).peekable();
     if args.next_if_eq(&std::ffi::OsStr::new("--mcp")).is_some() {
         return ca_app::mcp::run(args);

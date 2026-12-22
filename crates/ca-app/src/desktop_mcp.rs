@@ -1,4 +1,4 @@
-//! Loopback MCP listener and the application boundary for desktop observations.
+//! Loopback MCP listener and the application boundary for both map owners.
 mod protocol;
 mod snapshot;
 
@@ -12,16 +12,18 @@ use std::{
     thread::JoinHandle,
 };
 
+use crate::map_session::MapSession;
 use ca_core::map_json::MapDocument;
 use crossbeam_channel::{Receiver, bounded};
 use tokio::sync::oneshot;
 
-pub use snapshot::MapSnapshot;
+pub use snapshot::{MapSnapshot, Simulation};
 
 pub const PORT: u16 = 43489;
 const DENIED: u8 = 0;
 const GRANTED: u8 = 1;
-const CLOSED: u8 = 2;
+const REPLACE: u8 = 2;
+const CLOSED: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -32,6 +34,7 @@ pub enum Status {
 
 #[derive(Default)]
 struct Clients {
+    headless: bool,
     next_id: AtomicU64,
     sessions: Mutex<Vec<Weak<Client>>>,
 }
@@ -46,7 +49,11 @@ impl Clients {
         let client = Arc::new(Client {
             id: self.next_id.fetch_add(1, Ordering::Relaxed) + 1,
             name: OnceLock::new(),
-            access: AtomicU8::new(DENIED),
+            access: AtomicU8::new(if self.headless {
+                GRANTED | REPLACE
+            } else {
+                DENIED
+            }),
         });
         sessions.push(Arc::downgrade(&client));
         Ok(client)
@@ -71,14 +78,26 @@ impl Client {
     }
 
     pub fn map_read_granted(&self) -> bool {
-        self.access.load(Ordering::Acquire) == GRANTED
+        self.access.load(Ordering::Acquire) & GRANTED != 0
     }
 
     pub fn set_map_read(&self, granted: bool) {
+        self.set_permission(GRANTED, granted);
+    }
+
+    pub fn replace_granted(&self) -> bool {
+        self.access.load(Ordering::Acquire) & REPLACE != 0
+    }
+
+    pub fn set_replace(&self, granted: bool) {
+        self.set_permission(REPLACE, granted);
+    }
+
+    fn set_permission(&self, bit: u8, granted: bool) {
         let _ = self
             .access
             .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                (state != CLOSED).then_some(if granted { GRANTED } else { DENIED })
+                (state != CLOSED).then_some(if granted { state | bit } else { state & !bit })
             });
     }
 
@@ -89,26 +108,71 @@ impl Client {
     fn close(&self) {
         self.access.store(CLOSED, Ordering::Release);
     }
+}
 
-    /// Shared operation boundary, including for callers that bypass MCP.
-    pub fn map_snapshot(
-        &self,
-        document: &MapDocument,
-        revision: u64,
-    ) -> Result<MapSnapshot, AccessDenied> {
-        if !self.map_read_granted() {
-            return Err(AccessDenied);
+enum Outcome {
+    Denied,
+    Busy,
+    Replaced,
+    Snapshot(Box<MapSnapshot>),
+}
+
+pub struct Request {
+    client: Arc<Client>,
+    candidate: Option<Box<MapDocument>>,
+    reply: oneshot::Sender<Outcome>,
+}
+
+impl Request {
+    /// Recheck the session grant on the owner thread, immediately before use.
+    pub fn apply(self, replace: impl FnOnce(MapDocument) -> bool) -> Option<Capture> {
+        if self.reply.is_closed() {
+            return None;
         }
-        Ok(MapSnapshot::new(document, revision))
+        let outcome = match self.candidate {
+            Some(map) if self.client.replace_granted() => {
+                if replace(*map) {
+                    Outcome::Replaced
+                } else {
+                    Outcome::Busy
+                }
+            }
+            None if self.client.map_read_granted() => {
+                return Some(Capture {
+                    client: self.client,
+                    reply: self.reply,
+                });
+            }
+            _ => Outcome::Denied,
+        };
+        let _ = self.reply.send(outcome);
+        None
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct AccessDenied;
-
-struct SnapshotRequest {
+pub struct Capture {
     client: Arc<Client>,
-    reply: oneshot::Sender<Result<MapSnapshot, AccessDenied>>,
+    reply: oneshot::Sender<Outcome>,
+}
+
+impl Capture {
+    pub fn finish(
+        self,
+        session: uuid::Uuid,
+        revision: u64,
+        map: &MapDocument,
+        live: Simulation<'_>,
+    ) {
+        if self.reply.is_closed() {
+            return;
+        }
+        let outcome = if self.client.map_read_granted() {
+            Outcome::Snapshot(Box::new(MapSnapshot::new(map, session, revision, live)))
+        } else {
+            Outcome::Denied
+        };
+        let _ = self.reply.send(outcome);
+    }
 }
 
 /// Owns the listener and sessions. Dropping it closes both before returning.
@@ -116,17 +180,30 @@ pub struct Listener {
     port: u16,
     status: Status,
     clients: Arc<Clients>,
-    requests: Receiver<SnapshotRequest>,
+    requests: Receiver<Request>,
+    path: String,
     worker: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
 impl Listener {
     pub fn start(port: u16) -> Self {
+        Self::bind(port, false)
+    }
+
+    fn bind(port: u16, headless: bool) -> Self {
         let (request_tx, requests) = bounded(4);
         let mut server = Self {
             port,
             status: Status::Unavailable,
-            clients: Arc::default(),
+            clients: Arc::new(Clients {
+                headless,
+                ..Default::default()
+            }),
+            path: if headless {
+                format!("/{}/mcp", uuid::Uuid::new_v4())
+            } else {
+                "/mcp".into()
+            },
             requests,
             worker: None,
         };
@@ -141,7 +218,12 @@ impl Listener {
                 let _guard = runtime.enter();
                 tokio::net::TcpListener::from_std(listener)?
             };
-            let router = protocol::router(server.port, server.clients.clone(), request_tx);
+            let router = protocol::router(
+                server.port,
+                &server.path,
+                server.clients.clone(),
+                request_tx,
+            );
             let (stop, stopped) = oneshot::channel();
             let worker = std::thread::Builder::new()
                 .name("fluvi-mcp".into())
@@ -173,7 +255,7 @@ impl Listener {
     }
 
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/mcp", self.port)
+        format!("http://127.0.0.1:{}{}", self.port, self.path)
     }
 
     pub fn status(&self) -> Status {
@@ -199,18 +281,38 @@ impl Listener {
         )
     }
 
-    /// Call from the map owner after accepted desktop edits. No request means
-    /// no snapshot work. Copy only the requested map configuration here.
-    /// The MCP worker serializes the result.
-    pub fn observe(&self, document: &MapDocument, revision: u64) {
-        let Ok(request) = self.requests.try_recv() else {
-            return;
-        };
-        if request.reply.is_closed() {
-            return;
+    pub fn next_request(&self) -> Option<Request> {
+        self.requests.try_recv().ok()
+    }
+}
+
+/// An independent process owns one paused map. Only the printed URL grants access.
+pub fn run_headless() -> io::Result<()> {
+    use std::io::Write;
+    let listener = Listener::bind(0, true);
+    if listener.status() != Status::Listening || listener.port == PORT {
+        return Err(io::Error::other("Cannot start headless MCP"));
+    }
+    let (stop, stopped) = bounded(1);
+    std::thread::Builder::new()
+        .name("fluvi-stdin".into())
+        .spawn(move || {
+            let _ = io::copy(&mut io::stdin(), &mut io::sink());
+            let _ = stop.send(());
+        })?;
+    let mut session = MapSession::new(MapDocument::empty());
+    println!("{}", listener.url());
+    io::stdout().flush()?;
+    loop {
+        crossbeam_channel::select! {
+            recv(stopped)->_=>return Ok(()),
+            recv(listener.requests)->request=>{
+                let request=request.map_err(io::Error::other)?;
+                if let Some(capture)=request.apply(|map|session.replace(true,map,&mut ())) {
+                    capture.finish(session.id(),session.revision(),session.document(),Simulation::default());
+                }
+            }
         }
-        let result = request.client.map_snapshot(document, revision);
-        let _ = request.reply.send(result);
     }
 }
 

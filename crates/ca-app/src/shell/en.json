@@ -9,6 +9,7 @@
   "mcp.noClients": "No connected clients.",
   "mcp.client": "Session {{id}}: {{name}}",
   "mcp.mapRead": "Allow map access",
+  "mcp.replace": "Allow replacement of the visible map (discards unsaved edits)",
   "mapFiles.close": "Close map",
   "mapFiles.closeConfirm": "Close this map and discard unsaved changes?",
   "roads.edges": "Edge color",

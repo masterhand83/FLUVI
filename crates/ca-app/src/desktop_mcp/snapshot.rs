@@ -6,13 +6,66 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
 #[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct MapSnapshot {
+    /// Scope all indices to this map session and revision. Replacement changes the session.
+    map_session: String,
     name: String,
-    /// Desktop geometry revision. Street indices are scoped to this revision
-    /// and this FLUVI process. Simulation ticks do not advance it.
+    /// Map geometry revision. Simulation ticks do not advance it.
     revision: u64,
+    /// Applied simulation edits, including configuration outside geometry.
+    edit_revision: u64,
+    /// Completed simulation ticks since the last time reset.
+    tick: u64,
+    /// Virtual day, hour, minute, second.
+    clock: [u8; 4],
+    generation_override: Option<f64>,
+    vehicles: Vec<Vehicle>,
+    parking: Vec<Parking>,
+    /// All available samples, oldest first, including points outside the live chart.
+    metric_history: Vec<Sample>,
     /// Streets in physical map order, including accepted unsaved edits.
     streets: Vec<Street>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct Vehicle {
+    /// Zero-based physical indices in this map session and revision.
+    street: usize,
+    lane: usize,
+    cell: usize,
+    /// Traffic model vehicle state (1 through 6).
+    state: u8,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct Parking {
+    /// Zero-based building index.
+    building: usize,
+    capacity: usize,
+    occupied: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Sample {
+    clock: [u8; 4],
+    elapsed_seconds: u64,
+    population: usize,
+    density: f64,
+    net_change: f64,
+    speed: f64,
+    throughput: f64,
+    entropy: f64,
+}
+
+/// Extra capture data owned by the live simulation, absent on a fresh map.
+#[derive(Default)]
+pub struct Simulation<'a> {
+    pub edit_revision: u64,
+    pub tick: u64,
+    pub generation_override: Option<f64>,
+    pub history: &'a [ca_core::metrics::Point],
 }
 
 type Point = [f64; 2];
@@ -117,8 +170,57 @@ enum Direction {
 }
 
 impl MapSnapshot {
-    pub(super) fn new(map: &MapDocument, revision: u64) -> Self {
+    pub(super) fn new(
+        map: &MapDocument,
+        session: uuid::Uuid,
+        revision: u64,
+        live: Simulation<'_>,
+    ) -> Self {
+        let mut vehicles = Vec::new();
+        for (street, road) in map.model().streets().iter().enumerate() {
+            let length = road.config().tamano;
+            for (index, &state) in road.cells().iter().enumerate() {
+                if (1..=6).contains(&state) {
+                    vehicles.push(Vehicle {
+                        street,
+                        lane: index / length,
+                        cell: index % length,
+                        state,
+                    });
+                }
+            }
+        }
         Self {
+            map_session: session.to_string(),
+            edit_revision: live.edit_revision,
+            tick: live.tick,
+            generation_override: live.generation_override,
+            clock: map.time().clock.parts(),
+            vehicles,
+            parking: (0..map.buildings().len())
+                .filter_map(|building| {
+                    let lot = map.model().parking(building)?;
+                    Some(Parking {
+                        building,
+                        capacity: lot.config.capacity,
+                        occupied: lot.occupied(),
+                    })
+                })
+                .collect(),
+            metric_history: live
+                .history
+                .iter()
+                .map(|p| Sample {
+                    clock: p.clock.parts(),
+                    elapsed_seconds: p.elapsed_seconds,
+                    population: p.population,
+                    density: p.density,
+                    net_change: p.net_change,
+                    speed: p.speed,
+                    throughput: p.throughput,
+                    entropy: p.entropy,
+                })
+                .collect(),
             name: map.name().into(),
             revision,
             streets: map

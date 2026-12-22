@@ -12,6 +12,7 @@ type ResetStep<S> = (ResetPhase, fn(&mut S));
 type StreetListener = fn(crate::streets::StreetEvent, &MapDocument);
 
 pub struct MapSession<S> {
+    id: uuid::Uuid,
     revision: u64,
     document: MapDocument,
     resets: Vec<ResetStep<S>>,
@@ -51,6 +52,7 @@ impl<S> MapSession<S> {
     }
     pub fn new(document: MapDocument) -> Self {
         Self {
+            id: uuid::Uuid::new_v4(),
             revision: 0,
             document,
             resets: Vec::new(),
@@ -67,6 +69,10 @@ impl<S> MapSession<S> {
 
     pub fn document(&self) -> &MapDocument {
         &self.document
+    }
+
+    pub fn id(&self) -> uuid::Uuid {
+        self.id
     }
 
     /// Geometry/configuration revision for retained feature overlays.
@@ -148,6 +154,7 @@ impl<S> MapSession<S> {
             reset(state);
         }
         self.document = candidate;
+        self.id = uuid::Uuid::new_v4();
         self.revision = self.revision.wrapping_add(1);
         true
     }
