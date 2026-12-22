@@ -357,6 +357,59 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // Only known tool identifiers and outcomes cross into the desktop log.
+        let name = request.name.as_ref();
+        let report = if !self.headless
+            && matches!(
+                name,
+                SNAPSHOT
+                    | CAPTURE
+                    | PRESENTATION
+                    | NEW
+                    | IMPORT
+                    | REPLACE
+                    | NETWORK_EDIT
+                    | STEP
+                    | CONTROL
+                    | SCENARIO_CAPTURE
+                    | SCENARIO_IMPORT
+                    | LIST
+                    | LOAD
+                    | SAVE
+                    | UPDATE
+                    | DELETE
+                    | START
+                    | BATCH
+                    | CONTINUE
+                    | CANCEL
+                    | RESULT
+            ) {
+            let (tx, outcome) = crossbeam_channel::bounded(1);
+            let _ = self.activity.try_send(super::ToolActivity {
+                tool: name.into(),
+                outcome,
+            });
+            Some(tx)
+        } else {
+            None
+        };
+        let result = self.execute_tool(request).await?;
+        if let Some(tx) = report {
+            let _ = tx.try_send(if result.is_error == Some(true) {
+                super::RunStatus::Failed
+            } else {
+                super::RunStatus::Completed
+            });
+        }
+        Ok(result.into())
+    }
+}
+
+impl Server {
+    async fn execute_tool(
+        &self,
+        request: CallToolRequestParams,
+    ) -> Result<CallToolResult, ErrorData> {
         let args = request.arguments.unwrap_or_default();
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
@@ -452,7 +505,7 @@ impl ServerHandler for Server {
             },
             LOAD => {
                 let Ok(input) = serde_json::from_value::<scenarios::Load>(args.into()) else {
-                    return Ok(invalid().into());
+                    return Ok(invalid());
                 };
                 match scenarios::library().await {
                     Ok(_) if !self.client.map_read_granted() => denied(),
@@ -490,10 +543,10 @@ impl ServerHandler for Server {
             ),
             SCENARIO_IMPORT => {
                 let Ok(input) = serde_json::from_value::<scenarios::Import>(args.into()) else {
-                    return Ok(invalid().into());
+                    return Ok(invalid());
                 };
                 if input.scenario_json.len() > 16 * 1024 * 1024 {
-                    return Ok(tool_error("import_too_large", "Scenario exceeds 16 MiB.").into());
+                    return Ok(tool_error("import_too_large", "Scenario exceeds 16 MiB."));
                 }
                 match tokio::task::spawn_blocking(move || {
                     ca_core::scenario_json::Scenario::parse(&input.scenario_json)
@@ -525,14 +578,13 @@ impl ServerHandler for Server {
             PRESENTATION => {
                 let Ok(input) = serde_json::from_value::<super::presentation::Input>(args.into())
                 else {
-                    return Ok(invalid().into());
+                    return Ok(invalid());
                 };
                 if self.headless && input.needs_renderer() {
                     return Ok(tool_error(
                         "rendering_required",
                         "View controls require the desktop renderer.",
-                    )
-                    .into());
+                    ));
                 }
                 match tokio::task::spawn_blocking(move || input.validate()).await {
                     Ok(Ok(edit)) => self.dispatch(Command::Presentation(edit)).await,
@@ -568,18 +620,7 @@ impl ServerHandler for Server {
             },
             _ => return Err(ErrorData::invalid_params("Unknown FLUVI tool.", None)),
         };
-        // Only known tool identifiers and outcomes cross into the desktop log.
-        let failed = result.is_error == Some(true);
-        if !self.headless
-            && !matches!(name, CAPABILITIES | STATUS)
-            && (failed || !matches!(name, START | CONTINUE | BATCH | CANCEL))
-        {
-            let _ = self.activity.try_send(super::ToolActivity {
-                tool: name.into(),
-                failed,
-            });
-        }
-        Ok(result.into())
+        Ok(result)
     }
 }
 

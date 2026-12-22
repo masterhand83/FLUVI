@@ -39,7 +39,8 @@ pub(super) struct Counts {
 }
 
 pub(super) struct Batch {
-    pub(super) labels: Arc<[RunLabel]>,
+    labels: Arc<Vec<RunLabel>>,
+    id: Arc<str>,
     baseline: MapDocument,
     pending: std::vec::IntoIter<(Input, Scenario)>,
     finished: Vec<Job>,
@@ -93,6 +94,10 @@ impl Jobs {
         {
             return Outcome::ResourceExhausted;
         }
+        let mut labels = Vec::new();
+        if labels.try_reserve_exact(start.runs.len()).is_err() {
+            return Outcome::ResourceExhausted;
+        }
         for (index, run) in start.runs.into_iter().enumerate() {
             let Ok(scenario) = Scenario::parse(&run.scenario_json) else {
                 return Outcome::Invalid(format!("Invalid scenario at run {index}."));
@@ -102,6 +107,18 @@ impl Jobs {
                     "Check scenario compatibility and ticks at run {index}."
                 ));
             }
+            let mut name = String::new();
+            if name
+                .try_reserve_exact(scenario.name().len().min(192))
+                .is_err()
+            {
+                return Outcome::ResourceExhausted;
+            }
+            name.extend(scenario.name().chars().filter(|c| !c.is_control()).take(48));
+            labels.push(RunLabel {
+                name,
+                seed: run.seed,
+            });
             plan.push((
                 Input::Fresh(Start {
                     run: Continue {
@@ -116,35 +133,25 @@ impl Jobs {
                 scenario,
             ));
         }
-        let labels = plan
-            .iter()
-            .map(|(input, scenario)| {
-                let Input::Fresh(start) = input else {
-                    unreachable!()
-                };
-                RunLabel {
-                    name: scenario.name().chars().take(48).collect(),
-                    seed: start.seed,
-                }
-            })
-            .collect();
         let mut pending = plan.into_iter();
         let Some((input, scenario)) = pending.next() else {
             return Outcome::Invalid("Supply at least one run.".into());
         };
-        let (job, map) = match Job::new(input, &baseline, 0, Some((json.into(), scenario))) {
+        let (mut job, map) = match Job::new(input, &baseline, 0, Some((json.into(), scenario))) {
             Ok(pair) => pair,
             Err(error) => return Outcome::Invalid(error.into()),
         };
+        job.id.insert_str(0, desktop::BATCH_PREFIX);
         let batch = Batch {
-            labels,
+            labels: Arc::new(labels),
+            id: job.id.as_str().into(),
             baseline,
             pending,
             finished,
             setup_failure: None,
         };
         let mut progress = job.progress();
-        progress.batch = Some(batch.counts(job.status));
+        progress.batch = Some(Box::new(batch.counts(job.status)));
         self.batch = Some(batch);
         self.isolated = map;
         self.runs.0 = Some(job);
@@ -155,10 +162,12 @@ impl Jobs {
 impl Batch {
     pub(super) fn activity(&self, job: &Job) -> BatchActivity {
         let failed = self.setup_failure.is_some();
+        let counts = self.counts(job.status);
         BatchActivity {
-            id: job.id.clone(),
+            id: self.id.clone(),
             runs: self.labels.clone(),
-            index: self.finished.len() + usize::from(failed),
+            index: counts.run_index,
+            completed: counts.completed_runs,
             status: if failed { Status::Failed } else { job.status },
             ticks: if failed {
                 0
@@ -170,9 +179,8 @@ impl Batch {
         }
     }
     pub(super) fn update_progress(&self, progress: &mut Progress) {
-        let mut counts = self.counts(progress.status);
+        let counts = self.counts(progress.status);
         if let Some((ticks, message)) = self.setup_failure {
-            counts.run_index += 1;
             progress.status = Status::Failed;
             progress.requested_ticks = ticks;
             progress.actual_ticks = 0;
@@ -181,18 +189,15 @@ impl Batch {
             progress.error_code = Some("setup_failed");
             progress.error = Some(message.into());
         }
-        progress.batch = Some(counts);
+        progress.batch = Some(Box::new(counts));
     }
 
-    fn counts(&self, status: Status) -> Box<Counts> {
-        Box::new(Counts {
-            total_runs: self.finished.len()
-                + 1
-                + self.pending.len()
-                + usize::from(self.setup_failure.is_some()),
+    fn counts(&self, status: Status) -> Counts {
+        Counts {
+            total_runs: self.labels.len(),
             completed_runs: self.finished.len() + usize::from(status == Status::Completed),
-            run_index: self.finished.len(),
-        })
+            run_index: self.finished.len() + usize::from(self.setup_failure.is_some()),
+        }
     }
 
     pub(super) fn next(&mut self, current: &mut Job) -> Option<MapDocument> {
@@ -238,7 +243,7 @@ impl Batch {
         if let Outcome::Record(record) = &mut response {
             let mut counts = self.counts(current.status);
             counts.run_index = index;
-            record.progress.batch = Some(counts);
+            record.progress.batch = Some(Box::new(counts));
             if job.status == Status::Completed {
                 record.speed_delta_percentage_points = Some(
                     job.final_speed() - self.finished.first().unwrap_or(current).final_speed(),

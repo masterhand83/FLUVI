@@ -21,6 +21,14 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub fn route<S>(
+        &self,
+        command: ca_app::desktop_mcp::ExperimentRequest,
+        session: &ca_app::map_session::MapSession<S>,
+        rain_active: bool,
+    ) -> Option<ca_app::desktop_mcp::ExperimentRequest> {
+        self.timeline.batches.route(command, session, rain_active)
+    }
     pub fn start(&mut self) {
         self.listener = Some(Listener::start(PORT));
     }
@@ -50,8 +58,6 @@ impl Panel {
         let Some(listener) = &self.listener else {
             return;
         };
-        let status = listener.status();
-        let url = listener.url();
         if self
             .refreshed
             .is_none_or(|last| last.elapsed() >= Duration::from_millis(250))
@@ -66,6 +72,8 @@ impl Panel {
         if !self.open {
             return;
         }
+        let status = listener.status();
+        let url = listener.url();
         let mut retry = false;
         egui::Window::new(shell.tr("mcp.title", &[]))
             .id(egui::Id::new("mcp-connections"))

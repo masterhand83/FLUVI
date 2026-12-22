@@ -142,10 +142,13 @@ impl CallbackTrait for BackgroundCallback {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
-        let display = &resources
+        let resources = resources
             .get::<Resources>()
-            .expect("traffic resources installed")
-            .display;
+            .expect("traffic resources installed");
+        let display = resources
+            .watch
+            .as_ref()
+            .map_or(&resources.display, |w| &w.display);
         match self {
             Self::Zones => display.paint_zones(pass),
             Self::Building(index) => display.paint_building(pass, *index),
@@ -1030,15 +1033,13 @@ impl Resources {
 
 pub struct WatchView {
     pub frame: Option<ca_app::desktop_mcp::WatchFrame>,
-    pub size: [f32; 2],
-    pub pan: [f32; 2],
-    pub zoom: Option<([f32; 2], f32)>,
+    pub camera: WorldView,
+    pub pixels: [u32; 2],
 }
 
 struct WatchDisplay {
     scene: std::sync::Arc<TrafficScene>,
     display: TrafficDisplay,
-    camera: ca_core::camera::Camera,
 }
 
 impl Resources {
@@ -1053,15 +1054,9 @@ impl Resources {
                 .as_ref()
                 .is_none_or(|w| !std::sync::Arc::ptr_eq(&w.scene, &frame.scene))
             {
-                let scene = frame.scene;
+                let scene = frame.scene.clone();
                 let display = TrafficDisplay::new(device, &scene, self.format);
-                let camera =
-                    ca_core::camera::Camera::fit(scene.extent().map(|n| n as f32), view.size);
-                self.watch = Some(WatchDisplay {
-                    scene,
-                    display,
-                    camera,
-                });
+                self.watch = Some(WatchDisplay { scene, display });
             }
             self.watch
                 .as_ref()
@@ -1070,14 +1065,7 @@ impl Resources {
                 .upload_cells(queue, &frame.cells);
         }
         if let Some(w) = &mut self.watch {
-            w.camera.resize(view.size);
-            if view.pan != [0., 0.] {
-                w.camera.pan(view.pan);
-            }
-            if let Some((point, factor)) = view.zoom {
-                w.camera.zoom_at(point, factor);
-            }
-            let camera = w.camera.view();
+            let camera = view.camera;
             w.display.set_view(queue, camera);
             let _ = w.display.update_roads(
                 device,
@@ -1085,7 +1073,7 @@ impl Resources {
                 &w.scene,
                 self.road_appearance,
                 camera,
-                self.road_pixels,
+                view.pixels,
             );
         }
     }
@@ -1117,7 +1105,6 @@ impl CallbackTrait for PaintCallback {
             .get::<Resources>()
             .expect("traffic resources were installed at startup");
         if let Some(w) = &resources.watch {
-            w.display.paint_background(pass);
             w.display
                 .paint_styled(pass, None, resources.request.vehicle_style);
             return;

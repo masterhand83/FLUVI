@@ -374,7 +374,7 @@ pub struct Listener {
 
 pub struct ToolActivity {
     pub tool: String,
-    pub failed: bool,
+    pub outcome: Receiver<RunStatus>,
 }
 
 impl Listener {

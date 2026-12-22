@@ -24,11 +24,17 @@ pub struct MapSession<S> {
 
 impl<S> MapSession<S> {
     /// Freeze the source revision for an isolated desktop batch without UI hooks.
-    pub(crate) fn batch_snapshot(&self) -> MapSession<()> {
+    pub(crate) fn batch_snapshot(&self, rain_active: bool) -> MapSession<()> {
+        let mut document = self.document.clone();
+        let probability = document.model().rain().1;
+        document
+            .model_mut()
+            .set_rain(rain_active, probability)
+            .expect("validated rain");
         MapSession {
             id: self.id,
             revision: self.snapshot_revision(),
-            ..MapSession::new(self.document.clone())
+            ..MapSession::new(document)
         }
     }
 

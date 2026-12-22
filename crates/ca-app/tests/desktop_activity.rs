@@ -31,7 +31,7 @@ fn desktop_batch_retains_completed_and_partial_runs() {
             |r| {
                 assert!(
                     batches
-                        .route(r.experiment(&session, false).unwrap(), &session)
+                        .route(r.experiment(&session, false).unwrap(), &session, true)
                         .is_none()
                 );
             },
@@ -50,7 +50,8 @@ fn desktop_batch_retains_completed_and_partial_runs() {
     let wait = std::time::Duration::from_secs(5);
     let frame = batches.frames.recv_timeout(wait).unwrap();
     assert_eq!(frame.index, 1);
-    assert_eq!(frame.id, id);
+    assert_eq!(&*frame.id, id);
+    assert!(frame.scene.document().model().rain().0);
     assert!(batches.cancel(id));
     let state = call("experiment_status", json!({"jobId":id}));
     assert_eq!(state["status"], "cancelled");
@@ -79,7 +80,7 @@ fn desktop_batch_retains_completed_and_partial_runs() {
     assert_eq!(cancelled["status"], "cancelled");
     let until = std::time::Instant::now() + wait;
     while let Ok(activity) = batches.activity.recv_deadline(until) {
-        if activity.id == second["jobId"]
+        if &*activity.id == second["jobId"]
             && activity.status == ca_app::desktop_mcp::RunStatus::Cancelled
         {
             assert_eq!(activity.ticks, cancelled["actualTicks"]);

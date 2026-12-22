@@ -3,6 +3,7 @@ use super::*;
 use crate::desktop_mcp::Command;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::time::{Duration, Instant};
+pub(super) const BATCH_PREFIX: &str = "batch-";
 
 pub struct RunLabel {
     pub name: String,
@@ -10,8 +11,9 @@ pub struct RunLabel {
 }
 
 pub struct BatchActivity {
-    pub id: String,
-    pub runs: Arc<[RunLabel]>,
+    pub id: Arc<str>,
+    pub runs: Arc<Vec<RunLabel>>,
+    pub completed: usize,
     pub index: usize,
     pub status: Status,
     pub ticks: u64,
@@ -48,16 +50,23 @@ impl ExperimentRuns {
 }
 
 pub struct WatchFrame {
-    pub id: String,
+    pub id: Arc<str>,
     pub index: usize,
     pub scene: Arc<ca_gpu::TrafficScene>,
     pub cells: Vec<u32>,
     pub sky: [u8; 3],
+    spare: Sender<Vec<u32>>,
+}
+
+impl Drop for WatchFrame {
+    fn drop(&mut self) {
+        let _ = self.spare.try_send(std::mem::take(&mut self.cells));
+    }
 }
 
 enum Message {
     Request(Box<ExperimentRequest>, Option<Box<MapSession<()>>>),
-    Watch(Option<(String, usize)>),
+    Watch(Option<(Arc<str>, usize)>),
     Cancel(String),
 }
 
@@ -91,16 +100,19 @@ impl DesktopBatches {
         &self,
         request: ExperimentRequest,
         session: &MapSession<S>,
+        rain_active: bool,
     ) -> Option<ExperimentRequest> {
         let Command::Experiment(op) = &request.0.command else {
             unreachable!()
         };
         let source = match op {
-            Operation::Batch(_) => Some(Box::new(session.batch_snapshot())),
-            Operation::Cancel(id) | Operation::Status(id) if id.job_id.starts_with("batch-") => {
+            Operation::Batch(_) => Some(Box::new(session.batch_snapshot(rain_active))),
+            Operation::Cancel(id) | Operation::Status(id)
+                if id.job_id.starts_with(BATCH_PREFIX) =>
+            {
                 None
             }
-            Operation::Result(page) if page.job_id.starts_with("batch-") => None,
+            Operation::Result(page) if page.job_id.starts_with(BATCH_PREFIX) => None,
             _ => return Some(request),
         };
         if let Err(e) = self
@@ -113,7 +125,7 @@ impl DesktopBatches {
         None
     }
 
-    pub fn watch(&self, selection: Option<(String, usize)>) -> bool {
+    pub fn watch(&self, selection: Option<(Arc<str>, usize)>) -> bool {
         self.commands.try_send(Message::Watch(selection)).is_ok()
     }
 
@@ -129,7 +141,9 @@ fn run(
     frames: Sender<WatchFrame>,
 ) {
     let mut jobs = Jobs::default();
-    let mut source = MapSession::new(MapDocument::empty());
+    // Queries use the batch's isolated map. The fallback is only needed before a start.
+    let source = MapSession::new(MapDocument::empty());
+    let (spare, reuse) = bounded::<Vec<u32>>(3);
     let mut watch = None;
     let mut geometry = None;
     let mut next = Instant::now();
@@ -159,20 +173,10 @@ fn run(
                     unreachable!()
                 };
                 publish = matches!(op, Operation::Batch(_) | Operation::Cancel(_));
-                let mut outcome = jobs.handle(op, snapshot.as_deref().unwrap_or(&source));
-                if let Some(snapshot) = snapshot
-                    && let Outcome::Progress(progress) = &mut outcome
-                {
-                    source = *snapshot;
+                let outcome = jobs.handle(op, snapshot.as_deref().unwrap_or(&source));
+                if snapshot.is_some() && matches!(outcome, Outcome::Progress(_)) {
                     watch = None;
                     geometry = None;
-                    progress.job_id.insert_str(0, "batch-");
-                    jobs.runs
-                        .0
-                        .as_mut()
-                        .unwrap()
-                        .id
-                        .clone_from(&progress.job_id);
                 }
                 let _ = request.reply.send(outcome);
             }
@@ -186,6 +190,9 @@ fn run(
                 publish = true;
             }
             None => {}
+        }
+        if jobs.runs.running() && !jobs.advance() {
+            publish = true;
         }
         if (publish || Instant::now() >= next)
             && let (Some(batch), Some(job)) = (&jobs.batch, &jobs.runs.0)
@@ -206,7 +213,9 @@ fn run(
             {
                 let scene = geometry
                     .get_or_insert_with(|| Arc::new(ca_gpu::TrafficScene::from_document(map)));
-                let mut cells = Vec::with_capacity(scene.cells().len());
+                let mut cells = reuse.try_recv().unwrap_or_default();
+                cells.clear();
+                cells.reserve(scene.cells().len());
                 cells.extend(ca_gpu::TrafficScene::packed_cells(map));
                 let _ = frames.try_send(WatchFrame {
                     id: state.id.clone(),
@@ -214,23 +223,12 @@ fn run(
                     scene: scene.clone(),
                     cells,
                     sky: map.map_background().rgb(map.time().clock),
+                    spare: spare.clone(),
                 });
             }
             let _ = stale.try_recv();
             let _ = updates.try_send(state);
             next = Instant::now() + Duration::from_millis(50);
-        }
-        if jobs.runs.running() && !jobs.advance() {
-            geometry = None;
-            watch = None;
-            // Publish terminal state even if the client disconnected before the last tick.
-            let state = jobs
-                .batch
-                .as_ref()
-                .unwrap()
-                .activity(jobs.runs.0.as_ref().unwrap());
-            let _ = stale.try_recv();
-            let _ = updates.try_send(state);
         }
     }
 }

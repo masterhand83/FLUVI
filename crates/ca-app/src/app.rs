@@ -953,7 +953,7 @@ impl App {
         if request.is_experiment() {
             if let Some(command) =
                 request.experiment(session, busy || self.scenario_exchange.scenario_pending)
-                && let Some(command) = self.mcp.timeline.batches.route(command, session)
+                && let Some(command) = self.mcp.route(command, session, self.scenarios.rain_active)
             {
                 self.commands.experiment(command);
             }
@@ -1094,6 +1094,26 @@ impl App {
                     .model()
                     .connection_arrows(&geometry.streets, &geometry.axes),
             );
+        }
+    }
+
+    fn workspace_paint(
+        &self,
+        view: ca_core::camera::WorldView,
+        excluded_street: Option<usize>,
+    ) -> Paint {
+        Paint {
+            vehicle_style: if self.vehicle_heat {
+                ca_gpu::VehicleStyle::Heat
+            } else {
+                ca_gpu::VehicleStyle::Classes
+            },
+            playing: self.playing,
+            rate: self.rate,
+            step_ticket: self.step_ticket,
+            view,
+            generation_override: self.transport.generation_override(),
+            excluded_street,
         }
     }
 
@@ -1570,8 +1590,12 @@ impl eframe::App for App {
             return;
         }
         let previous_override = self.transport.generation_override();
-        self.control_panel(ctx);
-        self.controls(ctx);
+        self.mcp
+            .show(ctx, &self.shell, &self.commands, self.progress.activity);
+        if !self.mcp.timeline.watching() {
+            self.control_panel(ctx);
+            self.controls(ctx);
+        }
         if previous_override != self.transport.generation_override() {
             self.session
                 .as_mut()
@@ -1596,31 +1620,16 @@ impl eframe::App for App {
             self.select_metric_streets(included);
         }
         self.time.clock = self.progress.clock;
-        self.mcp
-            .show(ctx, &self.shell, &self.commands, self.progress.activity);
         let map_panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         map_panel.show(ctx, |ui| {
             let rect = ui.available_rect_before_wrap();
             if self.mcp.timeline.watching() && rect.is_positive() {
                 let map = self.map.as_mut().expect("map");
-                map.prepare_view([rect.width(), rect.height()]);
+                if map.camera().is_none() {
+                    map.prepare_view(rect.size().into());
+                }
                 let view = map.camera().expect("camera").view();
-                self.commands.send(
-                    Paint {
-                        vehicle_style: if self.vehicle_heat {
-                            ca_gpu::VehicleStyle::Heat
-                        } else {
-                            ca_gpu::VehicleStyle::Classes
-                        },
-                        playing: self.playing,
-                        rate: self.rate,
-                        step_ticket: self.step_ticket,
-                        view,
-                        generation_override: self.transport.generation_override(),
-                        excluded_street: None,
-                    },
-                    None,
-                );
+                self.commands.send(self.workspace_paint(view, None), None);
                 self.mcp
                     .timeline
                     .paint(ui, &self.commands, self.callback.clone(), &self.shell);
@@ -1863,19 +1872,10 @@ impl eframe::App for App {
             }
             self.street_forms(ctx);
             self.connection_form(ctx, map.rect);
-            let request = Paint {
-                vehicle_style: if self.vehicle_heat {
-                    ca_gpu::VehicleStyle::Heat
-                } else {
-                    ca_gpu::VehicleStyle::Classes
-                },
-                playing: self.playing,
-                rate: self.rate,
-                step_ticket: self.step_ticket,
-                view: map.view,
-                generation_override: self.transport.generation_override(),
-                excluded_street: map.geometry_preview.as_ref().map(|preview| preview.street),
-            };
+            let request = self.workspace_paint(
+                map.view,
+                map.geometry_preview.as_ref().map(|preview| preview.street),
+            );
             self.commands.roads(
                 self.shell.road_appearance,
                 [map.rect.width(), map.rect.height()]

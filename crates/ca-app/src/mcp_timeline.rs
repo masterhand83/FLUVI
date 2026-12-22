@@ -14,13 +14,101 @@ pub struct Timeline {
     pub open: bool,
     batch: Option<BatchActivity>,
     visible: Option<VisibleActivity>,
-    recent: std::collections::VecDeque<ToolActivity>,
+    pending: Vec<ToolActivity>,
+    recent: std::collections::VecDeque<(String, RunStatus)>,
+    hidden: bool,
     selected: usize,
     watch: Option<usize>,
     frame: Option<WatchFrame>,
-    sky: Option<egui::Color32>,
+    map: Option<Box<WatchMap>>,
     confirm: bool,
     busy: bool,
+}
+
+struct WatchMap {
+    scene: std::sync::Arc<ca_gpu::TrafficScene>,
+    map: ca_app::map::MapInteraction,
+    minimap: ca_app::minimap::Minimap,
+    buildings: ca_app::buildings::BuildingEditor,
+    weather: ca_app::scenarios::ScenarioControls,
+    background: ca_app::background::Background,
+    zones: egui::PaintCallback,
+    shapes: Vec<egui::PaintCallback>,
+    sky: egui::Color32,
+}
+
+impl WatchMap {
+    fn new(frame: &WatchFrame) -> Self {
+        use crate::render::BackgroundCallback;
+        let scene = &frame.scene;
+        let document = scene.document();
+        let mut map = ca_app::map::MapInteraction::new(
+            scene.extent().map(|n| n as f32),
+            &scene.geometry(),
+            scene.street_names(),
+        );
+        map.configure(document, scene.shift());
+        let mut minimap = ca_app::minimap::Minimap::default();
+        minimap.sync(document, 0, scene.shift());
+        let mut weather = ca_app::scenarios::ScenarioControls::default();
+        (weather.rain_active, weather.rain_probability) = document.model().rain();
+        let callback = |kind| egui_wgpu::Callback::new_paint_callback(egui::Rect::NOTHING, kind);
+        Self {
+            scene: scene.clone(),
+            map,
+            minimap,
+            weather,
+            buildings: Default::default(),
+            background: ca_app::background::Background::new(document.zones(), scene.shift()),
+            zones: callback(BackgroundCallback::Zones),
+            shapes: (0..document.buildings().len())
+                .map(|i| callback(BackgroundCallback::Building(i)))
+                .collect(),
+            sky: egui::Color32::BLACK,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        callback: egui::PaintCallback,
+        shell: &Shell,
+    ) -> ca_core::camera::WorldView {
+        let rect = ui.available_rect_before_wrap();
+        self.map.prepare_view(rect.size().into());
+        let size = egui::vec2(
+            200_f32.min(rect.width() * 0.35),
+            130_f32.min(rect.height() * 0.3),
+        );
+        self.minimap.show(
+            ui,
+            egui::Rect::from_min_size(rect.right_bottom() - size - egui::vec2(8., 8.), size),
+            &mut self.map,
+        );
+        let view = self.map.show(ui, false).view;
+        let draw = |mut callback: egui::PaintCallback| {
+            callback.rect = rect;
+            ui.painter().add(callback);
+        };
+        ui.painter().rect_filled(rect, 0., self.sky);
+        draw(self.zones.clone());
+        self.background.paint(ui.painter(), view, rect);
+        self.buildings.paint(
+            ui,
+            self.scene.document(),
+            rect,
+            view,
+            self.scene.shift(),
+            |i| draw(self.shapes[i].clone()),
+        );
+        draw(callback);
+        if !shell.preferences().reduce_motion
+            && let Some(camera) = self.map.camera()
+        {
+            self.weather.paint_rain(ui.painter(), rect, camera);
+        }
+        view
+    }
 }
 
 fn status(shell: &Shell, state: RunStatus) -> String {
@@ -71,21 +159,55 @@ fn progress(ui: &mut egui::Ui, shell: &Shell, ticks: u64, total: u64) {
 impl Timeline {
     pub fn update(&mut self, listener: &Listener, visible: Option<VisibleActivity>) {
         for tool in listener.recent() {
-            if self.recent.is_empty() || tool.failed {
-                self.open = true;
-            }
-            self.recent.push_front(tool);
-            self.recent.truncate(4);
+            self.open |= !self.hidden;
+            self.pending.push(tool);
         }
+        self.pending.retain(|tool| {
+            let state = match tool.outcome.try_recv() {
+                Ok(s) => s,
+                Err(crossbeam_channel::TryRecvError::Empty) => return true,
+                Err(_) => RunStatus::Failed,
+            };
+            if state == RunStatus::Failed
+                || !matches!(
+                    tool.tool.as_str(),
+                    "experiment_batch_start"
+                        | "experiment_start"
+                        | "experiment_continue"
+                        | "experiment_cancel"
+                )
+            {
+                self.recent.push_front((tool.tool.clone(), state));
+            }
+            false
+        });
         if visible.is_some_and(|v| self.visible.is_none_or(|old| old.id != v.id)) {
-            self.open = true;
+            if let Some(old) = self.visible
+                && old.status != RunStatus::Running
+            {
+                self.recent
+                    .push_front(("experiment_start".into(), old.status));
+            }
+            self.open |= !self.hidden;
         }
         self.visible = visible;
         if let Ok(batch) = self.batches.activity.try_recv() {
             let new = self.batch.as_ref().is_none_or(|old| old.id != batch.id);
             if new {
                 self.selected = batch.index;
-                self.open = true;
+                if let Some(old) = &self.batch
+                    && old.status != RunStatus::Running
+                {
+                    self.recent.push_front((
+                        format!(
+                            "experiment_batch_start · {}/{}",
+                            old.completed,
+                            old.runs.len()
+                        ),
+                        old.status,
+                    ));
+                }
+                self.open |= !self.hidden;
             }
             if new || batch.status != RunStatus::Running {
                 self.confirm = false;
@@ -99,6 +221,7 @@ impl Timeline {
             self.selected = self.selected.max(batch.index);
             self.batch = Some(batch);
         }
+        self.recent.truncate(4);
         if let Ok(frame) = self.batches.frames.try_recv()
             && self.watch == Some(frame.index)
             && self
@@ -107,14 +230,17 @@ impl Timeline {
                 .is_some_and(|b| b.id == frame.id && b.index == frame.index)
         {
             let [r, g, b] = frame.sky;
-            self.sky = Some(egui::Color32::from_rgb(r, g, b));
+            let map = self
+                .map
+                .get_or_insert_with(|| Box::new(WatchMap::new(&frame)));
+            map.sky = egui::Color32::from_rgb(r, g, b);
             self.frame = Some(frame);
         }
     }
 
     fn clear_watch(&mut self) {
         self.watch = None;
-        self.sky = None;
+        self.map = None;
         self.frame = None;
     }
 
@@ -126,7 +252,7 @@ impl Timeline {
     }
 
     pub fn watching(&self) -> bool {
-        self.sky.is_some()
+        self.map.is_some()
     }
 
     pub fn show(
@@ -172,20 +298,23 @@ impl Timeline {
                         self.busy = !commands.cancel_visible(v.id);
                     }
                 }
-                if !self.recent.is_empty() {
+                if !self.recent.is_empty() || !self.pending.is_empty() {
                     ui.separator();
                 }
-                for tool in &self.recent {
-                    let (color, state) = if tool.failed {
-                        (ui.visuals().error_fg_color, RunStatus::Failed)
-                    } else {
-                        (ui.visuals().weak_text_color(), RunStatus::Completed)
-                    };
+                for tool in self.pending.iter().take(3) {
                     event(
                         ui,
-                        color,
-                        format!("{} · {}", tool.tool, status(shell, state)),
+                        ui.visuals().hyperlink_color,
+                        format!("{} · {}", tool.tool, status(shell, RunStatus::Running)),
                     );
+                }
+                for (tool, state) in &self.recent {
+                    let color = if *state == RunStatus::Failed {
+                        ui.visuals().error_fg_color
+                    } else {
+                        ui.visuals().weak_text_color()
+                    };
+                    event(ui, color, format!("{} · {}", tool, status(shell, *state)));
                 }
                 if self.busy {
                     ui.colored_label(
@@ -195,12 +324,13 @@ impl Timeline {
                 }
             });
         self.open = open;
+        self.hidden = !open;
     }
 
     fn batch_ui(&mut self, ui: &mut egui::Ui, shell: &Shell, state: RunStatus) {
         let batch = self.batch.as_ref().unwrap();
         let i = batch.index;
-        let completed = i + usize::from(state == RunStatus::Completed);
+        let completed = batch.completed;
         ui.separator();
         ui.strong(format!(
             "{} · {completed} / {} {}",
@@ -339,24 +469,17 @@ impl Timeline {
         &mut self,
         ui: &mut egui::Ui,
         commands: &Commands,
-        mut callback: egui::PaintCallback,
+        callback: egui::PaintCallback,
         shell: &Shell,
     ) {
         let rect = ui.available_rect_before_wrap();
-        let response = ui.allocate_rect(rect, egui::Sense::drag());
-        let zoom = response.hover_pos().and_then(|pos| {
-            let delta = ui.input(|i| i.smooth_scroll_delta.y);
-            (delta != 0.).then(|| ((pos - rect.min).into(), (delta / 200.).exp()))
-        });
+        let camera = self.map.as_mut().unwrap().paint(ui, callback, shell);
         let _ = commands.watch.try_send(WatchView {
             frame: self.frame.take(),
-            size: rect.size().into(),
-            pan: response.drag_delta().into(),
-            zoom,
+            camera,
+            pixels: [rect.width(), rect.height()]
+                .map(|n| (n * ui.ctx().pixels_per_point()).round().max(1.) as u32),
         });
-        ui.painter().rect_filled(rect, 0., self.sky.unwrap());
-        callback.rect = rect;
-        ui.painter().add(callback);
         egui::Area::new("watch-return".into())
             .pivot(egui::Align2::CENTER_TOP)
             .fixed_pos(rect.center_top() + egui::vec2(0., 12.))
@@ -364,10 +487,15 @@ impl Timeline {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(format!(
-                            "{} · {}",
+                            "{} · {} · {} {}",
                             shell.tr("activity.watching", &[]),
-                            label(self.batch.as_ref().unwrap(), self.watch.unwrap(), shell)
+                            label(self.batch.as_ref().unwrap(), self.watch.unwrap(), shell),
+                            self.batch.as_ref().unwrap().ticks,
+                            shell.tr("activity.ticks", &[])
                         ));
+                        if ui.button(shell.tr("activity.title", &[])).clicked() {
+                            self.open = true;
+                        }
                         if ui.button(shell.tr("activity.return", &[])).clicked() {
                             self.unwatch();
                         }
