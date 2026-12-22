@@ -263,11 +263,15 @@ one isolated batch on a worker thread. A visible experiment and a batch
 have separate job IDs and result storage. A new accepted batch replaces
 the previous batch results. Closing FLUVI discards the results.
 
-Activity shows progress and recent tool outcomes. Select the current run
+Activity opens automatically on the first operation. Close the panel to
+keep it hidden. Use **MCP Connections → Activity** to open it again.
+It shows progress and recent tool outcomes. Select the current run
 and **Watch**, or select a later run and **Watch later**. Only the selected
-run sends traffic to the map view. Pan and zoom use a separate camera.
+run sends traffic to the map view, at most once per 50 ms during normal
+playback. Pan, zoom and the minimap use a separate camera.
 **Return to workspace** ends the read-only view. Workspace playback can
-continue during observation. A short run can finish between display updates.
+continue during observation. Return to the workspace to use its playback
+and edit controls. A short run can finish between display updates.
 
 **Cancel batch** stops the worker after confirmation. **Cancel experiment**
 stops a visible experiment. The client can also use `experiment_cancel`.
