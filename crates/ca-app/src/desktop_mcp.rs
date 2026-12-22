@@ -1,6 +1,7 @@
 //! Loopback MCP listener and the application boundary for both map owners.
 mod buildings;
 mod experiment;
+pub use experiment::{ExperimentRequest, VisibleExperiments};
 mod live;
 mod network;
 mod presentation;

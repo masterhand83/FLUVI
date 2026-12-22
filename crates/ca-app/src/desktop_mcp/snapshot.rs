@@ -80,7 +80,7 @@ pub(super) struct Viewport {
     pub resolution: &'static str,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(super) struct Vehicle {
     /// Zero-based physical indices in this map session and revision.
     street: usize,

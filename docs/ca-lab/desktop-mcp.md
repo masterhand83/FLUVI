@@ -52,9 +52,10 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `network_edit` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` (see below) |
 | `simulation_step` | Both | `mapSession`, optional `revision`, `ticks` (1–8 desktop, 1–100 headless) |
 | `simulation_control` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` |
-| `experiment_start` | Headless | `mapSession`, `revision`, `seed`, `ticks`, `initial`, `metricStreets` |
-| `experiment_status`, `experiment_cancel` | Headless | `jobId` |
-| `experiment_result` | Headless | `jobId`, optional `offset` |
+| `experiment_start` | Both | `mapSession`, `revision`, `seed`, `ticks`, `initial`, `metricStreets` |
+| `experiment_continue` | Desktop | `mapSession`, `revision`, `ticks`, `metricStreets` |
+| `experiment_status`, `experiment_cancel` | Both | `jobId` |
+| `experiment_result` | Both | `jobId`, optional `offset` |
 | `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
 | `scenario_import` | Both | `mapSession`, optional `revision`, `scenarioJson` |
 | `scenario_list` | Both | `{}` |
@@ -190,7 +191,7 @@ conflict, the copy uses `experiment-<index>` IDs for scenario matching.
 FLUVI reserves memory for all requested samples before the first tick.
 If this fails, the record shows `failed` and zero ticks. FLUVI initializes the
 random streams from `seed` and fills empty cells with `fillProbability`
-(0–1). Use 0 for an empty start. Later edits and playback stay separate.
+(0–1). Use 0 for an empty start. In headless mode, later edits and playback stay separate.
 
 Keep the returned `jobId`. Call `experiment_status` with `{"jobId":"<id>"}`.
 Check `actualTicks`, `requestedTicks`, `simulatedSeconds` and `status`.
@@ -214,6 +215,36 @@ Retrieve all pages before starting another job. The next accepted start
 replaces the previous record. Closing standard input stops the process
 between operations and discards the job and results. The simulation checks
 for shutdown between ticks and never waits for a client to read progress.
+
+## Visible experiments
+
+Grant map access and execution. Read `map_snapshot` after the window opens.
+Use the session and revision from that snapshot. If the view or configuration
+changes before the request, read another snapshot and check the changes.
+
+On the desktop, `experiment_start` replaces live traffic and clears chart
+history. To keep the vehicles, parking occupancy, clock, random streams and
+chart history, call `experiment_continue` instead:
+
+```json
+{"mapSession":"<session>","revision":4,"ticks":60,"metricStreets":[0]}
+```
+
+Both operations use the normal view and playback rate. You can edit the map
+while it runs. Pause and resume remain available. Completion and cancellation
+stop playback. Replacing the workspace cancels the run and retains its partial
+record. Read the record before starting the next experiment.
+
+Use `experiment_status` to check `actualTicks` and `modified`. Result samples
+count from the start of this job. The live chart keeps its own road selection.
+The result includes `startTick`, `startClock`, `initialVehicles`, and the
+original settings. Continuation uses live state and has no restart seed.
+The record is not a checkpoint.
+
+Each `interventions` entry gives the number of completed job ticks before the
+change, its `origin` (`human` or `agent`), `kind` and `details`. Read entries
+in order. Ordinary ticks and camera movements do not set `modified`. For
+controlled comparisons use completed fresh runs with `modified: false`.
 
 ## Scenarios
 

@@ -293,6 +293,15 @@ impl TrafficScene {
         self.edited = false;
     }
 
+    /// Install a seeded simulation of this same map. Keep the original street
+    /// IDs, camera shift, display buffers and chart selection.
+    pub fn restart_traffic(&mut self, mut seeded: ca_core::map_json::MapDocument) {
+        self.document.set_time(seeded.time().clone());
+        std::mem::swap(self.document.model_mut(), seeded.model_mut());
+        self.metrics.reset();
+        self.pack();
+    }
+
     pub fn tick(&mut self) {
         self.document.tick();
         self.metrics

@@ -98,7 +98,11 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
   and `desktop_mcp/snapshot.rs`.
   For [seeded experiments](desktop-mcp.md#seeded-experiments) see
   `desktop_mcp.rs` (`run_headless`), `desktop_mcp/experiment.rs` and Core
-  `map_json.rs` (`MapDocument::parse_seeded`), `metrics.rs`.
+   `map_json.rs` (`MapDocument::parse_seeded`), `metrics.rs`.
+   For [visible experiments](desktop-mcp.md#visible-experiments) see
+   `App::live_request`, `Resources::prepare`, `Edit::intervention`,
+   `desktop_mcp/experiment.rs` (`VisibleExperiments`) and GPU
+   `TrafficScene::restart_traffic`.
   For [scenario exchange and persistence](desktop-mcp.md#scenarios)
   see `desktop_mcp/scenarios.rs`, `desktop_mcp/protocol.rs`,
   `App::scenario_library` and `ScenarioLibrary::change`.

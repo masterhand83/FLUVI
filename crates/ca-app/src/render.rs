@@ -12,6 +12,7 @@ use ca_app::desktop_mcp::{Action, Live, Observation, Simulation};
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
+    pub experiment: bool,
     pub clock: ca_core::virtual_time::Clock,
     pub frames: u64,
     pub generation: u64,
@@ -67,6 +68,42 @@ pub enum Edit {
     Street(ca_core::streets::StreetEdit),
 }
 
+impl Edit {
+    fn intervention(&self) -> Option<(&'static str, serde_json::Value)> {
+        use ca_core::streets::StreetEdit;
+        use serde_json::json;
+        Some(match self {
+            Self::Background(_)
+            | Self::Reference(_)
+            | Self::CaptureScenario(..)
+            | Self::MetricStreets(_)
+            | Self::Street(StreetEdit::BeginSession(_) | StreetEdit::SaveSession) => return None,
+            Self::Rain(active, p) => ("rain", json!({"active":active,"probability":p})),
+            Self::Accidents(settings) => (
+                "accidents",
+                json!({"enabled":settings.enabled(),"probability":settings.probability(),"durationSeconds":settings.duration_seconds()}),
+            ),
+            Self::Toggle(cell) => (
+                "toggleVehicle",
+                json!({"street":cell.street,"lane":cell.lane,"cell":cell.index}),
+            ),
+            Self::Vehicles(VehicleAction::Clear) => ("clearVehicles", json!(null)),
+            Self::Vehicles(VehicleAction::Fill(p)) => ("randomFill", json!({"probability":p})),
+            Self::ScenarioTime(clock) => ("resetTime", json!(clock.parts())),
+            Self::Profiles(time) => ("profiles", time.to_json()),
+            Self::LoadScenario(scenario) => ("loadScenario", scenario.to_json().into()),
+            Self::Scenario(_) => ("disruption", format!("{self:?}").into()),
+            Self::Parking(..) => ("parking", format!("{self:?}").into()),
+            Self::Building(_) => ("building", format!("{self:?}").into()),
+            Self::Street(_) => ("street", format!("{self:?}").into()),
+            Self::Vertex(_) => ("vertex", format!("{self:?}").into()),
+            Self::Connection(_) | Self::ReplaceConnection(..) | Self::DeleteConnection(_) => {
+                ("connection", format!("{self:?}").into())
+            }
+        })
+    }
+}
+
 pub struct PaintCallback;
 pub enum BackgroundCallback {
     Zones,
@@ -109,6 +146,9 @@ struct RoadControls {
 
 enum QueuedEdit {
     Local(Edit),
+    Agent(Edit),
+    Override(Option<f64>),
+    Experiment(Box<ca_app::desktop_mcp::ExperimentRequest>),
     Remote(Live),
 }
 
@@ -132,7 +172,7 @@ pub struct Commands {
     stale_state: Receiver<Paint>,
     edits: Sender<QueuedEdit>,
     stale_edits: Receiver<QueuedEdit>,
-    replacement: Sender<TrafficScene>,
+    replacement: Sender<(TrafficScene, &'static str)>,
 }
 
 pub struct Requests {
@@ -150,7 +190,7 @@ pub struct Requests {
     buildings: Receiver<Vec<ca_core::map_json::BackgroundZone>>,
     state: Receiver<Paint>,
     edits: Receiver<QueuedEdit>,
-    replacement: Receiver<TrafficScene>,
+    replacement: Receiver<(TrafficScene, &'static str)>,
 }
 
 pub fn command_channel() -> (Commands, Requests) {
@@ -310,8 +350,13 @@ impl Commands {
             let _ = self.buildings.try_send(zones);
         }
     }
+    #[cfg(test)]
     pub fn replace(&self, scene: TrafficScene) -> bool {
-        if self.replacement.try_send(scene).is_err() {
+        self.replace_from(scene, "human")
+    }
+
+    pub fn replace_from(&self, scene: TrafficScene, origin: &'static str) -> bool {
+        if self.replacement.try_send((scene, origin)).is_err() {
             return false;
         }
         // The UI is the sole producer. Only edits queued before this call are stale.
@@ -352,9 +397,19 @@ impl Commands {
         self.edits.try_send(QueuedEdit::Remote(live)).is_ok()
     }
 
+    pub fn experiment(&self, request: ca_app::desktop_mcp::ExperimentRequest) {
+        let _ = self
+            .edits
+            .try_send(QueuedEdit::Experiment(Box::new(request)));
+    }
+
+    pub fn agent_edit(&self, edit: Edit) -> bool {
+        self.edits.try_send(QueuedEdit::Agent(edit)).is_ok()
+    }
+
     pub fn network_edit(&self, edit: &ca_app::desktop_mcp::NetworkEdit) -> bool {
         use ca_app::desktop_mcp::NetworkEdit;
-        self.edit(match edit {
+        self.agent_edit(match edit {
             NetworkEdit::Building(change) => Edit::Building(change.clone()),
             NetworkEdit::Street(change) => Edit::Street(change.clone()),
             NetworkEdit::Add(link) => Edit::Connection(link.clone()),
@@ -362,12 +417,15 @@ impl Commands {
             NetworkEdit::Delete(i) => Edit::DeleteConnection(*i),
             NetworkEdit::Profiles(time) => Edit::Profiles(time.clone()),
             // Generation overrides are published with transport state.
-            NetworkEdit::Override(_) => return false,
+            NetworkEdit::Override(value) => {
+                return self.edits.try_send(QueuedEdit::Override(*value)).is_ok();
+            }
         })
     }
 }
 
 pub struct Resources {
+    experiments: ca_app::desktop_mcp::VisibleExperiments,
     edit_revision: u64,
     road_preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
     road_error: Option<&'static str>,
@@ -399,6 +457,7 @@ impl Resources {
         let span = scene.extent().map(|v| v as f32);
         Self {
             edit_revision: 0,
+            experiments: Default::default(),
             road_preview: None,
             road_error: None,
             road_appearance: Default::default(),
@@ -433,6 +492,7 @@ impl Resources {
     }
 
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let previous = self.request;
         if let Ok(request) = self.requests.state.try_recv() {
             if self.request.generation_override != request.generation_override {
                 self.edit_revision += 1;
@@ -445,7 +505,8 @@ impl Resources {
             self.road_pixels = roads.pixels;
             self.road_preview = roads.preview;
         }
-        if let Ok(scene) = self.requests.replacement.try_recv() {
+        if let Ok((scene, origin)) = self.requests.replacement.try_recv() {
+            self.experiments.replaced(self.scene.document(), origin);
             while self.requests.captures.try_recv().is_ok() {}
             while self.requests.metric_exports.try_recv().is_ok() {}
             self.display = TrafficDisplay::new(device, &scene, self.format);
@@ -463,6 +524,17 @@ impl Resources {
         self.scene
             .set_generation_override(request.generation_override)
             .expect("UI probability is in 0..=1");
+        let mut override_changed = previous.generation_override != request.generation_override;
+        if self.experiments.running() {
+            if previous.playing != request.playing {
+                self.experiments
+                    .intervene("human", "playing", request.playing.into());
+            }
+            if previous.rate != request.rate {
+                self.experiments
+                    .intervene("human", "speed", request.rate.into());
+            }
+        }
         let mut edited = false;
         let mut buildings_edited = false;
         let mut reset_time = false;
@@ -475,7 +547,41 @@ impl Resources {
         while live.is_none()
             && let Ok(item) = self.requests.edits.try_recv()
         {
+            let origin = if matches!(item, QueuedEdit::Local(_)) {
+                "human"
+            } else {
+                "agent"
+            };
             let edit = match item {
+                QueuedEdit::Experiment(command) => {
+                    let fresh = command.fresh();
+                    if let Some(playing) = self.experiments.handle(*command, &mut self.scene) {
+                        request.playing = playing;
+                        self.edit_revision += 1;
+                        if fresh {
+                            self.metric_delivery.reset();
+                            self.progress.generation = 0;
+                        }
+                        self.ticks.reset(request.step_ticket, playing);
+                        reset_time = true;
+                    }
+                    break;
+                }
+                QueuedEdit::Override(value) => {
+                    if override_changed
+                        && value == request.generation_override
+                        && self.experiments.running()
+                    {
+                        self.experiments.intervene(
+                            "agent",
+                            "generationOverride",
+                            serde_json::json!(value),
+                        );
+                        override_changed = false;
+                    }
+                    continue;
+                }
+                QueuedEdit::Agent(edit) => edit,
                 QueuedEdit::Local(edit) => edit,
                 QueuedEdit::Remote(command) => {
                     let action = command.action;
@@ -486,10 +592,16 @@ impl Resources {
                     }
                     match action {
                         Action::Playing(value) => {
+                            if request.playing != value {
+                                self.experiments.intervene("agent", "playing", value.into());
+                            }
                             request.playing = value;
                             break;
                         }
                         Action::Speed(rate) => {
+                            if request.rate != rate {
+                                self.experiments.intervene("agent", "speed", rate.into());
+                            }
                             request.rate = rate;
                             break;
                         }
@@ -506,6 +618,11 @@ impl Resources {
                 }
             };
             let mut accepted = !matches!(edit, Edit::CaptureScenario(..));
+            let intervention = self
+                .experiments
+                .running()
+                .then(|| edit.intervention())
+                .flatten();
             edited |= match edit {
                 Edit::MetricStreets(included) => {
                     self.scene.set_metric_streets(included);
@@ -627,13 +744,32 @@ impl Resources {
                     false
                 }
                 Edit::Street(edit) => {
-                    if self.scene.edit_streets(edit) {
+                    let deleted = match edit {
+                        ca_core::streets::StreetEdit::Delete(index) => Some(index),
+                        _ => None,
+                    };
+                    accepted = self.scene.edit_streets(edit);
+                    if accepted {
+                        self.experiments.reconcile(self.scene.document(), deleted);
                         self.display = TrafficDisplay::new(device, &self.scene, self.format);
                     }
                     true
                 }
             };
             self.edit_revision += u64::from(accepted && live.is_none());
+            if accepted
+                && result.is_ok()
+                && let Some((kind, details)) = intervention
+            {
+                self.experiments.intervene(origin, kind, details);
+            }
+        }
+        if override_changed && self.progress.experiment && self.experiments.running() {
+            self.experiments.intervene(
+                "human",
+                "generationOverride",
+                serde_json::json!(request.generation_override),
+            );
         }
         self.request = request;
         if let Ok(zones) = self.requests.buildings.try_recv() {
@@ -693,6 +829,14 @@ impl Resources {
                 // Count only after all CPU phases finish.
                 self.progress.generation += 1;
                 self.ticks.completed(1);
+                if self.experiments.running() {
+                    self.experiments.sample(self.scene.document());
+                    if !self.experiments.running() {
+                        request.playing = false;
+                        self.request.playing = false;
+                        break;
+                    }
+                }
             }
         }
         if steps > 0 || published || reset_time || scenario_edited || (edited && !request.playing) {
@@ -707,6 +851,7 @@ impl Resources {
             }
             command.finish(result);
         }
+        self.progress.experiment = self.experiments.running();
         self.progress.clock = self.scene.time().clock;
         self.progress.frames += 1;
         self.window_frames += 1;

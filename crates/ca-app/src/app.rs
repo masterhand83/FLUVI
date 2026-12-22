@@ -358,7 +358,7 @@ impl App {
                     self.session.as_ref().expect("session").document(),
                     self.map_shift,
                 );
-                self.edit_pause.begin(&mut self.playing);
+                self.pause_for_edit();
             }
             Err(error) => self.shell.notify(
                 ca_app::shell::Severity::Warning,
@@ -545,7 +545,20 @@ impl App {
         }
         while let Ok(event) = self.events.try_recv() {
             match event {
-                Event::Progress(progress) => self.progress = progress,
+                Event::Progress(progress) => {
+                    if progress.experiment != self.progress.experiment {
+                        if progress.experiment {
+                            self.edit_pause.resume(&mut self.playing);
+                        } else {
+                            self.playing = false;
+                        }
+                        self.session
+                            .as_mut()
+                            .expect("session")
+                            .presentation_changed();
+                    }
+                    self.progress = progress;
+                }
             }
         }
     }
@@ -647,6 +660,12 @@ impl App {
                 ca_app::shell::Severity::Warning,
                 self.shell.tr("shell.cellEditBusy", &[]),
             );
+        }
+    }
+
+    fn pause_for_edit(&mut self) {
+        if !self.progress.experiment {
+            self.edit_pause.begin(&mut self.playing);
         }
     }
 
@@ -930,6 +949,14 @@ impl App {
             || session.document().editing_street().is_some()
             || self.buildings.active()
             || self.connection_draft.active();
+        if request.is_experiment() {
+            if let Some(command) =
+                request.experiment(session, busy || self.scenario_exchange.scenario_pending)
+            {
+                self.commands.experiment(command);
+            }
+            return;
+        }
         if request.is_scenario() {
             use ca_app::desktop_mcp::ScenarioEdit;
             if let Some((edit, reply)) =
@@ -939,9 +966,9 @@ impl App {
                     ScenarioEdit::Capture(name, id) => Edit::CaptureScenario(name, id),
                     ScenarioEdit::Load(scenario) => Edit::LoadScenario(Box::new(scenario)),
                 };
-                if self.commands.edit(edit) {
-                    // This request comes after the normal local edit check.
-                    if self.commands.local_simulation_edit.replace(false) {
+                let loaded = matches!(edit, Edit::LoadScenario(_));
+                if self.commands.agent_edit(edit) {
+                    if loaded {
                         self.session
                             .as_mut()
                             .expect("session")
@@ -1016,6 +1043,9 @@ impl App {
                 return false;
             }
             if let NetworkEdit::Override(value) = edit {
+                if !self.commands.network_edit(edit) {
+                    return false;
+                }
                 self.transport.set_generation_override(*value);
                 return true;
             }
@@ -1041,7 +1071,7 @@ impl App {
                 self.session.as_ref().expect("session").document(),
                 self.map_shift,
             );
-            self.edit_pause.begin(&mut self.playing);
+            self.pause_for_edit();
         } else if changed {
             if streets {
                 self.refresh_after_street_edit(None);
@@ -1049,7 +1079,7 @@ impl App {
                 self.refresh_connection_arrows();
             }
         }
-        next?.apply(|map| self.replace_map(map))
+        next?.apply(|map| self.replace_map(map, "agent"))
     }
 
     fn refresh_connection_arrows(&mut self) {
@@ -1096,7 +1126,7 @@ impl App {
         }
     }
 
-    fn replace_map(&mut self, mut document: MapDocument) -> bool {
+    fn replace_map(&mut self, mut document: MapDocument, origin: &'static str) -> bool {
         if self.scenario_exchange.scenario_pending {
             return false;
         }
@@ -1113,7 +1143,7 @@ impl App {
         map.configure(&document, shift);
         let background = ca_app::background::Background::new(document.zones(), shift);
         let arrows = scene.connection_arrows();
-        if !self.commands.replace(scene) {
+        if !self.commands.replace_from(scene, origin) {
             self.shell.notify(
                 ca_app::shell::Severity::Warning,
                 self.shell.tr("shell.cellEditBusy", &[]),
@@ -1276,7 +1306,7 @@ impl App {
                     .connection_arrows(&geometry.streets, &geometry.axes),
             );
         }
-        self.edit_pause.begin(&mut self.playing);
+        self.pause_for_edit();
     }
 
     fn connection_form(&mut self, ctx: &egui::Context, rect: egui::Rect) {
@@ -1336,7 +1366,7 @@ impl App {
                 self.file_job = None;
                 match result {
                     FileResult::Opened(map) => {
-                        self.replace_map(map);
+                        self.replace_map(map, "human");
                     }
                     FileResult::Saved => self.shell.notify(
                         ca_app::shell::Severity::Success,
@@ -1354,7 +1384,7 @@ impl App {
                 Ok(accepted) => {
                     self.map_confirmation = None;
                     if accepted {
-                        self.replace_map(MapDocument::empty());
+                        self.replace_map(MapDocument::empty(), "human");
                     }
                 }
                 Err(TryRecvError::Disconnected) => self.map_confirmation = None,
@@ -1376,7 +1406,7 @@ impl App {
             &self.shell,
         );
         if inspector.editing {
-            self.edit_pause.begin(&mut self.playing);
+            self.pause_for_edit();
         }
         if let Some(map) = &mut self.map {
             map.set_curve_point(self.inspector.curve_point());
@@ -1508,7 +1538,7 @@ impl eframe::App for App {
         let mut parking_request = None;
         let mut live_request = None;
         let capture = self.mcp.next_request().and_then(|request| {
-            if request.is_live() || request.is_scenario() {
+            if request.is_live() || request.is_scenario() || request.is_experiment() {
                 live_request = Some(request);
                 None
             } else if request.is_parking() {
@@ -1729,7 +1759,7 @@ impl eframe::App for App {
                 self.map.as_mut().expect("map").select(None);
             }
             if self.buildings.dragging() {
-                self.edit_pause.begin(&mut self.playing);
+                self.pause_for_edit();
             }
             if let Some(edit) = building_edit {
                 self.edit_buildings(edit);
@@ -1747,7 +1777,7 @@ impl eframe::App for App {
                 self.edit_buildings(edit);
             }
             if map.structural_edit {
-                self.edit_pause.begin(&mut self.playing);
+                self.pause_for_edit();
             }
             if map.bulk_started {
                 self.connection_draft.cancel();
@@ -1985,9 +2015,8 @@ impl eframe::App for App {
                 .presentation_changed();
         }
         let session = self.session.as_ref().expect("session");
-        let enqueue = |(building, config): &ca_app::parking_form::ParkingRequest| {
-            self.commands
-                .edit(Edit::Parking(*building, config.clone().map(Box::new)))
+        let parking = |(building, config): &ca_app::parking_form::ParkingRequest| {
+            Edit::Parking(*building, config.clone().map(Box::new))
         };
         let local = self
             .buildings
@@ -1997,11 +2026,11 @@ impl eframe::App for App {
                 local.is_none()
                     && !self.buildings.active()
                     && self.buildings.selected().is_none()
-                    && enqueue(change)
+                    && self.commands.agent_edit(parking(change))
             })
         });
         self.parking_pending = if let Some(change) = local {
-            if enqueue(&change) {
+            if self.commands.edit(parking(&change)) {
                 Some(PendingParking {
                     change,
                     reply: None,
@@ -2022,7 +2051,7 @@ impl eframe::App for App {
         if self.parking_pending.is_some() {
             // Drop any concurrent observation (busy) until the render owner
             // confirms the parking edit and the UI updates its revision.
-            self.edit_pause.begin(&mut self.playing);
+            self.pause_for_edit();
         } else if let Some(capture) = capture {
             let capacity =
                 self.progress.generation as usize + crate::timing::MAX_STEPS_PER_FRAME as usize;

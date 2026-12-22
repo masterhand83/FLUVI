@@ -50,6 +50,7 @@ fn connects_and_discovers_before_a_project_is_open() {
             "scenario_update",
             "scenario_delete",
             "experiment_start",
+            "experiment_continue",
             "experiment_status",
             "experiment_cancel",
             "experiment_result"
@@ -253,6 +254,158 @@ fn network(client: &mut Client) -> serde_json::Value {
 
 fn call_tool(client: &mut Client, name: &str, args: serde_json::Value) -> serde_json::Value {
     client.request("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
+}
+
+#[test]
+fn visible_experiment_starts_from_unsaved_traffic_settings() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Research");
+    let grant = grant_client(&listener, "Research");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    let mut workspace = MapSession::new(
+        MapDocument::parse(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap(),
+    );
+    workspace.set_generation_override(Some(0.));
+    let map = snapshot(&listener, &workspace, &mut client);
+    let mut scene = ca_gpu::TrafficScene::from_document(workspace.document());
+    scene.tick();
+    let mut runs = ca_app::desktop_mcp::VisibleExperiments::default();
+    let mut call = |name: &str, input, ticks: usize| {
+        for _ in 0..ticks {
+            scene.tick();
+            runs.sample(scene.document());
+        }
+        client.with_owner(
+            &listener,
+            |c| call_tool(c, name, input),
+            |r| {
+                runs.handle(r.experiment(&workspace, false).unwrap(), &mut scene);
+            },
+        )
+    };
+    let start = call(
+        "experiment_start",
+        json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "seed":0,"ticks":2,"metricStreets":[0],"initial":{"clock":[6,23,59,58],"fillProbability":0.0}}),
+        0,
+    );
+    let id = json!({"jobId":start["jobId"]});
+    assert_eq!(call("experiment_status", id.clone(), 1)["actualTicks"], 1);
+    let result = call("experiment_result", id, 1);
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["modified"], false);
+    assert_eq!(result["measurements"][1]["clock"], json!([0, 0, 0, 2]));
+    assert_eq!(result["vehicles"], json!([]));
+    assert_eq!(scene.metrics().history().len(), 2);
+}
+
+#[test]
+fn visible_continuation_uses_the_next_generation_draw() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Draw");
+    let grant = grant_client(&listener, "Draw");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    let mut document=MapDocument::parse_seeded(r#"{"calles":[{"nombre":"A","tamano":10,"tipo":"generador","probabilidadGeneracion":0.5}]}"#,42).unwrap();
+    let mut time = document.time().clone();
+    time.enabled = false;
+    document.set_time(time);
+    let workspace = MapSession::new(document);
+    let map = snapshot(&listener, &workspace, &mut client);
+    let mut scene = ca_gpu::TrafficScene::from_document(workspace.document());
+    let mut runs = ca_app::desktop_mcp::VisibleExperiments::default();
+    // SplitMix64 seed 42: 0.742 misses, 0.160 generates, 0.279 selects state 2.
+    scene.tick();
+    assert_eq!(scene.population(), 0);
+    let start=client.with_owner(&listener,|c|call_tool(c,"experiment_continue",json!({
+        "mapSession":map["mapSession"],"revision":map["revision"],"metricStreets":[0],"ticks":1
+    })),|r|{runs.handle(r.experiment(&workspace,false).unwrap(),&mut scene);});
+    scene.tick();
+    runs.sample(scene.document());
+    let result = client.with_owner(
+        &listener,
+        |c| call_tool(c, "experiment_result", json!({"jobId":start["jobId"]})),
+        |r| {
+            runs.handle(r.experiment(&workspace, false).unwrap(), &mut scene);
+        },
+    );
+    assert_eq!(
+        result["vehicles"],
+        json!([{"street":0,"lane":0,"cell":1,"state":2}])
+    );
+    assert_eq!(result["modified"], false);
+}
+
+#[test]
+fn visible_continuation_preserves_history_and_records_interventions() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Continue");
+    let grant = grant_client(&listener, "Continue");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    let mut document =
+        MapDocument::parse(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
+    document
+        .model_mut()
+        .set_generation_override(Some(0.))
+        .unwrap();
+    document.reset_scenario_time(ca_core::virtual_time::Clock::new(1, 8, 0, 0).unwrap());
+    document
+        .model_mut()
+        .toggle_vehicle(ca_core::cell_index::CellRef {
+            street: 0,
+            lane: 0,
+            index: 0,
+        });
+    let workspace = MapSession::new(document);
+    let map = snapshot(&listener, &workspace, &mut client);
+    let mut scene = ca_gpu::TrafficScene::from_document(workspace.document());
+    scene.tick();
+    let mut runs = ca_app::desktop_mcp::VisibleExperiments::default();
+    let mut call = |name: &str,
+                    input,
+                    scene: &mut ca_gpu::TrafficScene,
+                    runs: &mut ca_app::desktop_mcp::VisibleExperiments| {
+        client.with_owner(
+            &listener,
+            |c| call_tool(c, name, input),
+            |r| {
+                runs.handle(r.experiment(&workspace, false).unwrap(), scene);
+            },
+        )
+    };
+    let start = call(
+        "experiment_continue",
+        json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "ticks":2,"metricStreets":[0]}),
+        &mut scene,
+        &mut runs,
+    );
+    scene.tick();
+    runs.sample(scene.document());
+    scene.set_rain(true, 0.).unwrap();
+    runs.intervene("human", "rain", json!({"active":true,"probability":0.0}));
+    scene.tick();
+    runs.sample(scene.document());
+    scene.tick();
+    let result = call(
+        "experiment_result",
+        json!({"jobId":start["jobId"]}),
+        &mut scene,
+        &mut runs,
+    );
+    assert_eq!(result["startTick"], 1);
+    assert_eq!(result["initialVehicles"][0]["cell"], 1);
+    assert_eq!(result["vehicles"][0]["cell"], 3);
+    assert_eq!(result["measurements"][1]["clock"], json!([1, 8, 0, 6]));
+    assert_eq!(scene.metrics().history().len(), 4);
+    assert_eq!(result["rainActive"], false);
+    assert_eq!(result["modified"], true);
+    assert_eq!(
+        result["interventions"],
+        json!([{"tick":1,"origin":"human","kind":"rain","details":{"active":true,"probability":0.0}}])
+    );
 }
 
 #[test]
