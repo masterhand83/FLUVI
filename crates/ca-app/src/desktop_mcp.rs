@@ -134,12 +134,12 @@ enum Outcome {
     Busy,
     Replaced,
     Snapshot(Box<snapshot::Buffer>),
-    Image(
-        Box<Frame>,
-        Box<snapshot::Buffer>,
-        protocol::View,
-        crate::capture::CapturePermit,
-    ),
+    Image(Box<Frame>, Box<snapshot::Buffer>, ImageJob),
+}
+
+struct ImageJob {
+    view: protocol::View,
+    permit: crate::capture::CapturePermit,
 }
 
 pub struct Frame {
@@ -151,7 +151,7 @@ pub struct Frame {
 enum Command {
     Presentation(presentation::Edit),
     Step(protocol::Step),
-    Snapshot(Option<(protocol::View, crate::capture::CapturePermit)>),
+    Snapshot(Option<ImageJob>),
     Replace(Box<MapDocument>),
     Network(network::Input),
 }
@@ -251,7 +251,7 @@ impl Request {
 }
 
 pub struct Capture {
-    image: Option<(protocol::View, crate::capture::CapturePermit)>,
+    image: Option<ImageJob>,
     client: Arc<Client>,
     reply: oneshot::Sender<Outcome>,
 }
@@ -313,9 +313,9 @@ impl Observation {
             Outcome::Denied
         } else if !self.buffer.fill(map, live) {
             Outcome::Busy
-        } else if let Some((view, permit)) = self.capture.image {
+        } else if let Some(job) = self.capture.image {
             match frame() {
-                Some(frame) => Outcome::Image(Box::new(frame), self.buffer, view, permit),
+                Some(frame) => Outcome::Image(Box::new(frame), self.buffer, job),
                 None => Outcome::Busy,
             }
         } else {

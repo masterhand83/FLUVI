@@ -1426,6 +1426,17 @@ impl eframe::App for App {
                 self.mcp_request(request)
             }
         });
+        let presentation = |app: &Self| {
+            (
+                app.map
+                    .as_ref()
+                    .and_then(|map| map.camera())
+                    .map(|camera| camera.view()),
+                app.shell.road_appearance,
+                app.vehicle_heat,
+            )
+        };
+        let before_ui = presentation(self);
         self.scenario_library(ctx);
         if self.error.is_some() || self.smoke_frames.is_some_and(|n| self.progress.frames >= n) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1870,14 +1881,11 @@ impl eframe::App for App {
                 );
             }
         });
-        if let Some(capture) = capture {
-            let session = self.session.as_ref().expect("session");
-            let capacity =
-                self.progress.generation as usize + crate::timing::MAX_STEPS_PER_FRAME as usize;
-            let _ = self
-                .commands
-                .observations
-                .try_send(capture.prepare(session, capacity));
+        if before_ui != presentation(self) {
+            self.session
+                .as_mut()
+                .expect("session")
+                .presentation_changed();
         }
         let session = self.session.as_ref().expect("session");
         let enqueue = |(building, config): &ca_app::parking_form::ParkingRequest| {
@@ -1915,7 +1923,16 @@ impl eframe::App for App {
             })
         };
         if self.parking_pending.is_some() {
+            // Drop any concurrent observation (busy) until the render owner
+            // confirms the parking edit and the UI updates its revision.
             self.edit_pause.begin(&mut self.playing);
+        } else if let Some(capture) = capture {
+            let capacity =
+                self.progress.generation as usize + crate::timing::MAX_STEPS_PER_FRAME as usize;
+            let _ = self
+                .commands
+                .observations
+                .try_send(capture.prepare(session, capacity));
         }
         self.shell.overlays(ctx);
         if self.profiler {

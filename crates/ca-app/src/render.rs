@@ -652,11 +652,7 @@ impl Resources {
                     },
                     || {
                         Some(ca_app::desktop_mcp::Frame {
-                            snapshot: ca_app::capture::Snapshot {
-                                document: self.scene.document().clone(),
-                                shift: self.scene.shift(),
-                                renderer: self.map_renderer(device, queue),
-                            },
+                            snapshot: self.capture_snapshot(device, queue),
                             view: request.view,
                             pixels: self.road_pixels,
                         })
@@ -666,11 +662,7 @@ impl Resources {
         if let Ok(sender) = self.requests.captures.try_recv() {
             // The worker owns all capture allocations and GPU waits. Clone only on
             // a user request; never change the simulation or the display uniform.
-            let _ = sender.try_send(ca_app::capture::Snapshot {
-                document: self.scene.document().clone(),
-                shift: self.scene.shift(),
-                renderer: self.map_renderer(device, queue),
-            });
+            let _ = sender.try_send(self.capture_snapshot(device, queue));
         }
         if let Some(export) = export_after_tick {
             self.export_metrics(export, device, queue);
@@ -704,6 +696,18 @@ impl Resources {
 }
 
 impl Resources {
+    fn capture_snapshot(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> ca_app::capture::Snapshot {
+        ca_app::capture::Snapshot {
+            document: self.scene.document().clone(),
+            shift: self.scene.shift(),
+            renderer: self.map_renderer(device, queue),
+        }
+    }
+
     fn map_renderer(
         &self,
         device: &wgpu::Device,
@@ -786,6 +790,18 @@ mod tests {
     fn mcp_png_and_retained_snapshot_share_one_frame() {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use serde_json::json;
+        let decode = |result: &serde_json::Value| {
+            let block = result["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["type"] == "image")
+                .unwrap();
+            assert_eq!(block["mimeType"], "image/png");
+            image::load_from_memory(&STANDARD.decode(block["data"].as_str().unwrap()).unwrap())
+                .unwrap()
+                .into_rgba8()
+        };
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) =
@@ -899,17 +915,7 @@ mod tests {
             );
             let meta = &result["structuredContent"];
             assert_eq!(meta["tick"], 0, "{meta}");
-            let block = result["content"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|b| b["type"] == "image")
-                .unwrap();
-            assert_eq!(block["mimeType"], "image/png");
-            let image =
-                image::load_from_memory(&STANDARD.decode(block["data"].as_str().unwrap()).unwrap())
-                    .unwrap()
-                    .into_rgba8();
+            let image = decode(&result);
             assert_eq!(image.dimensions(), size);
             assert_eq!(
                 image.get_pixel(280 + offset, 120 + offset).0,
@@ -964,6 +970,32 @@ mod tests {
                 );
             }
         }
+        grant.set_map_read(true);
+        let mut empty = ca_core::map_json::MapDocument::empty();
+        empty.set_map_background(ca_core::map_background::MapBackground::Custom([0; 3]));
+        assert!(commands.replace(TrafficScene::from_document(&empty)));
+        session.replace(true, empty, &mut ());
+        let blank = client.with_owner(
+            &listener,
+            |c| c.tool("map_capture"),
+            |request| {
+                let capture = request.apply(|_| unreachable!()).unwrap();
+                assert!(
+                    commands
+                        .observations
+                        .try_send(capture.prepare(&session, 8))
+                        .is_ok()
+                );
+                resources.prepare(&device, &queue);
+            },
+        );
+        assert_eq!(
+            blank["structuredContent"]["view"], "wholeMap",
+            "{}",
+            blank["structuredContent"]
+        );
+        let image = decode(&blank);
+        assert_eq!(image.get_pixel(0, 0).0, [0, 0, 0, 255]);
     }
 
     #[test]

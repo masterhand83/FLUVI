@@ -110,7 +110,11 @@ pub fn capture_whole_map(snapshot: Snapshot) -> Result<CapturedImage, String> {
 
 impl MapRenderer {
     pub(crate) fn export_png(&self, document: &MapDocument) -> Result<Vec<u8>, String> {
-        let image = self.render(document, |scene| {
+        encode_png(&self.export_image(document)?)
+    }
+
+    pub(crate) fn export_image(&self, document: &MapDocument) -> Result<CapturedImage, String> {
+        self.render(document, |scene| {
             CapturePlan::whole_map(scene).or_else(|| {
                 // Street deletion can leave metric history and a background-only map.
                 let span = scene.extent().map(|size| size as f32);
@@ -123,8 +127,7 @@ impl MapRenderer {
                     span.map(|size| (size * scale).round().max(1.) as u32),
                 )
             })
-        })?;
-        encode_png(&image)
+        })
     }
 
     fn render(

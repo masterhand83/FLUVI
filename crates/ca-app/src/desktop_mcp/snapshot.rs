@@ -15,7 +15,7 @@ pub struct MapSnapshot {
     /// Scope all indices to this map session and revision. Replacement changes the session.
     pub(super) map_session: String,
     name: String,
-    /// Map geometry and network configuration revision. Ticks do not advance it.
+    /// Map geometry, configuration and presentation revision. Ticks do not advance it.
     pub(super) revision: u64,
     /// Identity scope for network indices. Changes when a target can be removed or reassigned.
     target_revision: u64,
@@ -318,7 +318,7 @@ impl MapSnapshot {
             parking: Vec::with_capacity(map.buildings().len()),
             metric_history: Vec::new(),
             name: map.name().into(),
-            revision: session.revision(),
+            revision: session.snapshot_revision(),
             connections: map.model().connections().iter().map(Into::into).collect(),
             streets: map
                 .layout()

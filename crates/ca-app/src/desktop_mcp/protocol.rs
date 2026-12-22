@@ -326,10 +326,10 @@ impl ServerHandler for Server {
             CAPTURE => match serde_json::from_value::<ImageRequest>(args.into()) {
                 Ok(input) => match crate::capture::CapturePermit::acquire() {
                     Ok(permit) => {
-                        self.dispatch(Command::Snapshot(Some((
-                            input.view.unwrap_or(View::WholeMap),
+                        self.dispatch(Command::Snapshot(Some(super::ImageJob {
+                            view: input.view.unwrap_or(View::WholeMap),
                             permit,
-                        ))))
+                        })))
                         .await
                     }
                     Err(_) => tool_error("busy", "Another capture is active."),
@@ -445,13 +445,19 @@ impl Server {
             Ok(Outcome::Snapshot(buffer)) if self.client.map_read_granted() => {
                 CallToolResult::structured(json!(buffer.into_snapshot()))
             }
-            Ok(Outcome::Image(frame, buffer, view, permit)) if self.client.map_read_granted() => {
+            Ok(Outcome::Image(frame, buffer, job)) if self.client.map_read_granted() => {
                 let result = tokio::task::spawn_blocking(move || {
-                    use crate::capture::{capture_viewport, capture_whole_map, encode_png};
+                    use crate::capture::{capture_viewport, encode_png};
                     use base64::{Engine, engine::general_purpose::STANDARD};
-                    let _permit = permit;
+                    let super::ImageJob {
+                        view,
+                        permit: _permit,
+                    } = job;
                     let image = match view {
-                        View::WholeMap => capture_whole_map(frame.snapshot),
+                        View::WholeMap => frame
+                            .snapshot
+                            .renderer
+                            .export_image(&frame.snapshot.document),
                         View::Viewport => {
                             capture_viewport(frame.snapshot, frame.view, frame.pixels)
                         }

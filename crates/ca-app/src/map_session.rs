@@ -14,6 +14,7 @@ type StreetListener = fn(crate::streets::StreetEvent, &MapDocument);
 pub struct MapSession<S> {
     id: uuid::Uuid,
     revision: u64,
+    view_revision: u64,
     target_revision: u64,
     document: MapDocument,
     resets: Vec<ResetStep<S>>,
@@ -24,11 +25,16 @@ pub struct MapSession<S> {
 impl<S> MapSession<S> {
     pub fn set_map_background(&mut self, background: ca_core::map_background::MapBackground) {
         self.document.set_map_background(background);
-        self.presentation_changed();
+        self.revision = self.revision.wrapping_add(1);
     }
 
-    pub(crate) fn presentation_changed(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
+    /// Pan and zoom must not invalidate retained geometry or parking forms.
+    pub fn presentation_changed(&mut self) {
+        self.view_revision = self.view_revision.wrapping_add(1);
+    }
+
+    pub(crate) fn snapshot_revision(&self) -> u64 {
+        self.revision.wrapping_add(self.view_revision)
     }
     pub fn set_reference_image(
         &mut self,
@@ -64,6 +70,7 @@ impl<S> MapSession<S> {
         Self {
             id: uuid::Uuid::new_v4(),
             revision: 0,
+            view_revision: 0,
             target_revision: 0,
             document,
             resets: Vec::new(),
@@ -92,7 +99,7 @@ impl<S> MapSession<S> {
     }
 
     pub(crate) fn matches_snapshot(&self, id: &str, revision: Option<u64>) -> bool {
-        revision.is_none_or(|r| self.revision == r) && self.id.to_string() == id
+        revision.is_none_or(|r| self.snapshot_revision() == r) && self.id.to_string() == id
     }
 
     pub(crate) fn target_revision(&self) -> u64 {
@@ -220,6 +227,7 @@ impl<S> MapSession<S> {
         }
         self.document = candidate;
         self.id = uuid::Uuid::new_v4();
+        self.view_revision = 0;
         self.target_revision = 0;
         self.revision = self.revision.wrapping_add(1);
         true

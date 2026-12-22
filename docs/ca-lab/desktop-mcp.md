@@ -64,7 +64,8 @@ Both servers listen only on `127.0.0.1` and reject browser origins.
 `map_snapshot` reports street geometry, vehicle positions, parking capacity
 and occupancy, connections, hourly profiles, and the full available metric history in time order. Scope
 indices to `mapSession` and `revision`. Discard them after replacement or
-a geometry or network change. `editRevision` also tracks simulation edits such as a
+a geometry, network or presentation change, including manual camera movement.
+`editRevision` also tracks simulation edits such as a
 generation override. Normal ticks advance `tick` without changing these
 revisions. Use all four fields to identify the captured state.
 
