@@ -212,31 +212,3 @@ does not claim to report progress inside the framework's adapter request.
 forms, restart behavior, invalid files, literal names, and headless sidebar
 and confirmation clicks. `cargo smoke` checks the shell with the real traffic
 GPU callback and native window.
-
-## Headless MCP
-
-Build with `cargo build --locked -p ca-app`. In your MCP client's local stdio
-configuration, use the absolute path to `target/debug/ca-app` as the command.
-Set its arguments to:
-
-```json
-["--mcp", "--allow-edit", "--allow-import", "/absolute/path/to/map.json"]
-```
-
-`--mcp` starts a separate process with an empty working map. It needs no
-window or account. The client can inspect this map with `map_snapshot`.
-`--allow-edit` permits `project_new` and `project_import` to replace the working
-map. Each `--allow-import` grants read-only access to one file. Repeat the flag
-to grant more files. The process opens these files at startup. Use
-`backend_capabilities` to find the exact path to pass as `project_import.path`.
-
-`map_snapshot` reports the map revision and street configuration. Its schema
-defines coordinate units, angle directions, and zero-based indices. Successful
-replacement increases the revision. Failed calls return an error code and
-message and keep the current map. The working map is unsaved, including after
-import. No MCP tool can write or delete a project file. The working map is
-discarded when the process exits.
-
-Run `cargo test --locked -p ca-app --test mcp_headless` to check the real stdio
-process and direct application grants. To check an external MCP client
-manually, list the tools, import a granted map, then call `map_snapshot`.

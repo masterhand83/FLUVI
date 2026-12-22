@@ -1075,9 +1075,11 @@ Run `cargo test -p ca-core --test campus`,
 `zones_stay_below` test for native layer order at three display scales.
 See [campus-performance.md](campus-performance.md) for the laptop measurement.
 
-Use `cargo dev edit` or `bacon check` for compiler feedback. Run focused tests,
-for example `cargo nextest run -p ca-core`, when behavior changes. `bacon` still
-defaults to Clippy; its check/test/run jobs remain available.
+During edits, use `cargo check --locked -p <package>`. Add `--tests` if test
+code changed. When behavior changes, run the affected test target, for example
+`cargo nextest run --locked -p ca-core --test camera`. Use `cargo dev edit` for a
+workspace-wide check or `bacon check` for continuous compiler feedback. Plain
+`bacon` defaults to Clippy.
 
 Preserve `target/`. Use `cargo clean` only to diagnose a specific artifact problem
 or when the user explicitly requests it. Profile/dependency changes can invalidate

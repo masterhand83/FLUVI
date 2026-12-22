@@ -111,10 +111,6 @@ pub fn initialize_vertices(length: usize) -> Vec<Vertex> {
 }
 
 impl StreetPlacement {
-    pub fn has_legacy_curve(&self) -> bool {
-        self.legacy_vertices().is_some()
-    }
-
     pub fn set_vertex_offset(&mut self, vertex: usize, offset: f64) -> bool {
         if self.bezier.is_some()
             || self.roundabout.is_some()

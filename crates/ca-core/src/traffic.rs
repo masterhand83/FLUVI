@@ -240,10 +240,6 @@ impl Calle {
             .unwrap_or(LaneDirection::Forward)
     }
 
-    pub fn lane_generation_enabled(&self, lane: usize) -> bool {
-        self.config.generation_enabled(lane)
-    }
-
     pub fn entry_cell(&self, lane: usize) -> usize {
         match self.lane_direction(lane) {
             LaneDirection::Forward => 0,

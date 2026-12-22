@@ -26,3 +26,10 @@ For Rust crates, the root Cargo configuration, or CA Lab development tooling,
 read `docs/ca-lab/development.md` before building or running verification.
 Crate architecture rules are scoped in `crates/AGENTS.md`. Dependency versions
 are authoritative in root `Cargo.toml`; avoid copying version lists into instructions.
+
+- During Rust edits, check the affected package and run the relevant test
+  targets. Follow the CA Lab development guide for delivery verification.
+- Reuse the main checkout's Cargo artifacts. Run one heavy CA Lab build at a
+  time on the same machine. Use separate target directories for build trials.
+- Use the `fluvi-rust-builds` skill to measure slow builds, investigate
+  artifact growth, or change how Rust integration tests are grouped.
