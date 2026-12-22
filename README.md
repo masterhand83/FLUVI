@@ -1,5 +1,21 @@
 # FLUVI - Vehicular Traffic Flow Simulator
 
+## Common commands
+
+Install [`just`](https://just.systems/), then run `just` from this repository to
+list all recipes. Use `just v1-setup` to install the JavaScript dependencies and
+`just v2-setup` to install the Cargo test and watch tools.
+
+| Task | FLUVI v1 web | FLUVI v2 Rust |
+| --- | --- | --- |
+| Start the app | `just v1-dev` | `just v2-run` |
+| Build | `just v1-build` | `just v2-build` |
+| Run the default tests | `just v1-test` | `just v2-test` |
+| Run one test file | `just v1-spec tests/static-build.spec.mjs` | `just v2-spec -p ca-core --test camera` |
+| Run delivery checks | `just v1-test-full` | `just v2-delivery` |
+
+For desktop packaging, see the [release guide](docs/releases/desktop.md).
+
 ## FLUVI v2 — native Rust application
 
 The root Cargo workspace contains the FLUVI v2 native traffic application.
