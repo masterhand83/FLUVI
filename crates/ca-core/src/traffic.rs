@@ -599,6 +599,14 @@ impl TrafficModel {
         Ok(())
     }
 
+    /// Read a physical cell without reversing the index for reverse lanes.
+    pub fn cell_state(&self, cell: crate::cell_index::CellRef) -> Option<u8> {
+        let street = self.streets.get(cell.street)?;
+        let config = &street.config;
+        (cell.lane < config.carriles && cell.index < config.tamano)
+            .then(|| street.cells[cell.lane * config.tamano + cell.index])
+    }
+
     /// Toggle a vehicle or remove a disruption without changing the RNG sequence.
     pub fn toggle_vehicle(&mut self, cell: crate::cell_index::CellRef) -> bool {
         let Some(street) = self.streets.get_mut(cell.street) else {

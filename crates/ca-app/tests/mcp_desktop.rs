@@ -40,7 +40,8 @@ fn connects_and_discovers_before_a_project_is_open() {
             "network_edit",
             "simulation_step",
             "map_capture",
-            "map_presentation"
+            "map_presentation",
+            "simulation_control"
         ]
     );
     let schema = &tools["tools"][1];
@@ -226,6 +227,200 @@ fn network(client: &mut Client) -> serde_json::Value {
     );
     assert_eq!(result["structuredContent"]["saved"], false, "{result}");
     client.tool("map_snapshot")["structuredContent"].clone()
+}
+
+fn control(
+    client: &mut Client,
+    map: &serde_json::Value,
+    change: serde_json::Value,
+) -> serde_json::Value {
+    client.request(
+        "tools/call",
+        json!({"name":"simulation_control","arguments":{
+            "mapSession":map["mapSession"],"revision":map["revision"],"change":change
+        }}),
+    )["structuredContent"]
+        .clone()
+}
+
+#[test]
+fn controlled_time_and_playback() {
+    let (mut child, mut client) = headless();
+    let mut map = network(&mut client);
+    map = apply_control(&mut client, &map, json!({"type":"speed","rate":30}));
+    map = apply_control(&mut client, &map, json!({"type":"resume"}));
+    assert_eq!(map["playing"], true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while map["tick"] == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "resume did not start traffic"
+        );
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+    }
+    let running = client.request(
+        "tools/call",
+        json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"ticks":1}}),
+    );
+    assert_eq!(running["structuredContent"]["code"], "invalid_input");
+    map = apply_control(&mut client, &map, json!({"type":"pause"}));
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"time","clock":[2,23,59,56]}),
+    );
+    assert_eq!(map["playing"], false);
+    assert_eq!(map["rate"], 30.0);
+    assert_eq!(map["tick"], 0);
+    assert_eq!(map["metricHistory"], json!([]));
+    assert_eq!(
+        control(&mut client, &map, json!({"type":"time","clock":[7,0,0,0]}))["code"],
+        "invalid_input"
+    );
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    let result=client.request("tools/call",json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"revision":map["revision"],"ticks":3}}));
+    assert_eq!(result["structuredContent"]["status"], "applied");
+    let after = client.tool("map_snapshot");
+    assert_eq!(after["structuredContent"]["tick"], 3);
+    assert_eq!(after["structuredContent"]["clock"], json!([3, 0, 0, 2]));
+    assert!(child.wait().unwrap().success());
+}
+
+fn apply_control(
+    client: &mut Client,
+    map: &serde_json::Value,
+    change: serde_json::Value,
+) -> serde_json::Value {
+    let result = control(client, map, change);
+    assert_eq!(result["status"], "applied", "{result}");
+    client.tool("map_snapshot")["structuredContent"].clone()
+}
+
+#[test]
+fn vehicles_use_physical_cells_and_reject_stale_or_occupied_targets() {
+    let (mut child, mut client) = headless();
+    let initial = network(&mut client);
+    let insert = json!({"type":"insert","street":0,"lane":1,"cell":4});
+    let map = apply_control(&mut client, &initial, insert.clone());
+    assert_eq!(
+        map["vehicles"],
+        json!([{"street":0,"lane":1,"cell":4,"state":1}])
+    );
+    assert_eq!(
+        control(&mut client, &initial, json!({"type":"clearVehicles"}))["code"],
+        "state_changed"
+    );
+    for change in [
+        insert,
+        json!({"type":"insert","street":0,"lane":1,"cell":6}),
+        json!({"type":"randomFill","probability":1.1}),
+    ] {
+        assert_eq!(control(&mut client, &map, change)["code"], "invalid_input");
+    }
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    let map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"randomFill","probability":1}),
+    );
+    let cars = map["vehicles"].as_array().unwrap();
+    assert_eq!(cars.len(), 24);
+    for (i, car) in cars.iter().enumerate() {
+        assert_eq!(car["street"], i / 12);
+        assert_eq!(car["lane"], i / 6 % 2);
+        assert_eq!(car["cell"], i % 6);
+        assert!((1..=6).contains(&car["state"].as_u64().unwrap()));
+    }
+    let map = apply_control(&mut client, &map, json!({"type":"clearVehicles"}));
+    assert_eq!(map["vehicles"], json!([]));
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn weather_blocks_traffic_at_physical_cells() {
+    let (mut child, mut client) = headless();
+    let mut map = network(&mut client);
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"generationOverride","probability":0})
+        )["status"],
+        "applied"
+    );
+    map = client.tool("map_snapshot")["structuredContent"].clone();
+    let step = |client: &mut Client, map: &serde_json::Value| {
+        let result=client.request("tools/call",json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"ticks":1}}));
+        assert_eq!(result["structuredContent"]["status"], "applied");
+        client.tool("map_snapshot")["structuredContent"].clone()
+    };
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"insert","street":0,"lane":1,"cell":4}),
+    );
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"disrupt","street":0,"lane":1,"cell":3,"kind":"flood"}),
+    );
+    assert_eq!(
+        map["disruptions"],
+        json!([{"street":0,"lane":1,"cell":3,"kind":"flood"}])
+    );
+    for change in [
+        json!({"type":"disrupt","street":0,"lane":1,"cell":4,"kind":"cone"}),
+        json!({"type":"removeDisruption","street":0,"lane":1,"cell":2}),
+        json!({"type":"rain","active":true,"probability":-1}),
+        json!({"type":"instantFlood","percent":0}),
+    ] {
+        assert_eq!(control(&mut client, &map, change)["code"], "invalid_input");
+    }
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    map = step(&mut client, &map);
+    assert_eq!(map["vehicles"][0]["cell"], 4);
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"removeDisruption","street":0,"lane":1,"cell":3}),
+    );
+    map = step(&mut client, &map);
+    assert_eq!(map["vehicles"][0]["cell"], 3);
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"rain","active":true,"probability":1}),
+    );
+    assert_eq!(map["rain"], json!({"active":true,"probability":1.0}));
+    map = step(&mut client, &map);
+    assert_eq!(map["disruptions"][0]["kind"], "flood");
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"rain","active":false,"probability":1}),
+    );
+    map = step(&mut client, &map);
+    assert_eq!(map["disruptions"].as_array().unwrap().len(), 1);
+    map = apply_control(&mut client, &map, json!({"type":"clearVehicles"}));
+    map = apply_control(&mut client, &map, json!({"type":"massFlood"}));
+    let floods = map["disruptions"].as_array().unwrap();
+    assert_eq!(floods.len(), 12);
+    for (i, flood) in floods.iter().enumerate() {
+        assert_eq!(
+            *flood,
+            json!({"street":i/6,"lane":1,"cell":i%6,"kind":"flood"})
+        );
+    }
+    map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"instantFlood","percent":25}),
+    );
+    assert_eq!(map["disruptions"].as_array().unwrap().len(), 18);
+    map = apply_control(&mut client, &map, json!({"type":"clearDisruptions"}));
+    assert_eq!(map["disruptions"], json!([]));
+    assert!(child.wait().unwrap().success());
 }
 
 fn edit(

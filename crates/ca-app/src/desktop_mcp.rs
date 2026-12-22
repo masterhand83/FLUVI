@@ -1,5 +1,6 @@
 //! Loopback MCP listener and the application boundary for both map owners.
 mod buildings;
+mod live;
 mod network;
 mod presentation;
 mod protocol;
@@ -20,6 +21,7 @@ use ca_core::map_json::MapDocument;
 use crossbeam_channel::{Receiver, bounded};
 use tokio::sync::oneshot;
 
+pub use live::{Action, Live};
 pub use network::NetworkEdit;
 pub use presentation::Presentation;
 pub use snapshot::{MapSnapshot, Simulation};
@@ -101,8 +103,12 @@ impl Client {
         self.access.load(Ordering::Acquire) & NETWORK != 0
     }
 
-    fn execution_granted(&self) -> bool {
+    pub fn execution_granted(&self) -> bool {
         self.access.load(Ordering::Acquire) & EXECUTE != 0
+    }
+
+    pub fn set_execution(&self, granted: bool) {
+        self.set_permission(EXECUTE, granted);
     }
 
     pub fn set_network_edit(&self, granted: bool) {
@@ -127,6 +133,7 @@ impl Client {
 }
 
 enum Outcome {
+    Applied,
     Edited,
     Invalid(String),
     Changed,
@@ -150,7 +157,7 @@ pub struct Frame {
 
 enum Command {
     Presentation(presentation::Edit),
-    Step(protocol::Step),
+    Live(live::Input),
     Snapshot(Option<ImageJob>),
     Replace(Box<MapDocument>),
     Network(network::Input),
@@ -271,6 +278,11 @@ pub struct Observation {
 }
 
 impl Observation {
+    pub fn with_playback(mut self, playing: bool, rate: f64) -> Self {
+        self.buffer.snapshot.playing = playing;
+        self.buffer.snapshot.rate = rate;
+        self
+    }
     pub fn with_viewport(
         mut self,
         view: ca_core::camera::WorldView,
@@ -456,26 +468,20 @@ pub fn run_headless(execute: bool) -> io::Result<()> {
     let mut session = MapSession::new(MapDocument::empty());
     let mut metrics = ca_core::metrics::Metrics::new(&[]);
     let mut start_revision = 0;
+    let mut playback = live::Playback::default();
     println!("{}", listener.url());
     io::stdout().flush()?;
     loop {
+        let wait = playback.advance(&mut session, &mut metrics);
         let request = crossbeam_channel::select! {
             recv(stopped) -> _ => return Ok(()),
             recv(listener.requests) -> request => request.map_err(io::Error::other)?,
+            default(wait) => continue,
         };
-        if let Command::Step(step) = request.command {
-            if request.reply.is_closed() {
-                continue;
+        if request.is_live() {
+            if let Some(live) = request.live(&session, playback.playing, false) {
+                playback.apply(live, &mut session, &mut metrics);
             }
-            let outcome = if !request.client.execution_granted() {
-                Outcome::Denied
-            } else if !session.matches_snapshot(&step.map_session, step.revision) {
-                Outcome::Changed
-            } else {
-                session.step(&mut metrics, step.ticks);
-                Outcome::Edited
-            };
-            let _ = request.reply.send(outcome);
             continue;
         }
         if request.is_parking() {
@@ -494,18 +500,25 @@ pub fn run_headless(execute: bool) -> io::Result<()> {
             metrics = ca_core::metrics::Metrics::new(map.model().streets());
             session.replace(true, map, &mut ());
             start_revision = session.revision();
+            playback = live::Playback::default();
             true
         }) {
             let history = metrics.history();
-            capture.prepare(&session, history.len()).finish(
-                session.document(),
-                Simulation {
-                    edit_revision: session.revision().wrapping_sub(start_revision),
-                    tick: history.len() as u64,
-                    history,
-                    generation_override: session.document().model().generation_override(),
-                },
-            );
+            capture
+                .prepare(&session, history.len())
+                .with_playback(playback.playing, playback.rate)
+                .finish(
+                    session.document(),
+                    Simulation {
+                        edit_revision: session
+                            .revision()
+                            .wrapping_sub(start_revision)
+                            .wrapping_add(playback.edits),
+                        tick: history.len() as u64,
+                        history,
+                        generation_override: session.document().model().generation_override(),
+                    },
+                );
         }
     }
 }

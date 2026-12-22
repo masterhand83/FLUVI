@@ -8,7 +8,7 @@ use eframe::{egui, wgpu};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::timing::TickControl;
-use ca_app::desktop_mcp::{Observation, Simulation};
+use ca_app::desktop_mcp::{Action, Live, Observation, Simulation};
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
@@ -104,7 +104,14 @@ struct RoadControls {
     preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
 }
 
+enum QueuedEdit {
+    Local(Edit),
+    Remote(Live),
+}
+
 pub struct Commands {
+    pub live_applied: Receiver<()>,
+    pub local_simulation_edit: std::cell::Cell<bool>,
     pub observations: Sender<Observation>,
     roads: Sender<RoadControls>,
     stale_roads: Receiver<RoadControls>,
@@ -120,12 +127,13 @@ pub struct Commands {
     stale_buildings: Receiver<Vec<ca_core::map_json::BackgroundZone>>,
     state: Sender<Paint>,
     stale_state: Receiver<Paint>,
-    edits: Sender<Edit>,
-    stale_edits: Receiver<Edit>,
+    edits: Sender<QueuedEdit>,
+    stale_edits: Receiver<QueuedEdit>,
     replacement: Sender<TrafficScene>,
 }
 
 pub struct Requests {
+    live_applied: Sender<()>,
     observations: Receiver<Observation>,
     roads: Receiver<RoadControls>,
     metric_exports: Receiver<MetricExportRequest>,
@@ -138,11 +146,12 @@ pub struct Requests {
     parking: Sender<(usize, usize)>,
     buildings: Receiver<Vec<ca_core::map_json::BackgroundZone>>,
     state: Receiver<Paint>,
-    edits: Receiver<Edit>,
+    edits: Receiver<QueuedEdit>,
     replacement: Receiver<TrafficScene>,
 }
 
 pub fn command_channel() -> (Commands, Requests) {
+    let (applied, live_applied) = bounded(1);
     let (observations_tx, observations) = bounded(1);
     let (roads_tx, roads) = bounded(1);
     let (metric_exports_tx, metric_exports) = bounded(1);
@@ -159,6 +168,8 @@ pub fn command_channel() -> (Commands, Requests) {
     let (replacement_tx, replacement) = bounded(1);
     (
         Commands {
+            live_applied,
+            local_simulation_edit: Default::default(),
             observations: observations_tx,
             roads: roads_tx,
             stale_roads: roads.clone(),
@@ -179,6 +190,7 @@ pub fn command_channel() -> (Commands, Requests) {
             replacement: replacement_tx,
         },
         Requests {
+            live_applied: applied,
             observations,
             roads,
             metric_exports,
@@ -316,7 +328,25 @@ impl Commands {
     }
 
     pub fn edit(&self, edit: Edit) -> bool {
-        self.edits.try_send(edit).is_ok()
+        let simulation = matches!(
+            edit,
+            Edit::Toggle(_)
+                | Edit::Vehicles(_)
+                | Edit::Scenario(_)
+                | Edit::Rain(..)
+                | Edit::ScenarioTime(_)
+                | Edit::Accidents(_)
+                | Edit::LoadScenario(_)
+        );
+        let sent = self.edits.try_send(QueuedEdit::Local(edit)).is_ok();
+        if sent && simulation {
+            self.local_simulation_edit.set(true);
+        }
+        sent
+    }
+
+    pub fn live(&self, live: Live) -> bool {
+        self.edits.try_send(QueuedEdit::Remote(live)).is_ok()
     }
 
     pub fn network_edit(&self, edit: &ca_app::desktop_mcp::NetworkEdit) -> bool {
@@ -406,7 +436,7 @@ impl Resources {
             }
             self.request = request;
         }
-        let request = self.request;
+        let mut request = self.request;
         if let Ok(roads) = self.requests.roads.try_recv() {
             self.road_appearance = roads.appearance;
             self.road_pixels = roads.pixels;
@@ -434,7 +464,44 @@ impl Resources {
         let mut buildings_edited = false;
         let mut reset_time = false;
         let mut scenario_edited = false;
-        while let Ok(edit) = self.requests.edits.try_recv() {
+        let mut live = None;
+        let mut result = Ok(());
+        let mut manual = None;
+        // The UI submits at most one MCP request, after local edits. Keep
+        // its reply until the requested ticks and display update are complete.
+        while live.is_none()
+            && let Ok(item) = self.requests.edits.try_recv()
+        {
+            let edit = match item {
+                QueuedEdit::Local(edit) => edit,
+                QueuedEdit::Remote(command) => {
+                    let action = command.action;
+                    live = Some(command);
+                    result = action.validate(self.scene.document().model());
+                    if result.is_err() {
+                        break;
+                    }
+                    match action {
+                        Action::Playing(value) => {
+                            request.playing = value;
+                            break;
+                        }
+                        Action::Speed(rate) => {
+                            request.rate = rate;
+                            break;
+                        }
+                        Action::Step(n) => {
+                            manual = Some(n);
+                            break;
+                        }
+                        Action::Rain(active, p) => Edit::Rain(active, p),
+                        Action::Scenario(action) => Edit::Scenario(action),
+                        Action::Insert(cell) => Edit::Toggle(cell),
+                        Action::Vehicles(action) => Edit::Vehicles(action),
+                        Action::Time(clock) => Edit::ScenarioTime(clock),
+                    }
+                }
+            };
             let mut accepted = !matches!(edit, Edit::CaptureScenario(..));
             edited |= match edit {
                 Edit::MetricStreets(included) => {
@@ -475,6 +542,9 @@ impl Resources {
                         .scene
                         .disrupt(action)
                         .expect("validated scenario action");
+                    if live.is_some() {
+                        result = Action::check_count(action, count);
+                    }
                     scenario_edited |= count > 0
                         || matches!(
                             action,
@@ -560,8 +630,9 @@ impl Resources {
                     true
                 }
             };
-            self.edit_revision += u64::from(accepted);
+            self.edit_revision += u64::from(accepted && live.is_none());
         }
+        self.request = request;
         if let Ok(zones) = self.requests.buildings.try_recv() {
             self.display
                 .set_buildings(device, queue, &zones, self.scene.shift());
@@ -603,7 +674,10 @@ impl Resources {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_tick);
         self.last_tick = now;
-        let steps = if reset_time {
+        let steps = if let Some(n) = manual {
+            self.ticks.reset(request.step_ticket, false);
+            n
+        } else if reset_time {
             0
         } else {
             self.ticks
@@ -623,6 +697,13 @@ impl Resources {
             self.progress.population = self.scene.population();
         }
         self.progress.fps = self.ticks.fps();
+        if let Some(command) = live {
+            if manual.is_none() && result.is_ok() {
+                self.edit_revision += 1;
+                let _ = self.requests.live_applied.try_send(());
+            }
+            command.finish(result);
+        }
         self.progress.clock = self.scene.time().clock;
         self.progress.frames += 1;
         self.window_frames += 1;
@@ -635,6 +716,7 @@ impl Resources {
         let _ = self.events.try_send(Event::Progress(self.progress));
         if let Ok(capture) = self.requests.observations.try_recv() {
             capture
+                .with_playback(request.playing, request.rate)
                 .with_viewport(
                     request.view,
                     self.scene.shift(),
@@ -1517,9 +1599,10 @@ mod tests {
         client.tool("backend_capabilities");
         listener.clients().unwrap()[0].set_map_read(true);
         let mut session = ca_app::map_session::MapSession::<()>::new(document);
-        let mut observe = |client: &mut mcp_client::Client,
-                           session: &ca_app::map_session::MapSession<()>,
-                           paint| {
+        let observe = |prepare: &mut dyn FnMut(&Commands, Paint) -> Progress,
+                       client: &mut mcp_client::Client,
+                       session: &ca_app::map_session::MapSession<()>,
+                       paint| {
             client.with_owner(
                 &listener,
                 |c| c.tool("map_snapshot"),
@@ -1537,7 +1620,7 @@ mod tests {
             )["structuredContent"]
                 .clone()
         };
-        let first = observe(&mut client, &session, state);
+        let first = observe(&mut prepare, &mut client, &session, state);
         assert_eq!(first["vehicles"][0]["cell"], 1);
         listener.clients().unwrap()[0].set_network_edit(true);
         let result=client.with_owner(&listener,|c|c.request("tools/call",serde_json::json!({
@@ -1551,13 +1634,13 @@ mod tests {
             request.network(&mut session,|edit|commands.network_edit(edit));
         });
         assert_eq!(result["structuredContent"]["status"], "accepted");
-        let linked = observe(&mut client, &session, state);
+        let linked = observe(&mut prepare, &mut client, &session, state);
         assert_ne!(linked["editRevision"], first["editRevision"]);
         let step = Paint {
             step_ticket: 1,
             ..state
         };
-        let ticked = observe(&mut client, &session, step);
+        let ticked = observe(&mut prepare, &mut client, &session, step);
         assert_eq!(ticked["tick"], 1);
         assert_eq!(ticked["editRevision"], linked["editRevision"]);
         assert!(
@@ -1568,6 +1651,7 @@ mod tests {
                 .any(|car| car["street"] == 1 && car["lane"] == 1 && car["cell"] == 4)
         );
         let changed = observe(
+            &mut prepare,
             &mut client,
             &session,
             Paint {
@@ -1578,6 +1662,57 @@ mod tests {
         assert_eq!(changed["tick"], 1);
         assert_ne!(changed["editRevision"], ticked["editRevision"]);
         assert_eq!(changed["generationOverride"], 0.8);
+        let grant = listener.clients().unwrap()[0].clone();
+        let arguments = serde_json::json!({"mapSession":changed["mapSession"],"revision":changed["revision"],"ticks":3});
+        let call = |c: &mut mcp_client::Client| {
+            c.request(
+                "tools/call",
+                serde_json::json!({"name":"simulation_step","arguments":arguments}),
+            )
+        };
+        assert_eq!(
+            call(&mut client)["structuredContent"]["code"],
+            "access_denied"
+        );
+        grant.set_execution(true);
+        let stepped = client.with_owner(&listener, call, |request| {
+            let command = request.live(&session, false, false).unwrap();
+            assert!(commands.live(command));
+            prepare(&commands, step);
+        });
+        assert_eq!(stepped["structuredContent"]["status"], "applied");
+        let after = observe(&mut prepare, &mut client, &session, step);
+        assert_eq!(after["tick"], 4);
+        assert_eq!(after["playing"], false);
+        assert_eq!(after["rate"], 10.0);
+        // A local pan changes the observation but keeps cell targets valid.
+        session.presentation_changed();
+        let stale = client.with_owner(&listener, call, |request| {
+            request.live(&session, false, false);
+        });
+        assert_eq!(stale["structuredContent"]["code"], "state_changed");
+        let target = serde_json::json!({
+            "name":"simulation_control","arguments":{
+                "mapSession":changed["mapSession"],"targetRevision":changed["targetRevision"],
+                "change":{"type":"disrupt","street":1,"lane":0,"cell":2,"kind":"cone"}
+            }
+        });
+        let targeted = client.with_owner(
+            &listener,
+            |c| c.request("tools/call", target),
+            |request| {
+                let command = request.live(&session, false, false).unwrap();
+                assert!(commands.live(command));
+                prepare(&commands, step);
+            },
+        );
+        assert_eq!(targeted["structuredContent"]["status"], "applied");
+        let observed = observe(&mut prepare, &mut client, &session, step);
+        assert_eq!(observed["tick"], 4);
+        assert_eq!(
+            observed["disruptions"],
+            serde_json::json!([{"street":1,"lane":0,"cell":2,"kind":"cone"}])
+        );
         client.disconnect();
     }
 
@@ -1619,8 +1754,11 @@ mod tests {
             })
         ));
         for index in 0..32 {
+            let QueuedEdit::Local(edit) = requests.edits.try_recv().unwrap() else {
+                panic!()
+            };
             assert_eq!(
-                requests.edits.try_recv().unwrap(),
+                edit,
                 Edit::Toggle(CellRef {
                     street: 0,
                     lane: 1,
@@ -1853,7 +1991,10 @@ mod tests {
             assert!(commands.edit(action));
         }
         for action in actions {
-            assert_eq!(requests.edits.try_recv().unwrap(), action);
+            let QueuedEdit::Local(edit) = requests.edits.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(edit, action);
         }
         assert!(requests.edits.try_recv().is_err());
     }
@@ -2188,10 +2329,10 @@ mod tests {
         }
         assert!(!commands.edit(Edit::Parking(32, None)));
         for building in 0..32 {
-            assert_eq!(
-                requests.edits.try_recv().unwrap(),
-                Edit::Parking(building, None)
-            );
+            let QueuedEdit::Local(edit) = requests.edits.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(edit, Edit::Parking(building, None));
         }
     }
     #[test]

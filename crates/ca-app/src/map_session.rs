@@ -89,6 +89,10 @@ impl<S> MapSession<S> {
         &self.document
     }
 
+    pub(crate) fn live_traffic(&mut self) -> &mut ca_core::traffic::TrafficModel {
+        self.document.model_mut()
+    }
+
     pub fn id(&self) -> uuid::Uuid {
         self.id
     }

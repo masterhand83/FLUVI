@@ -93,6 +93,9 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
   see `desktop_mcp/network.rs` and `desktop_mcp/snapshot.rs`.
   For [buildings and parking](desktop-mcp.md#buildings-and-parking) see
   `desktop_mcp/buildings.rs`, `Request::parking` and `App::handle_messages`.
+  For [live simulation and weather](desktop-mcp.md#live-simulation-and-weather)
+  see `desktop_mcp/live.rs`, `App::live_request`, `Resources::prepare`
+  and `desktop_mcp/snapshot.rs`.
   For [presentation and capture](desktop-mcp.md#presentation-and-capture)
   see `desktop_mcp/presentation.rs`, `render.rs` (`PresentationControls`,
   `Resources::prepare`) and `desktop_mcp/protocol.rs` (`Server::dispatch`).

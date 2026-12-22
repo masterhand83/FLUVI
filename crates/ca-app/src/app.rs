@@ -908,6 +908,50 @@ impl App {
         }
     }
 
+    fn live_request(&mut self, request: ca_app::desktop_mcp::Request, local_step: bool) {
+        use ca_app::desktop_mcp::Action;
+        let session = self.session.as_ref().expect("session");
+        let busy = local_step
+            || self.parking_pending.is_some()
+            || self.time_dialogs.is_open()
+            || session.document().editing_street().is_some()
+            || self.buildings.active()
+            || self.connection_draft.active();
+        let Some(live) = request.live(session, self.playing, busy) else {
+            return;
+        };
+        let action = live.action;
+        if let Action::Step(n) = action
+            && n > crate::timing::MAX_STEPS_PER_FRAME
+        {
+            return live.finish(Err("Desktop steps must contain 1 to 8 ticks."));
+        }
+        if !self.commands.live(live) {
+            return;
+        }
+        match action {
+            Action::Playing(true) => self.edit_pause.resume(&mut self.playing),
+            Action::Playing(false) => self.playing = false,
+            Action::Speed(rate) => self.rate = rate,
+            Action::Time(clock) => {
+                let mut session = self.session.take().expect("session");
+                session.reset_scenario_time(clock, self);
+                self.session = Some(session);
+                self.time.clock = clock;
+                self.progress.clock = clock;
+            }
+            Action::Rain(active, p) => {
+                self.scenarios.rain_active = active;
+                self.scenarios.rain_probability = p;
+                self.session
+                    .as_mut()
+                    .expect("session")
+                    .set_rain_probability(p);
+            }
+            Action::Step(_) | Action::Insert(_) | Action::Vehicles(_) | Action::Scenario(_) => {}
+        }
+    }
+
     fn mcp_request(
         &mut self,
         request: ca_app::desktop_mcp::Request,
@@ -1415,11 +1459,21 @@ impl eframe::App for App {
             ctx.request_repaint();
             return;
         }
+        if self.commands.live_applied.try_recv().is_ok() {
+            self.session
+                .as_mut()
+                .expect("session")
+                .presentation_changed();
+        }
         self.map_files(ctx);
         // Submit parking after local edits, at the same boundary as the parking form.
         let mut parking_request = None;
+        let mut live_request = None;
         let capture = self.mcp.next_request().and_then(|request| {
-            if request.is_parking() {
+            if request.is_live() {
+                live_request = Some(request);
+                None
+            } else if request.is_parking() {
                 parking_request = Some(request);
                 None
             } else {
@@ -1434,9 +1488,12 @@ impl eframe::App for App {
                     .map(|camera| camera.view()),
                 app.shell.road_appearance,
                 app.vehicle_heat,
+                app.playing,
+                app.rate,
             )
         };
         let before_ui = presentation(self);
+        let previous_step = self.step_ticket;
         self.scenario_library(ctx);
         if self.error.is_some() || self.smoke_frames.is_some_and(|n| self.progress.frames >= n) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1881,7 +1938,7 @@ impl eframe::App for App {
                 );
             }
         });
-        if before_ui != presentation(self) {
+        if self.commands.local_simulation_edit.replace(false) || before_ui != presentation(self) {
             self.session
                 .as_mut()
                 .expect("session")
@@ -1933,6 +1990,9 @@ impl eframe::App for App {
                 .commands
                 .observations
                 .try_send(capture.prepare(session, capacity));
+        }
+        if let Some(request) = live_request {
+            self.live_request(request, previous_step != self.step_ticket);
         }
         self.shell.overlays(ctx);
         if self.profiler {

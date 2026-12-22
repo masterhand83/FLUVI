@@ -23,11 +23,17 @@ pub struct MapSnapshot {
     pub(super) edit_revision: u64,
     /// Completed simulation ticks since the last time reset.
     pub(super) tick: u64,
+    pub(super) playing: bool,
+    /// Ticks per second while playing.
+    pub(super) rate: f64,
     /// Virtual day, hour, minute, second.
     clock: [u8; 4],
     generation_override: Option<f64>,
     profiles: Profiles,
     vehicles: Vec<Vehicle>,
+    rain: Rain,
+    /// Flood and other disruptions block these physical cells.
+    disruptions: Vec<Block>,
     buildings: Vec<super::buildings::Site>,
     parking: Vec<Parking>,
     /// All available samples, oldest first, including points outside the live chart.
@@ -36,6 +42,21 @@ pub struct MapSnapshot {
     streets: Vec<Street>,
     /// Zero-based registration order. All mappings in a link join the same street pair.
     connections: Vec<super::network::Link>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct Rain {
+    active: bool,
+    probability: f64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct Block {
+    street: usize,
+    lane: usize,
+    cell: usize,
+    #[serde(with = "super::live::Kind")]
+    kind: ca_core::disruptions::Disruption,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -204,7 +225,7 @@ pub(super) enum Direction {
 /// The listener expands the packed cells and measurements after capture.
 pub(super) struct Buffer {
     pub(super) snapshot: MapSnapshot,
-    cells: Vec<u8>,
+    cells: Vec<(u8, Option<ca_core::disruptions::Disruption>)>,
     history: Vec<ca_core::metrics::Point>,
 }
 
@@ -233,8 +254,18 @@ impl Buffer {
             {
                 return false;
             }
-            self.cells.extend_from_slice(road.cells());
+            self.cells.extend(
+                road.cells()
+                    .iter()
+                    .copied()
+                    .zip(road.disruptions().iter().copied()),
+            );
         }
+        let (active, probability) = map.model().rain();
+        snapshot.rain = Rain {
+            active,
+            probability,
+        };
         self.history.extend_from_slice(live.history);
         snapshot.edit_revision = live.edit_revision;
         snapshot.tick = live.tick;
@@ -259,7 +290,15 @@ impl Buffer {
             let length = road.cells_per_lane;
             let (cells, rest) = remaining.split_at(length * road.lanes.len());
             remaining = rest;
-            for (index, &state) in cells.iter().enumerate() {
+            for (index, &(state, mark)) in cells.iter().enumerate() {
+                if let Some(mark) = mark {
+                    snapshot.disruptions.push(Block {
+                        street,
+                        lane: index / length,
+                        cell: index % length,
+                        kind: mark,
+                    });
+                }
                 if (1..=6).contains(&state) {
                     snapshot.vehicles.push(Vehicle {
                         street,
@@ -300,6 +339,8 @@ impl MapSnapshot {
             target_revision: session.target_revision(),
             edit_revision: 0,
             tick: 0,
+            playing: false,
+            rate: 1.,
             generation_override: None,
             profiles: Profiles {
                 enabled: map.time().enabled,
@@ -307,6 +348,11 @@ impl MapSnapshot {
             },
             clock: map.time().clock.parts(),
             vehicles: Vec::new(),
+            disruptions: Vec::new(),
+            rain: Rain {
+                active: false,
+                probability: 0.1,
+            },
             buildings: map
                 .buildings()
                 .iter()

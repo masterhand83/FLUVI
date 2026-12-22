@@ -110,6 +110,13 @@ impl Panel {
                                 {
                                     client.set_network_edit(edit);
                                 }
+                                let mut execute = client.execution_granted();
+                                if ui
+                                    .checkbox(&mut execute, shell.tr("mcp.execution", &[]))
+                                    .changed()
+                                {
+                                    client.set_execution(execute);
+                                }
                                 let mut replace = client.replace_granted();
                                 if ui
                                     .checkbox(&mut replace, shell.tr("mcp.replace", &[]))

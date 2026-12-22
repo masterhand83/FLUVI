@@ -33,7 +33,7 @@ as New and Open. Clear the checkbox to revoke permission.
 Run the same executable with `--headless`. Keep standard input open. Connect
 the harness to the private Streamable HTTP URL printed on standard output.
 Anyone with that URL on the machine can read, edit, replace and step this
-process's map. Use `--headless --no-execution` to disable stepping for all
+process's map. Use `--headless --no-execution` to disable simulation control and stepping for all
 clients of that process. `backend_capabilities` reports `executionGranted`.
 Each launch gets a separate URL and a blank paused map. No window, display,
 or account is required. Close standard input to stop the process. Disconnecting
@@ -49,8 +49,9 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `project_new` | Headless | `{}` |
 | `project_import` | Headless | `{"mapJson":"{\"calles\":[]}"}` |
 | `workspace_replace` | Desktop | `{"source":"blank"}` or `{"source":"import","mapJson":"{\"calles\":[]}"}` |
-| `network_edit` | Both | `mapSession`, `revision`, `change` (see below) |
-| `simulation_step` | Headless | `mapSession`, `revision`, `ticks` (1–100) |
+| `network_edit` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` (see below) |
+| `simulation_step` | Both | `mapSession`, optional `revision`, `ticks` (1–8 desktop, 1–100 headless) |
+| `simulation_control` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` |
 | `map_presentation` | Both | `mapSession`, optional `revision`, `change` |
 | `map_capture` | Desktop | `{"view":"wholeMap"}` (default) or `{"view":"viewport"}` |
 
@@ -62,9 +63,10 @@ Grants apply to FLUVI operations. They do not control other tools in the harness
 Both servers listen only on `127.0.0.1` and reject browser origins.
 
 `map_snapshot` reports street geometry, vehicle positions, parking capacity
-and occupancy, connections, hourly profiles, and the full available metric history in time order. Scope
+and occupancy, connections, hourly profiles, playback, rain, disruptions,
+and the full available metric history in time order. Scope
 indices to `mapSession` and `revision`. Discard them after replacement or
-a geometry, network or presentation change, including manual camera movement.
+a geometry, network, simulation or presentation change, including manual camera movement.
 `editRevision` also tracks simulation edits such as a
 generation override. Normal ticks advance `tick` without changing these
 revisions. Use all four fields to identify the captured state.
@@ -114,10 +116,48 @@ and check the targets again. `busy` can indicate a full queue or an active
 editor. Invalid edits leave the network unchanged. Desktop street and lane
 edits pause traffic. Select Resume to run traffic again.
 
-`simulation_step` advances the headless map by the requested tick count.
+## Live simulation and weather
+
+On desktop, select **Allow control of playback, time, traffic and weather**
+for the client. Check `executionGranted`. Grant map access separately to
+read observations. Use a fresh `map_snapshot` before each edit.
+
+```json
+{"mapSession":"<session>","revision":3,"change":{"type":"disrupt","street":0,"lane":1,"cell":3,"kind":"flood"}}
+```
+
+Use these `change` objects with `simulation_control`. For a physical cell,
+include `revision` or `targetRevision` from the snapshot. All indices start
+at zero, including those for reverse lanes.
+
+| `type` | Fields and effect |
+| --- | --- |
+| `pause`, `resume` | Stop or start automatic ticks. Check `playing`. |
+| `speed` | `rate`: 1–60 ticks per second. |
+| `time` | `clock`: `[weekday,hour,minute,second]`, Sunday = 0, hour 0–23. Resets ticks, traffic, parking occupancy and metrics. Keeps disruptions and playback state. |
+| `insert` | `street`, `lane`, `cell`: put one vehicle in an empty cell. |
+| `clearVehicles`, `randomFill` | Clear vehicles or supply `probability` (0–1) to fill empty cells. Both keep blockers. |
+| `disrupt` | `street`, `lane`, `cell`, `kind`: `laneBlock`, `flood`, `pothole`, `worker`, `tree` or `cone`. Requires an empty cell without a parking endpoint. |
+| `removeDisruption`, `clearDisruptions` | Supply `street`, `lane`, `cell` to remove one blocker. Clear takes no fields. |
+| `rain` | `active` and `probability` (0–1). Each tick can flood one eligible cell. Stopping rain keeps existing floods. |
+| `instantFlood` | `percent`: integer 1–100. Adds up to that percentage of all cells, rounded to the nearest cell, limited by eligible empty cells. |
+| `massFlood` | Replace disruptions with floods outside lane 0. Vehicles and parking endpoints stay. |
+| `randomPotholes` | Replace disruptions with potholes using a 5% trial per eligible cell. |
+
+Flood blocks physical traffic cells. Inspect `disruptions`, `rain`, and
+`vehicles` in `map_snapshot`. A live command returns `status: applied`
+after the simulation owner applies it. A stale revision returns `state_changed`.
+While playing, traffic can move before the next observation.
+
+For an exact tick count, pause first. Then call `simulation_step`:
+
+```json
+{"mapSession":"<session>","revision":4,"ticks":3}
+```
+
 Each tick uses the current hour for generation and advances an active clock
 by two seconds after traffic moves. Check `tick`, `clock` and `vehicles` in
-the next snapshot. Use the transport controls for the visible map.
+the next snapshot.
 
 ## Buildings and parking
 

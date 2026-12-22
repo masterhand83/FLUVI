@@ -37,13 +37,14 @@ const IMPORT: &str = "project_import";
 const REPLACE: &str = "workspace_replace";
 const NETWORK_EDIT: &str = "network_edit";
 const STEP: &str = "simulation_step";
+const CONTROL: &str = "simulation_control";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Step {
     pub map_session: String,
     pub revision: Option<u64>,
-    /// Number of two-second ticks, 1 through 100.
+    /// Number of two-second ticks: 1–8 desktop, 1–100 headless.
     pub ticks: u32,
 }
 
@@ -166,7 +167,7 @@ struct Replaced {
 
 #[derive(JsonSchema, Serialize)]
 struct Edited {
-    /// Desktop: accepted for ordered rendering. Headless: applied to the simulation.
+    /// Live commands and headless edits: applied. Other desktop edits: accepted for rendering.
     status: String,
 }
 
@@ -264,7 +265,7 @@ impl ServerHandler for Server {
             ),
             tool::<Step, Edited>(
                 STEP,
-                "Advance the paused headless map by 1 to 100 ticks. Use mapSession and revision from map_snapshot. Headless only.",
+                "Advance a paused map by 1–8 ticks on desktop or 1–100 headless. Requires execution permission.",
             ),
             tool::<ImageRequest, ImageResult>(
                 CAPTURE,
@@ -273,6 +274,10 @@ impl ServerHandler for Server {
             tool::<super::presentation::Input, Edited>(
                 PRESENTATION,
                 "Set map background, reference image or desktop view. Requires network edit permission.",
+            ),
+            tool::<super::live::Input, Edited>(
+                CONTROL,
+                "Control playback, virtual time, vehicles, disruptions and rain. Flood blocks physical traffic cells. Use mapSession and revision from map_snapshot. Requires execution permission.",
             ),
         ]))
     }
@@ -336,17 +341,17 @@ impl ServerHandler for Server {
                 },
                 Err(_) => invalid(),
             },
-            STEP if !self.headless => tool_error(
-                "wrong_backend",
-                "Use desktop transport controls to step the visible simulation.",
-            ),
-            STEP if !self.client.execution_granted() => tool_error(
+            STEP | CONTROL if !self.client.execution_granted() => tool_error(
                 "access_denied",
-                "This headless process has execution disabled.",
+                "Simulation control requires execution permission.",
             ),
+            CONTROL => match serde_json::from_value(args.into()) {
+                Ok(input) => self.dispatch(Command::Live(input)).await,
+                Err(_) => invalid(),
+            },
             STEP => match serde_json::from_value::<Step>(args.into()) {
                 Ok(step) if (1..=100).contains(&step.ticks) => {
-                    self.dispatch(Command::Step(step)).await
+                    self.dispatch(Command::Live(step.into())).await
                 }
                 _ => invalid(),
             },
@@ -435,6 +440,9 @@ impl Server {
         }
         // Once accepted, a replacement must report the owner's actual result.
         match result.await {
+            Ok(Outcome::Applied) => CallToolResult::structured(json!(Edited {
+                status: "applied".into()
+            })),
             Ok(Outcome::Edited) => CallToolResult::structured(json!(Edited {
                 status: if self.headless { "applied" } else { "accepted" }.into()
             })),
