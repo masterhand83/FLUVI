@@ -147,6 +147,7 @@ impl Client {
 
 enum Outcome {
     LimitExceeded(&'static str),
+    ResourceExhausted,
     Progress(experiment::Progress),
     Record(Box<experiment::Record>),
     MissingJob,

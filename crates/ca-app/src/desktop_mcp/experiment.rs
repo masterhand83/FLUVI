@@ -11,6 +11,7 @@ use ca_core::{
 };
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 mod batch;
 pub(super) use batch::BatchStart;
 
@@ -99,7 +100,7 @@ enum Status {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Progress {
     #[serde(skip_serializing_if = "Option::is_none")]
-    batch: Option<batch::Counts>,
+    batch: Option<Box<batch::Counts>>,
     job_id: String,
     status: Status,
     requested_ticks: u64,
@@ -213,48 +214,36 @@ impl Jobs {
             if !self.runs.running()
                 && let Some(batch) = &mut self.batch
             {
-                batch.next(&mut self.runs, &mut self.isolated);
+                let current = self.runs.0.as_mut().expect("active batch");
+                self.isolated = batch.next(current);
             }
         }
         self.runs.running()
     }
 
     pub fn handle(&mut self, op: Operation, session: &MapSession<()>) -> Outcome {
-        if let Operation::Batch(start) = op {
-            if self.runs.running() {
-                return Outcome::Busy;
+        let map = match op {
+            Operation::Batch(_) if self.runs.running() => return Outcome::Busy,
+            Operation::Batch(start) => return self.start_batch(start, session),
+            Operation::Start(ref input) if !input.matches(session) => return Outcome::Changed,
+            Operation::Result(ref page) => {
+                if let Some(batch) = &self.batch {
+                    return batch.result(page, &self.runs);
+                }
+                session.document()
             }
-            return self.start_batch(start, session);
-        }
-        if let Operation::Result(page) = &op {
-            if let Some(batch) = &self.batch {
-                return batch.result(page, &self.runs);
-            }
-            if page.run_index.is_some() {
-                return Outcome::Invalid("Only batches accept runIndex.".into());
-            }
-        }
-        let starting = matches!(op, Operation::Start(_));
-        if let Operation::Start(input) = &op
-            && !input.matches(session)
-        {
-            return Outcome::Changed;
-        }
-        let map = if matches!(op, Operation::Cancel(_)) {
-            self.isolated.as_ref().unwrap_or(session.document())
-        } else {
-            session.document()
+            Operation::Cancel(_) => self.isolated.as_ref().unwrap_or(session.document()),
+            _ => session.document(),
         };
+        let starting = matches!(op, Operation::Start(_));
         let (mut response, seeded) = self.runs.apply(op, map, 0);
         if let Outcome::Progress(progress) = &mut response {
             if starting {
                 self.batch = None;
+                self.isolated = seeded;
             } else if let Some(batch) = &self.batch {
-                progress.batch = Some(batch.counts(progress.status));
+                batch.update_progress(progress);
             }
-        }
-        if seeded.is_some() {
-            self.isolated = seeded;
         }
         response
     }
@@ -423,6 +412,12 @@ impl ExperimentRuns {
             job.finish(Status::Cancelled, map);
         }
         if let Operation::Result(page) = op {
+            if page.run_index.is_some() {
+                return (
+                    Outcome::Invalid("Only batches accept runIndex.".into()),
+                    None,
+                );
+            }
             if job.status == Status::Running {
                 return (Outcome::Busy, None);
             }
@@ -440,21 +435,29 @@ struct Job {
     initial: StartingState,
     vehicles: Vec<Vehicle>,
     status: Status,
-    map_json: String,
+    map_json: Arc<str>,
     scenario_json: String,
     metrics: Metrics,
 }
 
 impl Job {
+    fn valid_ticks(ticks: u64) -> bool {
+        ticks > 0 && ticks.checked_mul(SECONDS_PER_TICK.into()).is_some()
+    }
+
+    fn final_speed(&self) -> f64 {
+        self.metrics.history().last().expect("completed tick").speed
+    }
+
     fn new(
         request: Input,
         source: &MapDocument,
         tick: u64,
-        supplied: Option<ca_core::scenario_json::Scenario>,
+        supplied: Option<(Arc<str>, ca_core::scenario_json::Scenario)>,
     ) -> Result<(Self, Option<MapDocument>), &'static str> {
         let ticks = request.run().ticks;
         let roads = &request.run().metric_streets;
-        if ticks == 0 || ticks.checked_mul(SECONDS_PER_TICK.into()).is_none() {
+        if !Self::valid_ticks(ticks) {
             return Err("Supply positive ticks with a duration that fits in u64 seconds.");
         }
         let mut selected = vec![false; source.model().streets().len()];
@@ -468,10 +471,15 @@ impl Job {
             }
             *flag = true;
         }
-        let (map_json, working) = source
-            .experiment_inputs()
-            .map_err(|_| "Cannot capture the working scenario.")?;
-        let scenario = supplied.unwrap_or(working);
+        let (map_json, scenario, probability) = if let Some((json, scenario)) = supplied {
+            let probability = scenario.probability();
+            (json, scenario, probability)
+        } else {
+            let (json, scenario) = source
+                .experiment_inputs()
+                .map_err(|_| "Cannot capture the working scenario.")?;
+            (json.into(), scenario, source.model().rain().1)
+        };
         let seeded = if let Input::Fresh(request) = &request {
             let [d, h, m, s] = request.initial.clock;
             let clock = Clock::new(d, h, m, s).ok_or("Invalid initial clock.")?;
@@ -481,7 +489,7 @@ impl Job {
                 .map_err(|_| "Cannot restore the working scenario.")?;
             let active = source.model().rain().0;
             map.model_mut()
-                .set_rain(active, scenario.probability())
+                .set_rain(active, probability)
                 .expect("working rain");
             map.model_mut()
                 .set_generation_override(source.model().generation_override())
@@ -504,7 +512,16 @@ impl Job {
             } else {
                 Status::Failed
             };
-        let mut vehicles = Vec::with_capacity(streets.iter().map(|s| s.cells().len()).sum());
+        let mut vehicles = Vec::new();
+        let status = if status == Status::Running
+            && vehicles
+                .try_reserve_exact(streets.iter().map(|s| s.cells().len()).sum())
+                .is_err()
+        {
+            Status::Failed
+        } else {
+            status
+        };
         if status == Status::Failed {
             Vehicle::collect_into(map, &mut vehicles);
         }
@@ -543,7 +560,7 @@ impl Job {
             complete: self.status == Status::Completed,
             error_code: (self.status == Status::Failed).then_some("resource_exhausted"),
             error: (self.status == Status::Failed)
-                .then(|| "Cannot allocate metric history.".into()),
+                .then(|| "Cannot allocate experiment buffers.".into()),
         }
     }
 
@@ -559,7 +576,7 @@ impl Job {
             schema_version: 1,
             fluvi_version: env!("CARGO_PKG_VERSION").into(),
             request: self.request.clone(),
-            map_json: self.map_json.clone(),
+            map_json: self.map_json.to_string(),
             scenario_json: self.scenario_json.clone(),
             initial: self.initial.clone(),
             interventions: self.interventions.clone(),

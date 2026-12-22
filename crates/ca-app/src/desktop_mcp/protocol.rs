@@ -669,6 +669,9 @@ impl Server {
             }
             Ok(Outcome::Invalid(message)) => tool_error("invalid_input", &message),
             Ok(Outcome::LimitExceeded(message)) => tool_error("limit_exceeded", message),
+            Ok(Outcome::ResourceExhausted) => {
+                tool_error("resource_exhausted", "Cannot allocate batch storage.")
+            }
             Ok(Outcome::Snapshot(buffer)) if self.client.map_read_granted() => {
                 CallToolResult::structured(json!(buffer.into_snapshot()))
             }

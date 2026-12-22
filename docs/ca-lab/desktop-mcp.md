@@ -242,8 +242,11 @@ Pass `jobId` to `experiment_status` or `experiment_cancel`. Check
 `batch.completedRuns`, `batch.totalRuns` and `batch.runIndex` (zero-based).
 Tick counts and seconds refer to that run. A cancellation or failure stops
 the batch. Earlier results remain available until the next accepted start.
-If FLUVI cannot reserve the measurement history, the affected run reports
-`failed`, `errorCode: "resource_exhausted"` and zero completed ticks.
+If FLUVI cannot reserve storage for the batch, the start request returns
+`resource_exhausted`. If it cannot reserve measurement or vehicle storage
+for a run, that run reports `failed`, `errorCode: "resource_exhausted"`
+and zero completed ticks. If a later run cannot start, check `setup_failed`
+in `experiment_status`. Only runs that started have result records.
 
 For `experiment_result`, add `runIndex` to `jobId` and keep both when
 paging. You can read completed runs while later runs execute. Each record
@@ -404,7 +407,8 @@ snapshots and stepping remain available without a display.
 ## Verification
 
 - `cargo nextest run --locked -p ca-app --test mcp_desktop batch_` checks
-  explicit combinations, known traffic outcomes and speed comparisons.
+  explicit combinations, known traffic outcomes, speed comparisons, optional
+  limits and result retention after cancellation or resource failure.
 - `cargo nextest run --locked -p ca-app --bin ca-app --test mcp_desktop visible_`
   checks seeded starts, live continuation, recorded edits and step limits.
   In a native window, start a 25-tick experiment. Click Clear Vehicles during

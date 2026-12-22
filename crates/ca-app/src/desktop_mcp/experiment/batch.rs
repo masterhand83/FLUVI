@@ -42,6 +42,7 @@ pub(super) struct Batch {
     baseline: MapDocument,
     pending: std::vec::IntoIter<(Input, Scenario)>,
     finished: Vec<Job>,
+    setup_failure: Option<(u64, &'static str)>,
 }
 
 impl Jobs {
@@ -65,16 +66,37 @@ impl Jobs {
         {
             return Outcome::LimitExceeded("The requested ticks exceed maxTotalTicks.");
         }
-        let baseline = session.document();
+        let source = session.document();
+        let Ok((json, _)) = source.experiment_inputs() else {
+            return Outcome::Invalid("Cannot capture the working configuration.".into());
+        };
+        // Validate against the same normalized street IDs used for every seeded run.
+        let Ok(mut baseline) = MapDocument::parse_seeded(&json, 0) else {
+            return Outcome::Invalid("Cannot reconstruct the working map.".into());
+        };
+        let (active, probability) = source.model().rain();
+        baseline
+            .model_mut()
+            .set_rain(active, probability)
+            .expect("working rain");
+        baseline
+            .model_mut()
+            .set_generation_override(source.model().generation_override())
+            .expect("working generation");
         let mut plan = Vec::new();
+        let mut finished = Vec::new();
+        if plan.try_reserve_exact(start.runs.len()).is_err()
+            || finished
+                .try_reserve_exact(start.runs.len().saturating_sub(1))
+                .is_err()
+        {
+            return Outcome::ResourceExhausted;
+        }
         for (index, run) in start.runs.into_iter().enumerate() {
             let Ok(scenario) = Scenario::parse(&run.scenario_json) else {
                 return Outcome::Invalid(format!("Invalid scenario at run {index}."));
             };
-            if scenario.validate(baseline).is_err()
-                || run.ticks == 0
-                || run.ticks.checked_mul(SECONDS_PER_TICK.into()).is_none()
-            {
+            if scenario.validate(&baseline).is_err() || !Job::valid_ticks(run.ticks) {
                 return Outcome::Invalid(format!(
                     "Check scenario compatibility and ticks at run {index}."
                 ));
@@ -97,14 +119,15 @@ impl Jobs {
         let Some((input, scenario)) = pending.next() else {
             return Outcome::Invalid("Supply at least one run.".into());
         };
-        let (job, map) = match Job::new(input, baseline, 0, Some(scenario)) {
+        let (job, map) = match Job::new(input, &baseline, 0, Some((json.into(), scenario))) {
             Ok(pair) => pair,
             Err(error) => return Outcome::Invalid(error.into()),
         };
         let batch = Batch {
-            baseline: baseline.clone(),
+            baseline,
             pending,
-            finished: Vec::new(),
+            finished,
+            setup_failure: None,
         };
         let mut progress = job.progress();
         progress.batch = Some(batch.counts(job.status));
@@ -116,25 +139,51 @@ impl Jobs {
 }
 
 impl Batch {
-    pub(super) fn counts(&self, status: Status) -> Counts {
-        Counts {
-            total_runs: self.finished.len() + 1 + self.pending.len(),
-            completed_runs: self.finished.len() + usize::from(status == Status::Completed),
-            run_index: self.finished.len(),
+    pub(super) fn update_progress(&self, progress: &mut Progress) {
+        let mut counts = self.counts(progress.status);
+        if let Some((ticks, message)) = self.setup_failure {
+            counts.run_index += 1;
+            progress.status = Status::Failed;
+            progress.requested_ticks = ticks;
+            progress.actual_ticks = 0;
+            progress.simulated_seconds = 0;
+            progress.complete = false;
+            progress.error_code = Some("setup_failed");
+            progress.error = Some(message.into());
         }
+        progress.batch = Some(counts);
     }
 
-    pub(super) fn next(&mut self, runs: &mut ExperimentRuns, isolated: &mut Option<MapDocument>) {
-        let Some((input, scenario)) = self.pending.next() else {
-            return;
+    fn counts(&self, status: Status) -> Box<Counts> {
+        Box::new(Counts {
+            total_runs: self.finished.len()
+                + 1
+                + self.pending.len()
+                + usize::from(self.setup_failure.is_some()),
+            completed_runs: self.finished.len() + usize::from(status == Status::Completed),
+            run_index: self.finished.len(),
+        })
+    }
+
+    pub(super) fn next(&mut self, current: &mut Job) -> Option<MapDocument> {
+        let (input, scenario) = self.pending.next()?;
+        let ticks = input.run().ticks;
+        let (mut job, map) = match Job::new(
+            input,
+            &self.baseline,
+            0,
+            Some((current.map_json.clone(), scenario)),
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.setup_failure = Some((ticks, error));
+                return None;
+            }
         };
-        let (mut job, map) = Job::new(input, &self.baseline, 0, Some(scenario))
-            .expect("validated batch with fixed configuration");
-        let previous = runs.0.take().expect("active batch");
-        job.id.clone_from(&previous.id);
-        self.finished.push(previous);
-        runs.0 = Some(job);
-        *isolated = map;
+        job.id.clone_from(&current.id);
+        current.vehicles.shrink_to_fit();
+        self.finished.push(std::mem::replace(current, job));
+        map
     }
 
     pub(super) fn result(&self, page: &Page, runs: &ExperimentRuns) -> Outcome {
@@ -161,9 +210,9 @@ impl Batch {
             counts.run_index = index;
             record.progress.batch = Some(counts);
             if job.status == Status::Completed {
-                let speed = |job: &Job| job.metrics.history().last().expect("completed tick").speed;
-                record.speed_delta_percentage_points =
-                    Some(speed(job) - speed(self.finished.first().unwrap_or(current)));
+                record.speed_delta_percentage_points = Some(
+                    job.final_speed() - self.finished.first().unwrap_or(current).final_speed(),
+                );
             }
         }
         response

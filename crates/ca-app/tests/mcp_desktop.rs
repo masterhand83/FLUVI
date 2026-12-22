@@ -500,6 +500,15 @@ fn seeded_experiment_rebuilds_traffic_clock_and_metrics_after_random_use() {
     assert!(child.wait().unwrap().success());
 }
 
+fn clear_scenario(client: &mut Client, map: &serde_json::Value) -> serde_json::Value {
+    scenario(
+        client,
+        "scenario_capture",
+        map,
+        json!({"name":"Clear","id":"clear"}),
+    )
+}
+
 #[test]
 fn batch_compares_explicit_runs_from_one_seeded_baseline() {
     let (mut child, mut client) = headless();
@@ -513,12 +522,7 @@ fn batch_compares_explicit_runs_from_one_seeded_baseline() {
         "applied"
     );
     let map = client.tool("map_snapshot")["structuredContent"].clone();
-    let clear = scenario(
-        &mut client,
-        "scenario_capture",
-        &map,
-        json!({"name":"Clear","id":"clear"}),
-    );
+    let clear = clear_scenario(&mut client, &map);
     let map = apply_control(
         &mut client,
         &map,
@@ -564,6 +568,13 @@ fn batch_compares_explicit_runs_from_one_seeded_baseline() {
                 result["speedDeltaPercentagePoints"],
                 if index == 1 { -100.0 } else { 0.0 }
             );
+        } else {
+            // Seed 7: draw 1 is 0.0168, draw 2 selects state 6.
+            assert_eq!(result["initialVehicles"][0]["cell"], 1);
+            assert_eq!(
+                result["vehicles"][0],
+                json!({"street":0,"lane":0,"cell":3,"state":6})
+            );
         }
     }
     assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
@@ -591,12 +602,7 @@ fn batch_progress(
 fn batch_retains_results_after_later_cancellation_or_resource_failure() {
     let (mut child, mut client) = headless();
     let map = network(&mut client);
-    let clear = scenario(
-        &mut client,
-        "scenario_capture",
-        &map,
-        json!({"name":"Clear","id":"clear"}),
-    );
+    let clear = clear_scenario(&mut client, &map);
     for (ticks, status) in [(5_000_000, "cancelled"), (u64::MAX / 2, "failed")] {
         let start = call_tool(
             &mut client,
@@ -644,12 +650,7 @@ fn batch_retains_results_after_later_cancellation_or_resource_failure() {
 fn batch_checks_user_limits_before_replacing_results() {
     let (mut child, mut client) = headless();
     let map = network(&mut client);
-    let clear = scenario(
-        &mut client,
-        "scenario_capture",
-        &map,
-        json!({"name":"Clear","id":"clear"}),
-    );
+    let clear = clear_scenario(&mut client, &map);
     let mut input = json!({
         "mapSession":map["mapSession"],"revision":map["revision"],"metricStreets":[0],
         "initial":{"clock":[1,0,0,0],"fillProbability":0},
