@@ -270,27 +270,41 @@ impl TrafficScene {
     }
 
     fn pack(&mut self) {
-        for (target, ((value, mark), appearance)) in
-            self.cells
-                .iter_mut()
-                .zip(self.document.model().streets().iter().flat_map(|street| {
-                    street
-                        .cells()
-                        .iter()
-                        .zip(street.disruptions())
-                        .zip(street.vehicle_appearances())
-                }))
+        for (target, value) in self
+            .cells
+            .iter_mut()
+            .zip(Self::packed_cells(&self.document))
         {
-            *target = u32::from(*value)
-                | if *value == 7 {
-                    mark.map_or(0, |m| (m as u32) << 8)
-                } else if (1..=6).contains(value) {
-                    u32::from(*appearance) << 16
-                } else {
-                    0
-                };
+            *target = value;
         }
         self.edited = false;
+    }
+
+    /// Sample only dynamic traffic for a read-only display of the same geometry.
+    pub fn packed_cells(
+        document: &ca_core::map_json::MapDocument,
+    ) -> impl Iterator<Item = u32> + '_ {
+        document
+            .model()
+            .streets()
+            .iter()
+            .flat_map(|street| {
+                street
+                    .cells()
+                    .iter()
+                    .zip(street.disruptions())
+                    .zip(street.vehicle_appearances())
+            })
+            .map(|((value, mark), appearance)| {
+                u32::from(*value)
+                    | if *value == 7 {
+                        mark.map_or(0, |m| (m as u32) << 8)
+                    } else if (1..=6).contains(value) {
+                        u32::from(*appearance) << 16
+                    } else {
+                        0
+                    }
+            })
     }
 
     /// Install a seeded simulation of this same map. Keep the original street
@@ -812,8 +826,12 @@ impl TrafficDisplay {
     }
 
     pub fn upload(&self, queue: &wgpu::Queue, scene: &TrafficScene) {
-        if !scene.cells().is_empty() {
-            queue.write_buffer(&self.state, 0, bytemuck::cast_slice(scene.cells()));
+        self.upload_cells(queue, scene.cells());
+    }
+
+    pub fn upload_cells(&self, queue: &wgpu::Queue, cells: &[u32]) {
+        if !cells.is_empty() {
+            queue.write_buffer(&self.state, 0, bytemuck::cast_slice(cells));
         }
     }
 

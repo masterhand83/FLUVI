@@ -8,9 +8,12 @@ use ca_app::{
     shell::Shell,
 };
 use eframe::egui;
+#[path = "mcp_timeline.rs"]
+mod timeline;
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) timeline: timeline::Timeline,
     open: bool,
     listener: Option<Listener>,
     clients: Vec<Arc<Client>>,
@@ -37,10 +40,13 @@ impl Panel {
         self.listener.as_ref()?.next_request()
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, shell: &Shell) {
-        if !self.open {
-            return;
-        }
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        shell: &Shell,
+        commands: &crate::render::Commands,
+        visible: Option<ca_app::desktop_mcp::VisibleActivity>,
+    ) {
         let Some(listener) = &self.listener else {
             return;
         };
@@ -53,6 +59,12 @@ impl Panel {
         {
             self.clients = clients;
             self.refreshed = Some(Instant::now());
+        }
+        self.timeline.update(listener, visible);
+        self.timeline
+            .show(ctx, shell, commands, !self.clients.is_empty());
+        if !self.open {
+            return;
         }
         let mut retry = false;
         egui::Window::new(shell.tr("mcp.title", &[]))
@@ -83,6 +95,9 @@ impl Panel {
                     return;
                 }
                 ui.separator();
+                if ui.button(shell.tr("activity.title", &[])).clicked() {
+                    self.timeline.open = true;
+                }
                 ui.label(shell.tr("mcp.accessHelp", &[]));
                 if self.clients.is_empty() {
                     ui.weak(shell.tr("mcp.noClients", &[]));

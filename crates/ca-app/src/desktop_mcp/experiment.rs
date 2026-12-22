@@ -1,4 +1,4 @@
-//! Shared run records. Only headless jobs own a separate simulation.
+//! Shared records for visible experiments and isolated simulations.
 use super::{
     Outcome,
     snapshot::{Sample, Vehicle},
@@ -13,7 +13,9 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod batch;
+mod desktop;
 pub(super) use batch::BatchStart;
+pub use desktop::{BatchActivity, DesktopBatches, RunLabel, VisibleActivity, WatchFrame};
 
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -89,7 +91,7 @@ pub(super) enum Operation {
 
 #[derive(Clone, Copy, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-enum Status {
+pub enum Status {
     Running,
     Completed,
     Cancelled,
@@ -271,6 +273,8 @@ impl super::Request {
         };
         let error = if !self.client.execution_granted() || !self.client.map_read_granted() {
             Outcome::Denied
+        } else if matches!(op, Operation::Batch(_)) && busy {
+            Outcome::Busy
         } else if let Operation::Start(input) = op {
             if !input.matches(session) {
                 Outcome::Changed

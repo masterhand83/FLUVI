@@ -70,6 +70,7 @@ pub(super) fn router(
     path: &str,
     clients: Arc<Clients>,
     requests: Sender<super::Request>,
+    activity: Sender<super::ToolActivity>,
 ) -> Router {
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts([format!("127.0.0.1:{port}")])
@@ -84,6 +85,7 @@ pub(super) fn router(
                 headless: clients.headless,
                 client: clients.connect()?,
                 requests: requests.clone(),
+                activity: activity.clone(),
             })
         },
         Arc::new(sessions),
@@ -107,6 +109,7 @@ async fn reject_replay(request: Request, next: Next) -> Response {
 }
 
 struct Server {
+    activity: Sender<super::ToolActivity>,
     retained: std::sync::Mutex<Option<Arc<MapSnapshot>>>,
     headless: bool,
     client: Arc<Client>,
@@ -331,7 +334,7 @@ impl ServerHandler for Server {
             ),
             tool::<experiment::BatchStart, experiment::Progress>(
                 BATCH,
-                "Headless only. Run explicit scenario and seed pairs in order from one snapshot. Use experiment_status, experiment_cancel and experiment_result with jobId.",
+                "Run explicit scenario and seed pairs in order on an isolated copy. Use experiment_status, experiment_cancel and experiment_result with jobId.",
             ),
             tool::<experiment::Continue, experiment::Progress>(
                 CONTINUE,
@@ -375,8 +378,6 @@ impl ServerHandler for Server {
                 };
                 if self.headless && name == CONTINUE {
                     tool_error("desktop_required", "Use a visible FLUVI workspace.")
-                } else if !self.headless && name == BATCH {
-                    tool_error("headless_required", "Use a headless FLUVI workspace.")
                 } else if !self.client.execution_granted() || !self.client.map_read_granted() {
                     denied()
                 } else if let Ok(op) = operation {
@@ -567,6 +568,17 @@ impl ServerHandler for Server {
             },
             _ => return Err(ErrorData::invalid_params("Unknown FLUVI tool.", None)),
         };
+        // Only known tool identifiers and outcomes cross into the desktop log.
+        let failed = result.is_error == Some(true);
+        if !self.headless
+            && !matches!(name, CAPABILITIES | STATUS)
+            && (failed || !matches!(name, START | CONTINUE | BATCH | CANCEL))
+        {
+            let _ = self.activity.try_send(super::ToolActivity {
+                tool: name.into(),
+                failed,
+            });
+        }
         Ok(result.into())
     }
 }

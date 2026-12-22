@@ -1,7 +1,10 @@
 //! Loopback MCP listener and the application boundary for both map owners.
 mod buildings;
 mod experiment;
-pub use experiment::{ExperimentRequest, ExperimentRuns, Origin};
+pub use experiment::{
+    BatchActivity, DesktopBatches, ExperimentRequest, ExperimentRuns, Origin, RunLabel,
+    Status as RunStatus, VisibleActivity, WatchFrame,
+};
 mod live;
 mod network;
 mod presentation;
@@ -360,12 +363,18 @@ impl Observation {
 
 /// Owns the listener and sessions. Dropping it closes both before returning.
 pub struct Listener {
+    activity: Receiver<ToolActivity>,
     port: u16,
     status: Status,
     clients: Arc<Clients>,
     requests: Receiver<Request>,
     path: String,
     worker: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
+}
+
+pub struct ToolActivity {
+    pub tool: String,
+    pub failed: bool,
 }
 
 impl Listener {
@@ -376,7 +385,9 @@ impl Listener {
     fn bind(port: u16, headless_access: Option<u8>) -> Self {
         let headless = headless_access.is_some();
         let (request_tx, requests) = bounded(4);
+        let (activity_tx, activity) = bounded(32);
         let mut server = Self {
+            activity,
             port,
             status: Status::Unavailable,
             clients: Arc::new(Clients {
@@ -408,6 +419,7 @@ impl Listener {
                 &server.path,
                 server.clients.clone(),
                 request_tx,
+                activity_tx,
             );
             let (stop, stopped) = oneshot::channel();
             let worker = std::thread::Builder::new()
@@ -468,6 +480,10 @@ impl Listener {
 
     pub fn next_request(&self) -> Option<Request> {
         self.requests.try_recv().ok()
+    }
+
+    pub fn recent(&self) -> impl Iterator<Item = ToolActivity> + '_ {
+        self.activity.try_iter()
     }
 }
 

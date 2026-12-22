@@ -12,6 +12,7 @@ use ca_app::desktop_mcp::{Action, Live, Observation, Origin, Simulation};
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
+    pub activity: Option<ca_app::desktop_mcp::VisibleActivity>,
     pub experiment: bool,
     pub clock: ca_core::virtual_time::Clock,
     pub frames: u64,
@@ -167,6 +168,7 @@ struct RoadControls {
 }
 
 enum QueuedEdit {
+    CancelVisible(uuid::Uuid),
     Local(Edit),
     Agent(Edit),
     Override(Option<f64>),
@@ -175,6 +177,7 @@ enum QueuedEdit {
 }
 
 pub struct Commands {
+    pub watch: Sender<WatchView>,
     pub live_applied: Receiver<()>,
     pub local_simulation_edit: std::cell::Cell<bool>,
     pub observations: Sender<Observation>,
@@ -198,6 +201,7 @@ pub struct Commands {
 }
 
 pub struct Requests {
+    watch: Receiver<WatchView>,
     live_applied: Sender<()>,
     observations: Receiver<Observation>,
     roads: Receiver<RoadControls>,
@@ -216,6 +220,7 @@ pub struct Requests {
 }
 
 pub fn command_channel() -> (Commands, Requests) {
+    let (watch_tx, watch) = bounded(1);
     let (applied, live_applied) = bounded(1);
     let (observations_tx, observations) = bounded(1);
     let (roads_tx, roads) = bounded(1);
@@ -233,6 +238,7 @@ pub fn command_channel() -> (Commands, Requests) {
     let (replacement_tx, replacement) = bounded(1);
     (
         Commands {
+            watch: watch_tx,
             live_applied,
             local_simulation_edit: Default::default(),
             observations: observations_tx,
@@ -255,6 +261,7 @@ pub fn command_channel() -> (Commands, Requests) {
             replacement: replacement_tx,
         },
         Requests {
+            watch,
             live_applied: applied,
             observations,
             roads,
@@ -425,6 +432,10 @@ impl Commands {
             .try_send(QueuedEdit::Experiment(Box::new(request)));
     }
 
+    pub fn cancel_visible(&self, id: uuid::Uuid) -> bool {
+        self.edits.try_send(QueuedEdit::CancelVisible(id)).is_ok()
+    }
+
     pub fn agent_edit(&self, edit: Edit) -> bool {
         self.edits.try_send(QueuedEdit::Agent(edit)).is_ok()
     }
@@ -447,6 +458,7 @@ impl Commands {
 }
 
 pub struct Resources {
+    watch: Option<WatchDisplay>,
     experiments: ca_app::desktop_mcp::ExperimentRuns,
     edit_revision: u64,
     road_preview: Option<std::sync::Arc<ca_gpu::RoadPreview>>,
@@ -479,6 +491,7 @@ impl Resources {
         let span = scene.extent().map(|v| v as f32);
         Self {
             edit_revision: 0,
+            watch: None,
             experiments: Default::default(),
             road_preview: None,
             road_error: None,
@@ -572,6 +585,15 @@ impl Resources {
                 Origin::Agent
             };
             let edit = match item {
+                QueuedEdit::CancelVisible(id) => {
+                    if self.experiments.cancel_visible(id, self.scene.document()) {
+                        request.playing = false;
+                        self.ticks.reset(request.step_ticket, false);
+                        reset_time = true;
+                        self.edit_revision += 1;
+                    }
+                    break;
+                }
                 QueuedEdit::Experiment(command) => {
                     let fresh = command.fresh();
                     if let Some(playing) = self.experiments.handle(*command, &mut self.scene) {
@@ -882,6 +904,8 @@ impl Resources {
             command.finish(result);
         }
         self.progress.experiment = self.experiments.running();
+        self.progress.activity = self.experiments.activity();
+        self.prepare_watch(device, queue);
         self.progress.clock = self.scene.time().clock;
         self.progress.frames += 1;
         self.window_frames += 1;
@@ -1004,6 +1028,69 @@ impl Resources {
     }
 }
 
+pub struct WatchView {
+    pub frame: Option<ca_app::desktop_mcp::WatchFrame>,
+    pub size: [f32; 2],
+    pub pan: [f32; 2],
+    pub zoom: Option<([f32; 2], f32)>,
+}
+
+struct WatchDisplay {
+    scene: std::sync::Arc<TrafficScene>,
+    display: TrafficDisplay,
+    camera: ca_core::camera::Camera,
+}
+
+impl Resources {
+    fn prepare_watch(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let Ok(view) = self.requests.watch.try_recv() else {
+            self.watch = None;
+            return;
+        };
+        if let Some(frame) = view.frame {
+            if self
+                .watch
+                .as_ref()
+                .is_none_or(|w| !std::sync::Arc::ptr_eq(&w.scene, &frame.scene))
+            {
+                let scene = frame.scene;
+                let display = TrafficDisplay::new(device, &scene, self.format);
+                let camera =
+                    ca_core::camera::Camera::fit(scene.extent().map(|n| n as f32), view.size);
+                self.watch = Some(WatchDisplay {
+                    scene,
+                    display,
+                    camera,
+                });
+            }
+            self.watch
+                .as_ref()
+                .unwrap()
+                .display
+                .upload_cells(queue, &frame.cells);
+        }
+        if let Some(w) = &mut self.watch {
+            w.camera.resize(view.size);
+            if view.pan != [0., 0.] {
+                w.camera.pan(view.pan);
+            }
+            if let Some((point, factor)) = view.zoom {
+                w.camera.zoom_at(point, factor);
+            }
+            let camera = w.camera.view();
+            w.display.set_view(queue, camera);
+            let _ = w.display.update_roads(
+                device,
+                queue,
+                &w.scene,
+                self.road_appearance,
+                camera,
+                self.road_pixels,
+            );
+        }
+    }
+}
+
 impl CallbackTrait for PaintCallback {
     fn prepare(
         &self,
@@ -1029,6 +1116,12 @@ impl CallbackTrait for PaintCallback {
         let resources = resources
             .get::<Resources>()
             .expect("traffic resources were installed at startup");
+        if let Some(w) = &resources.watch {
+            w.display.paint_background(pass);
+            w.display
+                .paint_styled(pass, None, resources.request.vehicle_style);
+            return;
+        }
         resources.display.paint_styled(
             pass,
             resources.request.excluded_street,

@@ -99,8 +99,11 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
   For [seeded experiments](desktop-mcp.md#seeded-experiments) see
   `desktop_mcp.rs` (`run_headless`), `desktop_mcp/experiment.rs` and Core
    `map_json.rs` (`MapDocument::parse_seeded`), `metrics.rs`.
-    For [batch comparisons](desktop-mcp.md#batch-comparisons) see
-    `desktop_mcp/experiment/batch.rs` and `experiment.rs` (`Jobs::advance`).
+   For [batch comparisons](desktop-mcp.md#batch-comparisons) see
+   `desktop_mcp/experiment/batch.rs` and `experiment.rs` (`Jobs::advance`).
+   For [desktop activity](desktop-mcp.md#desktop-activity) see
+   `desktop_mcp/experiment/desktop.rs` (`DesktopBatches`), `mcp_timeline.rs`,
+   `App::live_request` and `render.rs` (`Resources::prepare_watch`).
     For [visible experiments](desktop-mcp.md#visible-experiments) see
    `App::live_request`, `Resources::prepare`, `Edit::intervention`,
    `desktop_mcp/experiment.rs` (`ExperimentRuns`) and GPU

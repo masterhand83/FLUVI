@@ -39,6 +39,7 @@ pub(super) struct Counts {
 }
 
 pub(super) struct Batch {
+    pub(super) labels: Arc<[RunLabel]>,
     baseline: MapDocument,
     pending: std::vec::IntoIter<(Input, Scenario)>,
     finished: Vec<Job>,
@@ -115,6 +116,18 @@ impl Jobs {
                 scenario,
             ));
         }
+        let labels = plan
+            .iter()
+            .map(|(input, scenario)| {
+                let Input::Fresh(start) = input else {
+                    unreachable!()
+                };
+                RunLabel {
+                    name: scenario.name().chars().take(48).collect(),
+                    seed: start.seed,
+                }
+            })
+            .collect();
         let mut pending = plan.into_iter();
         let Some((input, scenario)) = pending.next() else {
             return Outcome::Invalid("Supply at least one run.".into());
@@ -124,6 +137,7 @@ impl Jobs {
             Err(error) => return Outcome::Invalid(error.into()),
         };
         let batch = Batch {
+            labels,
             baseline,
             pending,
             finished,
@@ -139,6 +153,22 @@ impl Jobs {
 }
 
 impl Batch {
+    pub(super) fn activity(&self, job: &Job) -> BatchActivity {
+        let failed = self.setup_failure.is_some();
+        BatchActivity {
+            id: job.id.clone(),
+            runs: self.labels.clone(),
+            index: self.finished.len() + usize::from(failed),
+            status: if failed { Status::Failed } else { job.status },
+            ticks: if failed {
+                0
+            } else {
+                job.metrics.history().len() as u64
+            },
+            target: self.setup_failure.map_or(job.ticks, |(ticks, _)| ticks),
+            setup_failed: failed,
+        }
+    }
     pub(super) fn update_progress(&self, progress: &mut Progress) {
         let mut counts = self.counts(progress.status);
         if let Some((ticks, message)) = self.setup_failure {

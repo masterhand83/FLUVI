@@ -953,6 +953,7 @@ impl App {
         if request.is_experiment() {
             if let Some(command) =
                 request.experiment(session, busy || self.scenario_exchange.scenario_pending)
+                && let Some(command) = self.mcp.timeline.batches.route(command, session)
             {
                 self.commands.experiment(command);
             }
@@ -1595,10 +1596,36 @@ impl eframe::App for App {
             self.select_metric_streets(included);
         }
         self.time.clock = self.progress.clock;
-        self.mcp.show(ctx, &self.shell);
+        self.mcp
+            .show(ctx, &self.shell, &self.commands, self.progress.activity);
         let map_panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         map_panel.show(ctx, |ui| {
             let rect = ui.available_rect_before_wrap();
+            if self.mcp.timeline.watching() && rect.is_positive() {
+                let map = self.map.as_mut().expect("map");
+                map.prepare_view([rect.width(), rect.height()]);
+                let view = map.camera().expect("camera").view();
+                self.commands.send(
+                    Paint {
+                        vehicle_style: if self.vehicle_heat {
+                            ca_gpu::VehicleStyle::Heat
+                        } else {
+                            ca_gpu::VehicleStyle::Classes
+                        },
+                        playing: self.playing,
+                        rate: self.rate,
+                        step_ticket: self.step_ticket,
+                        view,
+                        generation_override: self.transport.generation_override(),
+                        excluded_street: None,
+                    },
+                    None,
+                );
+                self.mcp
+                    .timeline
+                    .paint(ui, &self.commands, self.callback.clone(), &self.shell);
+                return;
+            }
             let data_input = self.simulation_data.show(
                 ctx,
                 rect,

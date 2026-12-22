@@ -53,9 +53,10 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `simulation_step` | Both | `mapSession`, optional `revision`, `ticks` (1–8 desktop, 1–100 headless) |
 | `simulation_control` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` |
 | `experiment_start` | Both | `mapSession`, `revision`, `seed`, `ticks`, `initial`, `metricStreets` |
+| `experiment_batch_start` | Both | `mapSession`, `revision`, `metricStreets`, `initial`, `runs`, optional `limits` |
 | `experiment_continue` | Desktop | `mapSession`, `revision`, `ticks`, `metricStreets` |
 | `experiment_status`, `experiment_cancel` | Both | `jobId` |
-| `experiment_result` | Both | `jobId`, optional `offset` |
+| `experiment_result` | Both | `jobId`, `runIndex` for batches, optional `offset` |
 | `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
 | `scenario_import` | Both | `mapSession`, optional `revision`, `scenarioJson` |
 | `scenario_list` | Both | `{}` |
@@ -218,7 +219,7 @@ for shutdown between ticks and never waits for a client to read progress.
 
 ## Batch comparisons
 
-On the headless endpoint, call `experiment_batch_start` with the same
+On either endpoint, call `experiment_batch_start` with the same
 permissions as `experiment_start`. Use compatible `scenarioJson` strings
 from `scenario_capture`. For example:
 
@@ -253,6 +254,25 @@ paging. You can read completed runs while later runs execute. Each record
 has its own status. For completed runs, `speedDeltaPercentagePoints` is
 the final speed minus the final speed of run 0. Use equal tick counts
 to compare at the same elapsed time.
+
+## Desktop activity
+
+Open **MCP Connections → Activity**. Grant map access and execution to the
+client. Use the desktop URL for `experiment_batch_start`. The desktop runs
+one isolated batch on a worker thread. A visible experiment and a batch
+have separate job IDs and result storage. A new accepted batch replaces
+the previous batch results. Closing FLUVI discards the results.
+
+Activity shows progress and recent tool outcomes. Select the current run
+and **Watch**, or select a later run and **Watch later**. Only the selected
+run sends traffic to the map view. Pan and zoom use a separate camera.
+**Return to workspace** ends the read-only view. Workspace playback can
+continue during observation. A short run can finish between display updates.
+
+**Cancel batch** stops the worker after confirmation. **Cancel experiment**
+stops a visible experiment. The client can also use `experiment_cancel`.
+Disconnecting leaves the batch running. To retrieve results after reconnecting,
+grant access again and use the saved job ID and run index.
 
 ## Visible experiments
 
@@ -405,6 +425,13 @@ Retry `busy` after the active job finishes. Headless returns
 snapshots and stepping remain available without a display.
 
 ## Verification
+
+- `cargo nextest run --locked -p ca-app --test desktop_activity` checks
+  desktop batch progress, selected frames, both cancellation paths and results.
+  In a native window, start a long second run after a short first run. Watch
+  the second run, zoom, return, and check workspace playback. Disconnect,
+  check that progress continues, and cancel from Activity. Reconnect and
+  compare the second record with the final tick count.
 
 - `cargo nextest run --locked -p ca-app --test mcp_desktop batch_` checks
   explicit combinations, known traffic outcomes, speed comparisons, optional

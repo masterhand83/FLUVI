@@ -23,6 +23,15 @@ pub struct MapSession<S> {
 }
 
 impl<S> MapSession<S> {
+    /// Freeze the source revision for an isolated desktop batch without UI hooks.
+    pub(crate) fn batch_snapshot(&self) -> MapSession<()> {
+        MapSession {
+            id: self.id,
+            revision: self.snapshot_revision(),
+            ..MapSession::new(self.document.clone())
+        }
+    }
+
     pub fn set_map_background(&mut self, background: ca_core::map_background::MapBackground) {
         self.document.set_map_background(background);
         self.revision = self.revision.wrapping_add(1);
