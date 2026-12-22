@@ -539,6 +539,10 @@ impl TrafficModel {
         true
     }
 
+    pub fn generation_override(&self) -> Option<f64> {
+        self.generation_override
+    }
+
     /// Session state: never writes the stored street configuration.
     pub fn set_generation_override(
         &mut self,

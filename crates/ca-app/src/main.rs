@@ -20,18 +20,23 @@ fn smoke_frames(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option
             ensure!(args.next().is_none(), "unexpected extra argument");
             Ok(Some(frames))
         }
-        Some(arg) => bail!("unknown argument: {arg}; usage: ca-app [--smoke-frames N]"),
+        Some(arg) => bail!(
+            "unknown argument: {arg}; usage: ca-app [--smoke-frames N | --headless [--no-execution]]"
+        ),
     }
 }
 
 fn main() -> anyhow::Result<()> {
-    if std::env::args_os()
-        .skip(1)
-        .eq([std::ffi::OsStr::new("--headless")])
-    {
-        return Ok(ca_app::desktop_mcp::run_headless()?);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.next_if(|arg| arg == "--headless").is_some() {
+        let execute = args.next_if(|arg| arg == "--no-execution").is_none();
+        ensure!(
+            args.next().is_none(),
+            "usage: ca-app --headless [--no-execution]"
+        );
+        return Ok(ca_app::desktop_mcp::run_headless(execute)?);
     }
-    let smoke = smoke_frames(std::env::args().skip(1))?;
+    let smoke = smoke_frames(args)?;
     let filter = match std::env::var("RUST_LOG") {
         Ok(filter) => EnvFilter::try_new(filter).context("invalid RUST_LOG")?,
         Err(_) => EnvFilter::new(

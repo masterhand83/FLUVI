@@ -125,9 +125,12 @@ impl From<Link> for Connection {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Input {
-    /// Use mapSession and revision from the same map_snapshot.
+    /// Use mapSession from map_snapshot.
     map_session: String,
-    revision: u64,
+    /// Optional condition on the full network configuration.
+    revision: Option<u64>,
+    /// Supply targetRevision from the snapshot for indexed changes without a revision condition.
+    target_revision: Option<u64>,
     change: Change,
 }
 
@@ -169,7 +172,8 @@ enum Change {
         probability: f64,
     },
     /// Lane change probability, fraction from 0 to 1.
-    LaneChange {
+    #[serde(rename = "laneChange")]
+    LaneChangeProbability {
         street: usize,
         probability: f64,
     },
@@ -219,8 +223,25 @@ impl Input {
         session: &mut MapSession<S>,
         enqueue: impl FnOnce(&NetworkEdit) -> bool,
     ) -> Outcome {
-        if session.id().to_string() != self.map_session || session.revision() != self.revision {
+        if !session.matches_snapshot(&self.map_session, self.revision)
+            || self
+                .target_revision
+                .is_some_and(|r| r != session.target_revision())
+        {
             return Outcome::Changed;
+        }
+        if self.revision.is_none()
+            && self.target_revision.is_none()
+            && !matches!(
+                self.change,
+                Change::Profiles { .. }
+                    | Change::GenerationOverride { .. }
+                    | Change::ClearGenerationOverride {}
+            )
+        {
+            return Outcome::Invalid(
+                "Supply targetRevision or revision from map_snapshot for indexed edits.".into(),
+            );
         }
         let map = session.document();
         if map.editing_street().is_some() {
@@ -258,7 +279,7 @@ impl Input {
                 street,
                 probability,
             } => update(street, StreetChange::Generation(probability)),
-            Change::LaneChange {
+            Change::LaneChangeProbability {
                 street,
                 probability,
             } => update(street, StreetChange::LaneChange(probability)),
@@ -282,27 +303,32 @@ impl Input {
             Change::ReplaceConnection { index, link } => NetworkEdit::Replace(index, link.into()),
             Change::DeleteConnection { index } => NetworkEdit::Delete(index),
         };
-        let valid = match &edit {
-            NetworkEdit::Street(edit) => {
-                if let Err(error) = map.validate_street_edit(edit) {
-                    return Outcome::Invalid(error.to_string());
-                }
-                Ok(())
-            }
-            NetworkEdit::Add(link) => map.validate_link(None, link),
-            NetworkEdit::Replace(i, link) => map.validate_link(Some(*i), link),
-            NetworkEdit::Delete(i) if *i >= map.model().connections().len() => {
-                return Outcome::Invalid("Unknown connection index.".into());
-            }
-            NetworkEdit::Delete(_) | NetworkEdit::Profiles(_) | NetworkEdit::Override(_) => Ok(()),
-        };
-        if let Err(error) = valid {
-            return Outcome::Invalid(error.to_string());
+        if let Err(error) = edit.validate(map) {
+            return Outcome::Invalid(error);
         }
         if !enqueue(&edit) {
             return Outcome::Busy;
         }
-        match edit {
+        edit.commit(session);
+        Outcome::Edited
+    }
+}
+
+impl NetworkEdit {
+    fn validate(&self, map: &ca_core::map_json::MapDocument) -> Result<(), String> {
+        match self {
+            Self::Street(edit) => map.validate_street_edit(edit).map_err(|e| e.to_string()),
+            Self::Add(link) => map.validate_link(None, link).map_err(|e| e.to_string()),
+            Self::Replace(i, link) => map.validate_link(Some(*i), link).map_err(|e| e.to_string()),
+            Self::Delete(i) if *i >= map.model().connections().len() => {
+                Err("Unknown connection index.".into())
+            }
+            Self::Delete(_) | Self::Profiles(_) | Self::Override(_) => Ok(()),
+        }
+    }
+
+    fn commit<S>(self, session: &mut MapSession<S>) {
+        match self {
             NetworkEdit::Profiles(time) => session.set_time(*time),
             NetworkEdit::Override(value) => session.set_generation_override(value),
             NetworkEdit::Street(edit) => {
@@ -314,7 +340,6 @@ impl Input {
                 .expect("validated replacement"),
             NetworkEdit::Delete(i) => assert!(session.delete_connection(i)),
         }
-        Outcome::Edited
     }
 }
 

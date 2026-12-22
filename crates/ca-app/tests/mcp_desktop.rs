@@ -54,7 +54,7 @@ fn connects_and_discovers_before_a_project_is_open() {
     let capabilities = client.tool("backend_capabilities");
     assert_eq!(
         capabilities["structuredContent"],
-        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false})
+        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false})
     );
     let denied = client.tool("map_snapshot");
     assert_eq!(denied["isError"], true);
@@ -62,12 +62,17 @@ fn connects_and_discovers_before_a_project_is_open() {
 }
 
 fn headless() -> (std::process::Child, Client) {
+    launch_headless(&[])
+}
+
+fn launch_headless(options: &[&str]) -> (std::process::Child, Client) {
     use std::{
         io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
     let mut child = Command::new(env!("CARGO_BIN_EXE_ca-app"))
         .arg("--headless")
+        .args(options)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .stdin(Stdio::piped())
@@ -175,6 +180,70 @@ fn edit(
         }}),
     )["structuredContent"]
         .clone()
+}
+
+#[test]
+fn headless_edits_can_be_granted_without_execution() {
+    let (mut child, mut client) = launch_headless(&["--no-execution"]);
+    let map = network(&mut client);
+    assert_eq!(
+        client.tool("backend_capabilities")["structuredContent"]["executionGranted"],
+        false
+    );
+    let denied = client.request(
+        "tools/call",
+        json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"ticks":1}}),
+    );
+    assert_eq!(denied["structuredContent"]["code"], "access_denied");
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"generation","street":0,"probability":1.0})
+        )["status"],
+        "applied"
+    );
+    assert_eq!(client.tool("map_snapshot")["structuredContent"]["tick"], 0);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn unconditioned_edits_keep_their_target_scope() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    let unconditioned = |client: &mut Client, change: serde_json::Value| {
+        client.request("tools/call",json!({"name":"network_edit","arguments":{
+        "mapSession":map["mapSession"],"targetRevision":map["targetRevision"],"change":change
+    }}))["structuredContent"].clone()
+    };
+    let change = json!({"type":"laneGeneration","street":0,"lane":1,"enabled":false});
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"generation","street":1,"probability":0.5})
+        )["status"],
+        "applied"
+    );
+    assert_eq!(
+        unconditioned(&mut client, change.clone())["status"],
+        "applied"
+    );
+    let updated = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(
+        updated["streets"][0]["lanes"][1]["generationEnabled"],
+        false
+    );
+    assert_eq!(
+        edit(
+            &mut client,
+            &updated,
+            json!({"type":"bulkLanes","streets":[0],"directions":["reverse"]})
+        )["status"],
+        "applied"
+    );
+    assert_eq!(unconditioned(&mut client, change)["code"], "state_changed");
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]

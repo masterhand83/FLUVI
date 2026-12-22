@@ -13,6 +13,8 @@ pub struct MapSnapshot {
     name: String,
     /// Map geometry and network configuration revision. Ticks do not advance it.
     revision: u64,
+    /// Identity scope for network indices. Changes when a target can be removed or reassigned.
+    target_revision: u64,
     /// Applied simulation edits, including configuration outside geometry.
     edit_revision: u64,
     /// Completed simulation ticks since the last time reset.
@@ -191,7 +193,7 @@ impl Buffer {
     pub fn new<S>(session: &crate::map_session::MapSession<S>, history_capacity: usize) -> Self {
         let map = session.document();
         Self {
-            snapshot: MapSnapshot::new(map, session.id(), session.revision()),
+            snapshot: MapSnapshot::new(session),
             cells: Vec::with_capacity(map.model().streets().iter().map(|s| s.cells().len()).sum()),
             history: Vec::with_capacity(history_capacity),
         }
@@ -268,9 +270,11 @@ impl Buffer {
 }
 
 impl MapSnapshot {
-    fn new(map: &MapDocument, session: uuid::Uuid, revision: u64) -> Self {
+    fn new<S>(session: &crate::map_session::MapSession<S>) -> Self {
+        let map = session.document();
         Self {
-            map_session: session.to_string(),
+            map_session: session.id().to_string(),
+            target_revision: session.target_revision(),
             edit_revision: 0,
             tick: 0,
             generation_override: None,
@@ -283,7 +287,7 @@ impl MapSnapshot {
             parking: Vec::with_capacity(map.buildings().len()),
             metric_history: Vec::new(),
             name: map.name().into(),
-            revision,
+            revision: session.revision(),
             connections: map.model().connections().iter().map(Into::into).collect(),
             streets: map
                 .layout()

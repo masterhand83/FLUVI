@@ -27,6 +27,7 @@ const MAP_READ: u8 = 1;
 const REPLACE: u8 = 2;
 const CLOSED: u8 = 4;
 const NETWORK: u8 = 8;
+const EXECUTE: u8 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -38,6 +39,7 @@ pub enum Status {
 #[derive(Default)]
 struct Clients {
     headless: bool,
+    initial_access: u8,
     next_id: AtomicU64,
     sessions: Mutex<Vec<Weak<Client>>>,
 }
@@ -52,11 +54,7 @@ impl Clients {
         let client = Arc::new(Client {
             id: self.next_id.fetch_add(1, Ordering::Relaxed) + 1,
             name: OnceLock::new(),
-            access: AtomicU8::new(if self.headless {
-                MAP_READ | REPLACE | NETWORK
-            } else {
-                DENIED
-            }),
+            access: AtomicU8::new(self.initial_access),
         });
         sessions.push(Arc::downgrade(&client));
         Ok(client)
@@ -98,6 +96,10 @@ impl Client {
 
     pub fn network_edit_granted(&self) -> bool {
         self.access.load(Ordering::Acquire) & NETWORK != 0
+    }
+
+    fn execution_granted(&self) -> bool {
+        self.access.load(Ordering::Acquire) & EXECUTE != 0
     }
 
     pub fn set_network_edit(&self, granted: bool) {
@@ -238,16 +240,18 @@ pub struct Listener {
 
 impl Listener {
     pub fn start(port: u16) -> Self {
-        Self::bind(port, false)
+        Self::bind(port, None)
     }
 
-    fn bind(port: u16, headless: bool) -> Self {
+    fn bind(port: u16, headless_access: Option<u8>) -> Self {
+        let headless = headless_access.is_some();
         let (request_tx, requests) = bounded(4);
         let mut server = Self {
             port,
             status: Status::Unavailable,
             clients: Arc::new(Clients {
                 headless,
+                initial_access: headless_access.unwrap_or(DENIED),
                 ..Default::default()
             }),
             path: if headless {
@@ -338,9 +342,10 @@ impl Listener {
 }
 
 /// An independent process owns one paused map. Only the printed URL grants access.
-pub fn run_headless() -> io::Result<()> {
+pub fn run_headless(execute: bool) -> io::Result<()> {
     use std::io::Write;
-    let listener = Listener::bind(0, true);
+    let access = MAP_READ | REPLACE | NETWORK | if execute { EXECUTE } else { 0 };
+    let listener = Listener::bind(0, Some(access));
     if listener.status() != Status::Listening || listener.port == PORT {
         return Err(io::Error::other("Cannot start headless MCP"));
     }
@@ -353,7 +358,6 @@ pub fn run_headless() -> io::Result<()> {
         })?;
     let mut session = MapSession::new(MapDocument::empty());
     let mut metrics = ca_core::metrics::Metrics::new(&[]);
-    let mut generation_override = None;
     let mut start_revision = 0;
     println!("{}", listener.url());
     io::stdout().flush()?;
@@ -366,11 +370,9 @@ pub fn run_headless() -> io::Result<()> {
             if request.reply.is_closed() {
                 continue;
             }
-            let outcome = if !request.client.network_edit_granted() {
+            let outcome = if !request.client.execution_granted() {
                 Outcome::Denied
-            } else if step.map_session != session.id().to_string()
-                || step.revision != session.revision()
-            {
+            } else if !session.matches_snapshot(&step.map_session, step.revision) {
                 Outcome::Changed
             } else {
                 session.step(&mut metrics, step.ticks);
@@ -379,16 +381,10 @@ pub fn run_headless() -> io::Result<()> {
             let _ = request.reply.send(outcome);
             continue;
         }
-        let Some(request) = request.network(&mut session, |edit| {
-            if let NetworkEdit::Override(value) = edit {
-                generation_override = *value;
-            }
-            true
-        }) else {
+        let Some(request) = request.network(&mut session, |_| true) else {
             continue;
         };
         if let Some(capture) = request.apply(|map| {
-            generation_override = None;
             metrics = ca_core::metrics::Metrics::new(map.model().streets());
             session.replace(true, map, &mut ());
             start_revision = session.revision();
@@ -401,7 +397,7 @@ pub fn run_headless() -> io::Result<()> {
                     edit_revision: session.revision().wrapping_sub(start_revision),
                     tick: history.len() as u64,
                     history,
-                    generation_override,
+                    generation_override: session.document().model().generation_override(),
                 },
             );
         }

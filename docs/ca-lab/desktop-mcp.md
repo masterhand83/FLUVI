@@ -32,7 +32,9 @@ as New and Open. Clear the checkbox to revoke permission.
 
 Run the same executable with `--headless`. Keep standard input open. Connect
 the harness to the private Streamable HTTP URL printed on standard output.
-Anyone with that URL on the machine can read and replace this process's map.
+Anyone with that URL on the machine can read, edit, replace and step this
+process's map. Use `--headless --no-execution` to disable stepping for all
+clients of that process. `backend_capabilities` reports `executionGranted`.
 Each launch gets a separate URL and a blank paused map. No window, display,
 or account is required. Close standard input to stop the process. Disconnecting
 a client leaves both processes running. The fixed desktop URL always refers
@@ -72,6 +74,10 @@ and replacement permissions are separate. Use `project_import` in headless
 mode or open a map in the desktop app to supply the streets.
 
 Copy `mapSession` and `revision` from one `map_snapshot` into each request.
+To allow intervening configuration edits, omit `revision`. In that case
+copy `targetRevision` from the snapshot for changes with indices. This
+protects targets after lane removal, street changes or connection reindexing.
+Global settings and steps only require `mapSession` to identify the map.
 Set `change` in `network_edit` to one of these objects:
 
 ```json
@@ -102,7 +108,8 @@ Headless returns `status: applied`. Desktop returns `status: accepted` for
 changes that the app accepted for rendering. Read `map_snapshot` to check
 the result before the next edit. On `state_changed`, read a new snapshot
 and check the targets again. `busy` can indicate a full queue or an active
-editor. Invalid edits leave the network unchanged.
+editor. Invalid edits leave the network unchanged. Desktop street and lane
+edits pause traffic. Select Resume to run traffic again.
 
 `simulation_step` advances the headless map by the requested tick count.
 Each tick uses the current hour for generation and advances an active clock

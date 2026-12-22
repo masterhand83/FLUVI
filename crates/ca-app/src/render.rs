@@ -279,6 +279,19 @@ impl Commands {
     pub fn edit(&self, edit: Edit) -> bool {
         self.edits.try_send(edit).is_ok()
     }
+
+    pub fn network_edit(&self, edit: &ca_app::desktop_mcp::NetworkEdit) -> bool {
+        use ca_app::desktop_mcp::NetworkEdit;
+        self.edit(match edit {
+            NetworkEdit::Street(change) => Edit::Street(change.clone()),
+            NetworkEdit::Add(link) => Edit::Connection(link.clone()),
+            NetworkEdit::Replace(i, link) => Edit::ReplaceConnection(*i, link.clone()),
+            NetworkEdit::Delete(i) => Edit::DeleteConnection(*i),
+            NetworkEdit::Profiles(time) => Edit::Profiles(time.clone()),
+            // Generation overrides are published with transport state.
+            NetworkEdit::Override(_) => return false,
+        })
+    }
 }
 
 pub struct Resources {
@@ -1191,8 +1204,10 @@ mod tests {
         let mut client = mcp_client::Client::connect(&listener.url(), "Render");
         client.tool("backend_capabilities");
         listener.clients().unwrap()[0].set_map_read(true);
-        let session = ca_app::map_session::MapSession::<()>::new(document);
-        let mut observe = |paint| {
+        let mut session = ca_app::map_session::MapSession::<()>::new(document);
+        let mut observe = |client: &mut mcp_client::Client,
+                           session: &ca_app::map_session::MapSession<()>,
+                           paint| {
             client.with_owner(
                 &listener,
                 |c| c.tool("map_snapshot"),
@@ -1201,7 +1216,7 @@ mod tests {
                         assert!(
                             commands
                                 .observations
-                                .try_send(capture.prepare(&session, 8))
+                                .try_send(capture.prepare(session, 8))
                                 .is_ok()
                         );
                         prepare(&commands, paint);
@@ -1210,19 +1225,44 @@ mod tests {
             )["structuredContent"]
                 .clone()
         };
-        let first = observe(state);
+        let first = observe(&mut client, &session, state);
         assert_eq!(first["vehicles"][0]["cell"], 1);
+        listener.clients().unwrap()[0].set_network_edit(true);
+        let result=client.with_owner(&listener,|c|c.request("tools/call",serde_json::json!({
+            "name":"network_edit","arguments":{"mapSession":first["mapSession"],"revision":first["revision"],
+                "change":{"type":"addConnection","link":{"type":"linear","mapping":{
+                    "sourceStreet":0,"sourceLane":0,"sourceCell":1,
+                    "destinationStreet":1,"destinationLane":1,"destinationCell":5
+                }}}
+            }
+        })),|request|{
+            request.network(&mut session,|edit|commands.network_edit(edit));
+        });
+        assert_eq!(result["structuredContent"]["status"], "accepted");
+        let linked = observe(&mut client, &session, state);
+        assert_ne!(linked["editRevision"], first["editRevision"]);
         let step = Paint {
             step_ticket: 1,
             ..state
         };
-        let ticked = observe(step);
+        let ticked = observe(&mut client, &session, step);
         assert_eq!(ticked["tick"], 1);
-        assert_eq!(ticked["editRevision"], first["editRevision"]);
-        let changed = observe(Paint {
-            generation_override: Some(0.8),
-            ..step
-        });
+        assert_eq!(ticked["editRevision"], linked["editRevision"]);
+        assert!(
+            ticked["vehicles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|car| car["street"] == 1 && car["lane"] == 1 && car["cell"] == 4)
+        );
+        let changed = observe(
+            &mut client,
+            &session,
+            Paint {
+                generation_override: Some(0.8),
+                ..step
+            },
+        );
         assert_eq!(changed["tick"], 1);
         assert_ne!(changed["editRevision"], ticked["editRevision"]);
         assert_eq!(changed["generationOverride"], 0.8);

@@ -40,7 +40,7 @@ const STEP: &str = "simulation_step";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Step {
     pub map_session: String,
-    pub revision: u64,
+    pub revision: Option<u64>,
     /// Number of two-second ticks, 1 through 100.
     pub ticks: u32,
 }
@@ -143,6 +143,7 @@ struct Capabilities {
     map_read_granted: bool,
     replace_granted: bool,
     network_edit_granted: bool,
+    execution_granted: bool,
 }
 
 #[derive(JsonSchema, Serialize)]
@@ -249,11 +250,16 @@ impl ServerHandler for Server {
                 map_read_granted: self.client.map_read_granted(),
                 replace_granted: self.client.replace_granted(),
                 network_edit_granted: self.client.network_edit_granted(),
+                execution_granted: self.client.execution_granted(),
             })),
             SNAPSHOT => self.dispatch(Command::Snapshot).await,
             STEP if !self.headless => tool_error(
                 "wrong_backend",
                 "Use desktop transport controls to step the visible simulation.",
+            ),
+            STEP if !self.client.execution_granted() => tool_error(
+                "access_denied",
+                "This headless process has execution disabled.",
             ),
             STEP => match serde_json::from_value::<Step>(args.into()) {
                 Ok(step) if (1..=100).contains(&step.ticks) => {

@@ -14,6 +14,7 @@ type StreetListener = fn(crate::streets::StreetEvent, &MapDocument);
 pub struct MapSession<S> {
     id: uuid::Uuid,
     revision: u64,
+    target_revision: u64,
     document: MapDocument,
     resets: Vec<ResetStep<S>>,
     street_listeners: Vec<StreetListener>,
@@ -54,6 +55,7 @@ impl<S> MapSession<S> {
         Self {
             id: uuid::Uuid::new_v4(),
             revision: 0,
+            target_revision: 0,
             document,
             resets: Vec::new(),
             street_listeners: Vec::new(),
@@ -78,6 +80,14 @@ impl<S> MapSession<S> {
     /// Geometry/configuration revision for retained feature overlays.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub(crate) fn matches_snapshot(&self, id: &str, revision: Option<u64>) -> bool {
+        revision.is_none_or(|r| self.revision == r) && self.id.to_string() == id
+    }
+
+    pub(crate) fn target_revision(&self) -> u64 {
+        self.target_revision
     }
 
     pub fn set_time(&mut self, time: ca_core::virtual_time::VirtualTime) {
@@ -143,12 +153,16 @@ impl<S> MapSession<S> {
     ) -> Result<(), ca_core::connections::ConnectionError> {
         self.document.replace_connection(index, connection)?;
         self.revision = self.revision.wrapping_add(1);
+        self.target_revision = self.revision;
         Ok(())
     }
 
     pub fn delete_connection(&mut self, index: usize) -> bool {
         let deleted = self.document.delete_connection(index);
         self.revision = self.revision.wrapping_add(u64::from(deleted));
+        if deleted {
+            self.target_revision = self.revision;
+        }
         deleted
     }
 
@@ -156,8 +170,24 @@ impl<S> MapSession<S> {
         &mut self,
         edit: ca_core::streets::StreetEdit,
     ) -> Result<crate::streets::StreetEvent, ca_core::streets::StreetError> {
+        use ca_core::streets::{StreetChange, StreetEdit};
+        let structural = !matches!(
+            &edit,
+            StreetEdit::Update(
+                _,
+                StreetChange::Generation(_)
+                    | StreetChange::LaneGeneration { .. }
+                    | StreetChange::LaneChange(_)
+                    | StreetChange::Direction { .. }
+                    | StreetChange::Type(_)
+                    | StreetChange::Name(_)
+            )
+        );
         let event = self.document.edit_streets(edit)?;
         self.revision = self.revision.wrapping_add(1);
+        if structural {
+            self.target_revision = self.revision;
+        }
         for listener in &self.street_listeners {
             listener(event, &self.document);
         }
@@ -181,6 +211,7 @@ impl<S> MapSession<S> {
         }
         self.document = candidate;
         self.id = uuid::Uuid::new_v4();
+        self.target_revision = 0;
         self.revision = self.revision.wrapping_add(1);
         true
     }

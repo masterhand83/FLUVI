@@ -905,39 +905,27 @@ impl App {
             if self.connection_draft.active() || self.time_dialogs.is_open() {
                 return false;
             }
-            changed = self.commands.edit(match edit {
-                NetworkEdit::Override(value) => {
-                    self.transport.set_generation_override(*value);
-                    return true;
-                }
-                NetworkEdit::Profiles(time) => {
-                    if !self.commands.edit(Edit::Profiles(time.clone())) {
-                        return false;
-                    }
-                    self.time.apply_profiles(time);
-                    return true;
-                }
-                NetworkEdit::Street(edit) => {
-                    streets = true;
-                    Edit::Street(edit.clone())
-                }
-                NetworkEdit::Add(link) => Edit::Connection(link.clone()),
-                NetworkEdit::Replace(i, link) => Edit::ReplaceConnection(*i, link.clone()),
-                NetworkEdit::Delete(i) => Edit::DeleteConnection(*i),
-            });
-            changed
+            if let NetworkEdit::Override(value) = edit {
+                self.transport.set_generation_override(*value);
+                return true;
+            }
+            if !self.commands.network_edit(edit) {
+                return false;
+            }
+            if let NetworkEdit::Profiles(time) = edit {
+                self.time.apply_profiles(time);
+            } else {
+                changed = true;
+                streets = matches!(edit, NetworkEdit::Street(_));
+            }
+            true
         });
         if changed {
-            self.connection_draft.cancel();
             if streets {
-                let session = self.session.as_ref().expect("session");
-                self.metrics.configure(session.document(), None);
-                self.map
-                    .as_mut()
-                    .expect("map")
-                    .configure(session.document(), self.map_shift);
+                self.refresh_after_street_edit(None);
+            } else {
+                self.refresh_connection_arrows();
             }
-            self.refresh_connection_arrows();
         }
         next?.apply(|map| self.replace_map(map))
     }
@@ -1125,18 +1113,10 @@ impl App {
         }
         let session = self.session.as_mut().expect("session");
         let event = session.edit_streets(edit).expect("validated street edit");
-        self.metrics.configure(
-            session.document(),
-            if let ca_app::streets::StreetEvent::Deleted(id) = event {
-                Some(id)
-            } else {
-                None
-            },
-        );
-        // Resizing or deletion can remove/reindex saved links while a draft is open.
-        self.connection_draft.cancel();
-        let map = self.map.as_mut().expect("map");
-        let geometry = map.configure(session.document(), self.map_shift);
+        self.refresh_after_street_edit(match event {
+            ca_app::streets::StreetEvent::Deleted(id) => Some(id),
+            _ => None,
+        });
         let (selected, key) = match event {
             ca_app::streets::StreetEvent::BulkUpdated => (None, "streetInspector.updated"),
             ca_app::streets::StreetEvent::Drawn(street) => (Some(street), "streetDrawing.drawn"),
@@ -1149,8 +1129,22 @@ impl App {
             }
         };
         if !preserve_bulk {
-            map.select(selected);
+            self.map.as_mut().expect("map").select(selected);
         }
+        if !matches!(event, ca_app::streets::StreetEvent::Updated(_)) {
+            self.shell
+                .notify(ca_app::shell::Severity::Success, self.shell.tr(key, &[]));
+        }
+        true
+    }
+
+    fn refresh_after_street_edit(&mut self, deleted: Option<usize>) {
+        let session = self.session.as_ref().expect("session");
+        self.metrics.configure(session.document(), deleted);
+        // Resizing or deletion can remove/reindex saved links while a draft is open.
+        self.connection_draft.cancel();
+        let map = self.map.as_mut().expect("map");
+        let geometry = map.configure(session.document(), self.map_shift);
         if let Some(connections) = &mut self.connections {
             connections.set_arrows(
                 session
@@ -1160,11 +1154,6 @@ impl App {
             );
         }
         self.edit_pause.begin(&mut self.playing);
-        if !matches!(event, ca_app::streets::StreetEvent::Updated(_)) {
-            self.shell
-                .notify(ca_app::shell::Severity::Success, self.shell.tr(key, &[]));
-        }
-        true
     }
 
     fn connection_form(&mut self, ctx: &egui::Context, rect: egui::Rect) {
