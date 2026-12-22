@@ -8,17 +8,21 @@ use serde::Serialize;
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MapSnapshot {
+    pub(super) observation_id: Option<String>,
+    background: serde_json::Value,
+    reference_image: Option<serde_json::Value>,
+    pub(super) viewport: Option<Viewport>,
     /// Scope all indices to this map session and revision. Replacement changes the session.
-    map_session: String,
+    pub(super) map_session: String,
     name: String,
     /// Map geometry and network configuration revision. Ticks do not advance it.
-    revision: u64,
+    pub(super) revision: u64,
     /// Identity scope for network indices. Changes when a target can be removed or reassigned.
     target_revision: u64,
     /// Applied simulation edits, including configuration outside geometry.
-    edit_revision: u64,
+    pub(super) edit_revision: u64,
     /// Completed simulation ticks since the last time reset.
-    tick: u64,
+    pub(super) tick: u64,
     /// Virtual day, hour, minute, second.
     clock: [u8; 4],
     generation_override: Option<f64>,
@@ -39,6 +43,20 @@ struct Profiles {
     enabled: bool,
     /// Sunday through Saturday. Each row starts at midnight and contains 24 hourly multipliers.
     week: Box<[[f64; 24]; 7]>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Viewport {
+    /// Top left in unshifted cell units.
+    pub origin: [f32; 2],
+    pub span: [f32; 2],
+    pub pixels: [u32; 2],
+    pub vehicle_heat: bool,
+    pub surface: [u8; 3],
+    pub edges: [u8; 3],
+    pub dividers: [u8; 3],
+    pub resolution: &'static str,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -185,7 +203,7 @@ pub(super) enum Direction {
 /// The UI prepares geometry and storage. The simulation copies only live data.
 /// The listener expands the packed cells and measurements after capture.
 pub(super) struct Buffer {
-    snapshot: MapSnapshot,
+    pub(super) snapshot: MapSnapshot,
     cells: Vec<u8>,
     history: Vec<ca_core::metrics::Point>,
 }
@@ -274,6 +292,10 @@ impl MapSnapshot {
     fn new<S>(session: &crate::map_session::MapSession<S>) -> Self {
         let map = session.document();
         Self {
+            observation_id: None,
+            viewport: None,
+            background: map.map_background().to_json(),
+            reference_image: map.reference_image_json().cloned(),
             map_session: session.id().to_string(),
             target_revision: session.target_revision(),
             edit_revision: 0,

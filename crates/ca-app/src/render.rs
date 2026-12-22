@@ -197,6 +197,45 @@ pub fn command_channel() -> (Commands, Requests) {
     )
 }
 
+pub struct PresentationControls<'a> {
+    pub commands: &'a Commands,
+    pub map: &'a mut ca_app::map::MapInteraction,
+    pub shift: [f32; 2],
+    pub reference: &'a mut ca_app::reference_images::Editor,
+    pub roads: &'a mut ca_gpu::RoadAppearance,
+    pub heat: &'a mut bool,
+}
+impl PresentationControls<'_> {
+    pub fn apply(self, change: &ca_app::desktop_mcp::Presentation) -> bool {
+        use ca_app::desktop_mcp::Presentation;
+        match change {
+            Presentation::Background(background) => {
+                self.commands.edit(Edit::Background(*background))
+            }
+            Presentation::Reference(image) => {
+                if self.reference.pending().is_some()
+                    || !self.commands.edit(Edit::Reference(image.clone()))
+                {
+                    return false;
+                }
+                self.reference.cancel_gesture();
+                true
+            }
+            Presentation::Camera { center, width } => self
+                .map
+                .set_view(std::array::from_fn(|i| center[i] + self.shift[i]), *width),
+            Presentation::Roads(appearance) => {
+                *self.roads = *appearance;
+                true
+            }
+            Presentation::Vehicles(heat) => {
+                *self.heat = *heat;
+                true
+            }
+        }
+    }
+}
+
 impl Commands {
     pub fn roads(
         &self,
@@ -595,15 +634,34 @@ impl Resources {
         }
         let _ = self.events.try_send(Event::Progress(self.progress));
         if let Ok(capture) = self.requests.observations.try_recv() {
-            capture.finish(
-                self.scene.document(),
-                Simulation {
-                    edit_revision: self.edit_revision,
-                    tick: self.progress.generation,
-                    generation_override: request.generation_override,
-                    history: self.scene.metrics().history(),
-                },
-            );
+            capture
+                .with_viewport(
+                    request.view,
+                    self.scene.shift(),
+                    self.road_pixels,
+                    request.vehicle_style,
+                    self.road_appearance,
+                )
+                .finish_with_frame(
+                    self.scene.document(),
+                    Simulation {
+                        edit_revision: self.edit_revision,
+                        tick: self.progress.generation,
+                        generation_override: request.generation_override,
+                        history: self.scene.metrics().history(),
+                    },
+                    || {
+                        Some(ca_app::desktop_mcp::Frame {
+                            snapshot: ca_app::capture::Snapshot {
+                                document: self.scene.document().clone(),
+                                shift: self.scene.shift(),
+                                renderer: self.map_renderer(device, queue),
+                            },
+                            view: request.view,
+                            pixels: self.road_pixels,
+                        })
+                    },
+                );
         }
         if let Ok(sender) = self.requests.captures.try_recv() {
             // The worker owns all capture allocations and GPU waits. Clone only on
@@ -723,6 +781,190 @@ mod mcp_client;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_png_and_retained_snapshot_share_one_frame() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use serde_json::json;
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let document = ca_core::map_json::MapDocument::parse(
+            r##"{"calles":[
+        {"nombre":"Road","tipo":"conexion","tamano":10,"carriles":1,"x":0,"y":0}],
+        "edificios":[{"x":10,"y":15,"width":10,"height":10,"color":"#0000ff"}]}"##,
+        )
+        .unwrap();
+        let scene = TrafficScene::from_document(&document);
+        let shift = scene.shift();
+        let mut map =
+            ca_app::map::MapInteraction::new(scene.extent().map(|n| n as f32), &[], vec![]);
+        map.prepare_view([400., 160.]);
+        let mut session = ca_app::map_session::MapSession::<()>::new(document);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let display = TrafficDisplay::new(&device, &scene, format);
+        let (commands, requests) = command_channel();
+        let mut resources = Resources::new(scene, display, bounded(2).0, requests, format);
+        let listener = ca_app::desktop_mcp::Listener::start(0);
+        let mut client = mcp_client::Client::connect(&listener.url(), "Images");
+        client.tool("backend_capabilities");
+        let grant = listener.clients().unwrap().remove(0);
+        grant.set_map_read(true);
+        grant.set_network_edit(true);
+        let mut reference = ca_app::reference_images::Editor::default();
+        let mut roads = ca_gpu::RoadAppearance::default();
+        let mut heat = false;
+        let png = ca_app::capture::encode_png(&ca_gpu::CapturedImage {
+            pixels: [1, 1],
+            rgba: vec![255, 0, 0, 255],
+        })
+        .unwrap();
+        for change in [
+            json!({"type":"camera","center":[5,2],"width":10}),
+            json!({"type":"roads","surface":[30,120,60],"edges":[5,6,7],"dividers":[255,255,255],"resolution":"quality"}),
+            json!({"type":"vehicles","heat":true}),
+            json!({"type":"background","color":"#000000"}),
+            json!({"type":"reference","x":30,"y":10,"width":10,"height":10,"dataUrl":format!("data:image/png;base64,{}",STANDARD.encode(&png))}),
+        ] {
+            let args = json!({"name":"map_presentation","arguments":{"mapSession":session.id().to_string(),"change":change}});
+            let result = client.with_owner(
+                &listener,
+                |c| c.request("tools/call", args),
+                |r| {
+                    r.presentation(&mut session, |change| {
+                        PresentationControls {
+                            commands: &commands,
+                            map: &mut map,
+                            shift,
+                            reference: &mut reference,
+                            roads: &mut roads,
+                            heat: &mut heat,
+                        }
+                        .apply(change)
+                    });
+                },
+            );
+            assert_eq!(
+                result["structuredContent"]["status"], "accepted",
+                "{result}"
+            );
+        }
+        let view = map.camera().unwrap().view();
+        assert_eq!(
+            view,
+            WorldView {
+                origin: shift,
+                span: [10., 4.]
+            }
+        );
+        commands.roads(roads, [400, 160], None);
+        assert!(commands.send(
+            Paint {
+                view,
+                playing: false,
+                vehicle_style: if heat {
+                    ca_gpu::VehicleStyle::Heat
+                } else {
+                    ca_gpu::VehicleStyle::Classes
+                },
+                ..resources.request
+            },
+            None
+        ));
+        assert!(commands.edit(Edit::Toggle(CellRef {
+            street: 0,
+            lane: 0,
+            index: 4
+        })));
+        for (mode, size, offset) in [("viewport", (400, 160), 0), ("wholeMap", (592, 352), 96)] {
+            let result = client.with_owner(
+                &listener,
+                |c| {
+                    c.request(
+                        "tools/call",
+                        json!({"name":"map_capture","arguments":{"view":mode}}),
+                    )
+                },
+                |r| {
+                    let capture = r.apply(|_| unreachable!()).unwrap();
+                    assert!(
+                        commands
+                            .observations
+                            .try_send(capture.prepare(&session, 8))
+                            .is_ok()
+                    );
+                    resources.prepare(&device, &queue);
+                },
+            );
+            let meta = &result["structuredContent"];
+            assert_eq!(meta["tick"], 0, "{meta}");
+            let block = result["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["type"] == "image")
+                .unwrap();
+            assert_eq!(block["mimeType"], "image/png");
+            let image =
+                image::load_from_memory(&STANDARD.decode(block["data"].as_str().unwrap()).unwrap())
+                    .unwrap()
+                    .into_rgba8();
+            assert_eq!(image.dimensions(), size);
+            assert_eq!(
+                image.get_pixel(280 + offset, 120 + offset).0,
+                [255, 0, 0, 255]
+            );
+            assert_eq!(
+                image.get_pixel(365 + offset, 120 + offset).0,
+                [0, 0, 0, 255]
+            );
+            assert_eq!(
+                image.get_pixel(220 + offset, 20 + offset).0,
+                [30, 120, 60, 255]
+            );
+            assert_eq!(
+                image.get_pixel(80 + offset, 120 + offset).0,
+                [0, 0, 255, 255]
+            );
+            assert_eq!(
+                image.get_pixel(180 + offset, 20 + offset).0,
+                [102, 220, 40, 255]
+            );
+            assert_eq!(resources.request.view, view);
+            if mode == "wholeMap" {
+                assert!(commands.send(
+                    Paint {
+                        step_ticket: 1,
+                        ..resources.request
+                    },
+                    None
+                ));
+                resources.prepare(&device, &queue);
+                assert_eq!(resources.progress.generation, 1);
+                let args = json!({"name":"map_snapshot","arguments":{"observationId":meta["observationId"]}});
+                let saved = client.request("tools/call", args.clone());
+                let data = &saved["structuredContent"];
+                assert_eq!(data["viewport"]["span"], json!([10.0, 4.0]));
+                assert_eq!(data["viewport"]["origin"], json!([0.0, 0.0]));
+                for field in [
+                    "observationId",
+                    "mapSession",
+                    "revision",
+                    "editRevision",
+                    "tick",
+                ] {
+                    assert_eq!(data[field], meta[field]);
+                }
+                assert_eq!(data["vehicles"][0]["cell"], 4);
+                grant.set_map_read(false);
+                assert_eq!(
+                    client.request("tools/call", args)["structuredContent"]["code"],
+                    "access_denied"
+                );
+            }
+        }
+    }
 
     #[test]
     fn road_appearance_reaches_native_and_export_snapshots_without_advancing_traffic() {

@@ -9,7 +9,7 @@
   "mcp.noClients": "No hay clientes conectados.",
   "mcp.client": "Sesión {{id}}: {{name}}",
   "mcp.mapRead": "Permitir el acceso al mapa",
-  "mcp.networkEdit": "Permitir cambios en conexiones, carriles, demanda de tráfico, edificios y estacionamientos",
+  "mcp.networkEdit": "Permitir cambios en conexiones, carriles, demanda de tráfico, edificios, estacionamientos y presentación del mapa",
   "mcp.replace": "Permitir reemplazar el mapa visible (descarta los cambios sin guardar)",
   "mapFiles.close": "Cerrar mapa",
   "mapFiles.closeConfirm": "¿Cerrar el mapa y descartar los cambios sin guardar?",

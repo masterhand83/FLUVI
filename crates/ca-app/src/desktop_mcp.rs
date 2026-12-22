@@ -1,6 +1,7 @@
 //! Loopback MCP listener and the application boundary for both map owners.
 mod buildings;
 mod network;
+mod presentation;
 mod protocol;
 mod snapshot;
 
@@ -20,6 +21,7 @@ use crossbeam_channel::{Receiver, bounded};
 use tokio::sync::oneshot;
 
 pub use network::NetworkEdit;
+pub use presentation::Presentation;
 pub use snapshot::{MapSnapshot, Simulation};
 
 pub const PORT: u16 = 43489;
@@ -132,11 +134,24 @@ enum Outcome {
     Busy,
     Replaced,
     Snapshot(Box<snapshot::Buffer>),
+    Image(
+        Box<Frame>,
+        Box<snapshot::Buffer>,
+        protocol::View,
+        crate::capture::CapturePermit,
+    ),
+}
+
+pub struct Frame {
+    pub snapshot: crate::capture::Snapshot,
+    pub view: ca_core::camera::WorldView,
+    pub pixels: [u32; 2],
 }
 
 enum Command {
+    Presentation(presentation::Edit),
     Step(protocol::Step),
-    Snapshot,
+    Snapshot(Option<(protocol::View, crate::capture::CapturePermit)>),
     Replace(Box<MapDocument>),
     Network(network::Input),
 }
@@ -221,8 +236,9 @@ impl Request {
                     Outcome::Busy
                 }
             }
-            Command::Snapshot if self.client.map_read_granted() => {
+            Command::Snapshot(image) if self.client.map_read_granted() => {
                 return Some(Capture {
+                    image,
                     client: self.client,
                     reply: self.reply,
                 });
@@ -235,6 +251,7 @@ impl Request {
 }
 
 pub struct Capture {
+    image: Option<(protocol::View, crate::capture::CapturePermit)>,
     client: Arc<Client>,
     reply: oneshot::Sender<Outcome>,
 }
@@ -254,16 +271,55 @@ pub struct Observation {
 }
 
 impl Observation {
-    pub fn finish(mut self, map: &MapDocument, live: Simulation<'_>) {
+    pub fn with_viewport(
+        mut self,
+        view: ca_core::camera::WorldView,
+        shift: [f32; 2],
+        pixels: [u32; 2],
+        style: ca_gpu::VehicleStyle,
+        roads: ca_gpu::RoadAppearance,
+    ) -> Self {
+        self.buffer.snapshot.viewport = Some(snapshot::Viewport {
+            origin: std::array::from_fn(|i| view.origin[i] - shift[i]),
+            span: view.span,
+            pixels,
+            vehicle_heat: matches!(style, ca_gpu::VehicleStyle::Heat),
+            surface: roads.surface,
+            edges: roads.edges,
+            dividers: roads.dividers,
+            resolution: match roads.resolution {
+                ca_gpu::RoadResolution::Performance => "performance",
+                ca_gpu::RoadResolution::Balanced => "balanced",
+                ca_gpu::RoadResolution::Quality => "quality",
+            },
+        });
+        self
+    }
+
+    pub fn finish(self, map: &MapDocument, live: Simulation<'_>) {
+        self.finish_with_frame(map, live, || None);
+    }
+
+    pub fn finish_with_frame(
+        mut self,
+        map: &MapDocument,
+        live: Simulation<'_>,
+        frame: impl FnOnce() -> Option<Frame>,
+    ) {
         if self.capture.reply.is_closed() {
             return;
         }
         let outcome = if !self.capture.client.map_read_granted() {
             Outcome::Denied
-        } else if self.buffer.fill(map, live) {
-            Outcome::Snapshot(self.buffer)
-        } else {
+        } else if !self.buffer.fill(map, live) {
             Outcome::Busy
+        } else if let Some((view, permit)) = self.capture.image {
+            match frame() {
+                Some(frame) => Outcome::Image(Box::new(frame), self.buffer, view, permit),
+                None => Outcome::Busy,
+            }
+        } else {
+            Outcome::Snapshot(self.buffer)
         };
         let _ = self.capture.reply.send(outcome);
     }
@@ -428,6 +484,9 @@ pub fn run_headless(execute: bool) -> io::Result<()> {
             }
             continue;
         }
+        let Some(request) = request.presentation(&mut session, |_| true) else {
+            continue;
+        };
         let Some(request) = request.network(&mut session, |_| true) else {
             continue;
         };

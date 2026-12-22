@@ -30,6 +30,8 @@ use super::{Client, Clients, Command, MapSnapshot, Outcome};
 
 const CAPABILITIES: &str = "backend_capabilities";
 const SNAPSHOT: &str = "map_snapshot";
+const CAPTURE: &str = "map_capture";
+const PRESENTATION: &str = "map_presentation";
 const NEW: &str = "project_new";
 const IMPORT: &str = "project_import";
 const REPLACE: &str = "workspace_replace";
@@ -60,6 +62,7 @@ pub(super) fn router(
     let service = StreamableHttpService::new(
         move || {
             Ok(Server {
+                retained: Default::default(),
                 headless: clients.headless,
                 client: clients.connect()?,
                 requests: requests.clone(),
@@ -86,6 +89,7 @@ async fn reject_replay(request: Request, next: Next) -> Response {
 }
 
 struct Server {
+    retained: std::sync::Mutex<Option<Arc<MapSnapshot>>>,
     headless: bool,
     client: Arc<Client>,
     requests: Sender<super::Request>,
@@ -100,6 +104,40 @@ impl Drop for Server {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct NoArguments {}
+
+#[derive(JsonSchema, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SnapshotRequest {
+    /// Omit for live data. Use the last successful map_capture ID in this session for frozen data.
+    observation_id: Option<String>,
+}
+
+#[derive(JsonSchema, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageRequest {
+    /// Defaults to wholeMap.
+    view: Option<View>,
+}
+
+#[derive(JsonSchema, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum View {
+    WholeMap,
+    Viewport,
+}
+
+#[derive(JsonSchema, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageResult {
+    observation_id: String,
+    map_session: String,
+    revision: u64,
+    edit_revision: u64,
+    tick: u64,
+    view: View,
+    width: u32,
+    height: u32,
+}
 
 #[derive(JsonSchema, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -135,6 +173,7 @@ struct Edited {
 #[derive(JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Capabilities {
+    rendering_available: bool,
     backend: Backend,
     /// Display number for this client in the FLUVI MCP Connections window.
     /// This is not an HTTP session identifier.
@@ -203,7 +242,7 @@ impl ServerHandler for Server {
                 CAPABILITIES,
                 "Report the backend and this client's grants.",
             ),
-            tool::<NoArguments, MapSnapshot>(
+            tool::<SnapshotRequest, MapSnapshot>(
                 SNAPSHOT,
                 "Read accepted geometry, lane configuration, live vehicles, parking, and full available metric history. Includes unsaved edits. Requires map access.",
             ),
@@ -227,6 +266,14 @@ impl ServerHandler for Server {
                 STEP,
                 "Advance the paused headless map by 1 to 100 ticks. Use mapSession and revision from map_snapshot. Headless only.",
             ),
+            tool::<ImageRequest, ImageResult>(
+                CAPTURE,
+                "Render a desktop PNG. Pass observationId to map_snapshot for the exact data.",
+            ),
+            tool::<super::presentation::Input, Edited>(
+                PRESENTATION,
+                "Set map background, reference image or desktop view. Requires network edit permission.",
+            ),
         ]))
     }
 
@@ -239,8 +286,9 @@ impl ServerHandler for Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
-            NEW | CAPABILITIES | SNAPSHOT if !args.is_empty() => invalid(),
+            NEW | CAPABILITIES if !args.is_empty() => invalid(),
             CAPABILITIES => CallToolResult::structured(json!(Capabilities {
+                rendering_available: !self.headless,
                 backend: if self.headless {
                     Backend::Headless
                 } else {
@@ -252,7 +300,42 @@ impl ServerHandler for Server {
                 network_edit_granted: self.client.network_edit_granted(),
                 execution_granted: self.client.execution_granted(),
             })),
-            SNAPSHOT => self.dispatch(Command::Snapshot).await,
+            SNAPSHOT | CAPTURE if !self.client.map_read_granted() => denied(),
+            SNAPSHOT => match serde_json::from_value::<SnapshotRequest>(args.into()) {
+                Ok(SnapshotRequest {
+                    observation_id: None,
+                }) => self.dispatch(Command::Snapshot(None)).await,
+                Ok(SnapshotRequest {
+                    observation_id: Some(id),
+                }) => {
+                    let saved = self.retained.lock().unwrap().clone();
+                    match saved.filter(|s| s.observation_id.as_ref() == Some(&id)) {
+                        Some(data) => CallToolResult::structured(json!(&*data)),
+                        None => tool_error(
+                            "observation_unavailable",
+                            "Use the latest capture ID from this session.",
+                        ),
+                    }
+                }
+                Err(_) => invalid(),
+            },
+            CAPTURE if self.headless => tool_error(
+                "rendering_required",
+                "Image capture requires the desktop renderer.",
+            ),
+            CAPTURE => match serde_json::from_value::<ImageRequest>(args.into()) {
+                Ok(input) => match crate::capture::CapturePermit::acquire() {
+                    Ok(permit) => {
+                        self.dispatch(Command::Snapshot(Some((
+                            input.view.unwrap_or(View::WholeMap),
+                            permit,
+                        ))))
+                        .await
+                    }
+                    Err(_) => tool_error("busy", "Another capture is active."),
+                },
+                Err(_) => invalid(),
+            },
             STEP if !self.headless => tool_error(
                 "wrong_backend",
                 "Use desktop transport controls to step the visible simulation.",
@@ -267,7 +350,25 @@ impl ServerHandler for Server {
                 }
                 _ => invalid(),
             },
-            NETWORK_EDIT if !self.client.network_edit_granted() => denied(),
+            NETWORK_EDIT | PRESENTATION if !self.client.network_edit_granted() => denied(),
+            PRESENTATION => {
+                let Ok(input) = serde_json::from_value::<super::presentation::Input>(args.into())
+                else {
+                    return Ok(invalid().into());
+                };
+                if self.headless && input.needs_renderer() {
+                    return Ok(tool_error(
+                        "rendering_required",
+                        "View controls require the desktop renderer.",
+                    )
+                    .into());
+                }
+                match tokio::task::spawn_blocking(move || input.validate()).await {
+                    Ok(Ok(edit)) => self.dispatch(Command::Presentation(edit)).await,
+                    Ok(Err(message)) => tool_error("invalid_input", &message),
+                    Err(_) => invalid(),
+                }
+            }
             NETWORK_EDIT => {
                 match tokio::task::spawn_blocking(move || serde_json::from_value(args.into())).await
                 {
@@ -320,9 +421,6 @@ impl Server {
     }
 
     async fn dispatch(&self, command: Command) -> CallToolResult {
-        if matches!(command, Command::Snapshot) && !self.client.map_read_granted() {
-            return denied();
-        }
         let (reply, result) = oneshot::channel();
         if self
             .requests
@@ -347,6 +445,48 @@ impl Server {
             Ok(Outcome::Snapshot(buffer)) if self.client.map_read_granted() => {
                 CallToolResult::structured(json!(buffer.into_snapshot()))
             }
+            Ok(Outcome::Image(frame, buffer, view, permit)) if self.client.map_read_granted() => {
+                let result = tokio::task::spawn_blocking(move || {
+                    use crate::capture::{capture_viewport, capture_whole_map, encode_png};
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    let _permit = permit;
+                    let image = match view {
+                        View::WholeMap => capture_whole_map(frame.snapshot),
+                        View::Viewport => {
+                            capture_viewport(frame.snapshot, frame.view, frame.pixels)
+                        }
+                    }?;
+                    let png = STANDARD.encode(encode_png(&image)?);
+                    Ok::<_, String>((buffer.into_snapshot(), image.pixels, png, view))
+                })
+                .await;
+                if !self.client.map_read_granted() {
+                    return denied();
+                }
+                let Ok(Ok((mut data, [width, height], png, view))) = result else {
+                    return tool_error(
+                        "capture_failed",
+                        "Check the map bounds and reference image.",
+                    );
+                };
+                let observation_id = uuid::Uuid::new_v4().to_string();
+                data.observation_id = Some(observation_id.clone());
+                let mut response = CallToolResult::structured(json!(ImageResult {
+                    observation_id,
+                    map_session: data.map_session.clone(),
+                    revision: data.revision,
+                    edit_revision: data.edit_revision,
+                    tick: data.tick,
+                    view,
+                    width,
+                    height
+                }));
+                response
+                    .content
+                    .push(rmcp::model::ContentBlock::image(png, "image/png"));
+                *self.retained.lock().unwrap() = Some(Arc::new(data));
+                response
+            }
             Ok(Outcome::Replaced) => CallToolResult::structured(json!(Replaced { saved: false })),
             Ok(Outcome::Busy) => tool_error("busy", "FLUVI could not complete the request."),
             Ok(_) => denied(),
@@ -369,7 +509,7 @@ fn tool<I: JsonSchema + 'static, T: JsonSchema + 'static>(
     name: &'static str,
     description: &'static str,
 ) -> Tool {
-    let read = matches!(name, CAPABILITIES | SNAPSHOT);
+    let read = matches!(name, CAPABILITIES | SNAPSHOT | CAPTURE);
     Tool::new(name, description, JsonObject::new())
         .with_input_schema::<I>()
         .with_output_schema::<ToolOutput<T>>()

@@ -913,6 +913,17 @@ impl App {
         request: ca_app::desktop_mcp::Request,
     ) -> Option<ca_app::desktop_mcp::Capture> {
         use ca_app::desktop_mcp::NetworkEdit;
+        let request = request.presentation(self.session.as_mut().expect("session"), |change| {
+            crate::render::PresentationControls {
+                commands: &self.commands,
+                map: self.map.as_mut().expect("map"),
+                shift: self.map_shift,
+                reference: &mut self.reference,
+                roads: &mut self.shell.road_appearance,
+                heat: &mut self.vehicle_heat,
+            }
+            .apply(change)
+        })?;
         let mut changed = false;
         let mut streets = false;
         let mut buildings = false;

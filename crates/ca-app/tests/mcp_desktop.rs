@@ -38,7 +38,9 @@ fn connects_and_discovers_before_a_project_is_open() {
             "project_import",
             "workspace_replace",
             "network_edit",
-            "simulation_step"
+            "simulation_step",
+            "map_capture",
+            "map_presentation"
         ]
     );
     let schema = &tools["tools"][1];
@@ -54,11 +56,61 @@ fn connects_and_discovers_before_a_project_is_open() {
     let capabilities = client.tool("backend_capabilities");
     assert_eq!(
         capabilities["structuredContent"],
-        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false})
+        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false,"renderingAvailable":true})
     );
     let denied = client.tool("map_snapshot");
     assert_eq!(denied["isError"], true);
     assert_eq!(denied["structuredContent"]["code"], "access_denied");
+    assert_eq!(
+        client.tool("map_capture")["structuredContent"]["code"],
+        "access_denied"
+    );
+    assert_eq!(
+        client.tool("map_presentation")["structuredContent"]["code"],
+        "access_denied"
+    );
+}
+
+#[test]
+fn presentation_edits_are_conditional_and_headless_keeps_document_settings() {
+    let (mut child, mut client) = headless();
+    let mut map = client.tool("map_snapshot")["structuredContent"].clone();
+    let change = |client: &mut Client, map: &serde_json::Value, change| {
+        client.request("tools/call",json!({
+        "name":"map_presentation","arguments":{"mapSession":map["mapSession"],"revision":map["revision"],"change":change}
+    }))["structuredContent"].clone()
+    };
+    let bg = json!({"type":"background","color":"#123456"});
+    assert_eq!(change(&mut client, &map, bg.clone())["status"], "applied");
+    assert_eq!(change(&mut client, &map, bg)["code"], "state_changed");
+    map = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(map["background"]["color"], "#123456");
+    assert_eq!(
+        change(
+            &mut client,
+            &map,
+            json!({"type":"camera","center":[0,0],"width":10})
+        )["code"],
+        "rendering_required"
+    );
+    let mut reference = json!({"type":"reference","x":1,"y":2,"width":5,"height":4,"opacity":0.5,"dataUrl":"invalid"});
+    assert_eq!(
+        change(&mut client, &map, reference.clone())["code"],
+        "invalid_input"
+    );
+    reference["dataUrl"] = json!(
+        "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'%3E%3Crect%20width='2'%20height='2'%20fill='red'/%3E%3C/svg%3E"
+    );
+    assert_eq!(change(&mut client, &map, reference)["status"], "applied");
+    map = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(map["referenceImage"]["opacity"], 0.5);
+    assert_eq!(
+        change(&mut client, &map, json!({"type":"removeReference"}))["status"],
+        "applied"
+    );
+    assert!(client.tool("map_snapshot")["structuredContent"]["referenceImage"].is_null());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
 }
 
 fn headless() -> (std::process::Child, Client) {
@@ -95,6 +147,14 @@ fn windowless_projects_share_contracts_but_never_target_the_desktop() {
     let workspace = MapSession::<()>::new(MapDocument::empty());
     let before = snapshot(&listener, &workspace, &mut desktop);
     let (mut child, mut client) = headless();
+    assert_eq!(
+        client.tool("backend_capabilities")["structuredContent"]["renderingAvailable"],
+        false
+    );
+    assert_eq!(
+        client.tool("map_capture")["structuredContent"]["code"],
+        "rendering_required"
+    );
     assert_eq!(
         client.request("tools/list", json!({})),
         desktop.request("tools/list", json!({}))

@@ -24,6 +24,11 @@ pub struct MapSession<S> {
 impl<S> MapSession<S> {
     pub fn set_map_background(&mut self, background: ca_core::map_background::MapBackground) {
         self.document.set_map_background(background);
+        self.presentation_changed();
+    }
+
+    pub(crate) fn presentation_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
     pub fn set_reference_image(
         &mut self,

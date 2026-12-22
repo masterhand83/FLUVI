@@ -51,6 +51,8 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `workspace_replace` | Desktop | `{"source":"blank"}` or `{"source":"import","mapJson":"{\"calles\":[]}"}` |
 | `network_edit` | Both | `mapSession`, `revision`, `change` (see below) |
 | `simulation_step` | Headless | `mapSession`, `revision`, `ticks` (1–100) |
+| `map_presentation` | Both | `mapSession`, optional `revision`, `change` |
+| `map_capture` | Desktop | `{"view":"wholeMap"}` (default) or `{"view":"viewport"}` |
 
 Pass the project JSON text (up to 16 MiB) in `mapJson`. FLUVI validates it
 before replacement. A successful replacement returns `saved: false`.
@@ -68,7 +70,7 @@ revisions. Use all four fields to identify the captured state.
 
 ## Connections and traffic demand
 
-On desktop, select **Allow changes to connections, lanes, traffic demand, buildings and parking**
+On desktop, select **Allow changes to connections, lanes, traffic demand, buildings, parking and map presentation**
 for the client. Check `networkEditGranted` in `backend_capabilities`. Read
 and replacement permissions are separate. Use `project_import` in headless
 mode or open a map in the desktop app to supply the streets.
@@ -152,12 +154,65 @@ matching `building` in the top-level `parking` array for live `occupied`.
 Use `disableParking` with `index` to release the cells and clear occupancy.
 Invalid changes keep the previous configuration.
 
+## Presentation and capture
+
+Use `map_presentation` with the network edit grant. Copy `mapSession` from
+`map_snapshot`. Include `revision` to reject a change if the configuration
+has changed. Read a fresh snapshot after each edit.
+
+```json
+{"mapSession":"<session>","revision":0,"change":{"type":"background","color":"#123456"}}
+```
+
+Both backends accept these `change` objects:
+
+- `background`: set `color` to `sky`, `blue`, `guinda`, `grey`, `white`
+  or `#RRGGBB`. The virtual clock affects the displayed color.
+- `reference`: supply `dataUrl` with embedded image data (16 MiB maximum),
+  `x`, `y`, `width` and `height` in saved pixels. The origin is the top
+  left. Optional fields are `rotation` in degrees (default 0), `opacity`
+  from 0 to 1 (default 1), `visible` (default true) and `locked` (default
+  false). This replaces the layer. `removeReference` clears it.
+
+Desktop also accepts these changes:
+
+```json
+{"type":"camera","center":[5,2],"width":10}
+{"type":"roads","surface":[48,48,74],"edges":[133,130,164],"dividers":[239,234,255],"resolution":"balanced"}
+{"type":"vehicles","heat":true}
+```
+
+Camera coordinates and width use cell units. The app applies normal pan
+and zoom limits. Road colors are RGB bytes. Resolution can be `performance`,
+`balanced` or `quality`. Check `background`, `referenceImage` and `viewport`
+in the snapshot for the actual settings. The viewport uses the same
+coordinates as street geometry.
+
+To get an image and its data while traffic runs:
+
+1. Check `renderingAvailable` and `mapReadGranted` in `backend_capabilities`.
+2. Call `map_capture`. Use `{"view":"viewport"}` for the current map panel
+   at its physical pixel size, or `{}` to fit the whole map with padding.
+   The result contains a PNG image block and structured dimensions and state
+   identifiers. Capture does not move the camera.
+3. Call `map_snapshot` with `{"observationId":"<ID from map_capture>"}`.
+   The server retains the data for the last successful capture per client
+   session. Another capture replaces it. An unknown or expired ID returns
+   `observation_unavailable`. A request with `{}` always reads live data.
+
+The desktop shares one capture slot with PNG save and Complete Export.
+Retry `busy` after the active job finishes. Headless returns
+`rendering_required` for capture and desktop view controls. Numerical
+snapshots and stepping remain available without a display.
+
 ## Verification
 
 - `cargo nextest run --locked -p ca-app --test mcp_desktop` checks the public MCP
   interface with the reusable client in `crates/ca-app/tests/support/mcp_client.rs`.
   The test reads geometry after edits through the same `MapSession` used by the
   desktop. It also starts the headless executable and checks both endpoints.
+- `cargo nextest run --locked -p ca-app --bin ca-app mcp_png` checks decoded
+  pixels, the camera and the saved observation after traffic advances.
 - The desktop release workflow starts the packaged native executable on Linux
   x64, Windows x64, macOS x64, and macOS arm64. It runs both modes together,
   creates a headless project, and checks the desktop URL. It verifies that an

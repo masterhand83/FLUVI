@@ -186,6 +186,19 @@ impl MapInteraction {
         self.camera.as_ref()
     }
 
+    pub fn set_view(&mut self, center: [f32; 2], width: f32) -> bool {
+        let Some(camera) = &mut self.camera else {
+            return false;
+        };
+        let factor = camera.view().span[0] / width;
+        if !factor.is_finite() || factor <= 0. {
+            return false;
+        }
+        camera.zoom_at([0.; 2], factor);
+        camera.center_on(center);
+        true
+    }
+
     pub fn center_on(&mut self, world: [f32; 2]) {
         if let Some(camera) = &mut self.camera {
             camera.center_on(world);
