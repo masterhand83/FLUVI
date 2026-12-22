@@ -41,7 +41,14 @@ fn connects_and_discovers_before_a_project_is_open() {
             "simulation_step",
             "map_capture",
             "map_presentation",
-            "simulation_control"
+            "simulation_control",
+            "scenario_capture",
+            "scenario_import",
+            "scenario_list",
+            "scenario_load",
+            "scenario_save",
+            "scenario_update",
+            "scenario_delete"
         ]
     );
     let schema = &tools["tools"][1];
@@ -57,7 +64,7 @@ fn connects_and_discovers_before_a_project_is_open() {
     let capabilities = client.tool("backend_capabilities");
     assert_eq!(
         capabilities["structuredContent"],
-        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false,"renderingAvailable":true})
+        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false,"executionGranted":false,"scenarioWriteGranted":false,"renderingAvailable":true})
     );
     let denied = client.tool("map_snapshot");
     assert_eq!(denied["isError"], true);
@@ -119,11 +126,22 @@ fn headless() -> (std::process::Child, Client) {
 }
 
 fn launch_headless(options: &[&str]) -> (std::process::Child, Client) {
+    launch_in(options, None)
+}
+
+fn launch_in(options: &[&str], data: Option<&std::path::Path>) -> (std::process::Child, Client) {
     use std::{
         io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ca-app"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ca-app"));
+    if let Some(data) = data {
+        command
+            .env("XDG_DATA_HOME", data)
+            .env("HOME", data)
+            .env("LOCALAPPDATA", data);
+    }
+    let mut child = command
         .arg("--headless")
         .args(options)
         .env_remove("DISPLAY")
@@ -227,6 +245,150 @@ fn network(client: &mut Client) -> serde_json::Value {
     );
     assert_eq!(result["structuredContent"]["saved"], false, "{result}");
     client.tool("map_snapshot")["structuredContent"].clone()
+}
+
+fn scenario(
+    client: &mut Client,
+    name: &str,
+    map: &serde_json::Value,
+    mut args: serde_json::Value,
+) -> serde_json::Value {
+    args["mapSession"] = map["mapSession"].clone();
+    args["revision"] = map["revision"].clone();
+    client.request("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
+}
+
+#[test]
+fn scenario_import_replaces_marks_only_after_validation() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    let map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"disrupt","street":0,"lane":1,"cell":3,"kind":"flood"}),
+    );
+    let captured = scenario(
+        &mut client,
+        "scenario_capture",
+        &map,
+        json!({"name":"Storm","id":"storm"}),
+    );
+    let mut data: serde_json::Value =
+        serde_json::from_str(captured["scenarioJson"].as_str().unwrap()).unwrap();
+    assert_eq!(data["celdasBloqueadas"][0]["indice"], 3);
+    data["celdasBloqueadas"][0]["indice"] = json!(2);
+    let import = |client: &mut Client, map, data: &serde_json::Value| {
+        scenario(
+            client,
+            "scenario_import",
+            map,
+            json!({"scenarioJson":data.to_string()}),
+        )
+    };
+    assert_eq!(import(&mut client, &map, &data)["status"], "applied");
+    assert_eq!(import(&mut client, &map, &data)["code"], "state_changed");
+    let after = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(
+        after["disruptions"],
+        json!([{"street":0,"lane":1,"cell":2,"kind":"flood"}])
+    );
+    data["celdasBloqueadas"][0]["indice"] = json!(9999);
+    assert_eq!(import(&mut client, &after, &data)["code"], "invalid_input");
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], after);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn scenario_library_requires_explicit_permitted_writes_across_restarts() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let start = || launch_in(&["--allow-scenario-writes"], Some(&dir));
+    let list =
+        |client: &mut Client| client.tool("scenario_list")["structuredContent"]["entries"].clone();
+    let delete = |client: &mut Client| {
+        client.request(
+            "tools/call",
+            json!({"name":"scenario_delete","arguments":{"id":"storm"}}),
+        )["structuredContent"]
+            .clone()
+    };
+    let entry = json!({"name":"Storm","id":"storm"});
+    let (mut child, mut client) = start();
+    let map = network(&mut client);
+    let map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"disrupt","street":0,"lane":1,"cell":3,"kind":"cone"}),
+    );
+    let captured = scenario(&mut client, "scenario_capture", &map, entry.clone());
+    assert_eq!(list(&mut client), json!([]));
+    assert_eq!(
+        scenario(&mut client, "scenario_save", &map, entry.clone())["status"],
+        "applied"
+    );
+    assert_eq!(
+        scenario(&mut client, "scenario_save", &map, entry.clone())["code"],
+        "already_exists"
+    );
+    assert!(child.wait().unwrap().success());
+
+    let (mut child, mut client) = launch_in(&[], Some(&dir));
+    let map = network(&mut client);
+    assert_eq!(list(&mut client), json!([entry]));
+    for tool in ["scenario_save", "scenario_update"] {
+        assert_eq!(
+            scenario(&mut client, tool, &map, entry.clone())["code"],
+            "access_denied"
+        );
+    }
+    assert_eq!(delete(&mut client)["code"], "access_denied");
+    assert_eq!(
+        scenario(&mut client, "scenario_load", &map, json!({"id":"storm"}))["status"],
+        "applied"
+    );
+    let map = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(
+        map["disruptions"],
+        json!([{"street":0,"lane":1,"cell":3,"kind":"cone"}])
+    );
+    assert!(child.wait().unwrap().success());
+
+    let (mut child, mut client) = start();
+    let map = network(&mut client);
+    assert_eq!(
+        scenario(
+            &mut client,
+            "scenario_update",
+            &map,
+            json!({"name":"Dry","id":"storm"})
+        )["status"],
+        "applied"
+    );
+    assert_eq!(
+        scenario(&mut client, "scenario_import", &map, captured)["status"],
+        "applied"
+    );
+    let map = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(map["disruptions"][0]["kind"], "cone");
+    assert!(child.wait().unwrap().success());
+
+    let (mut child, mut client) = start();
+    let map = network(&mut client);
+    assert_eq!(list(&mut client), json!([{"id":"storm","name":"Dry"}]));
+    assert_eq!(
+        scenario(&mut client, "scenario_load", &map, json!({"id":"storm"}))["status"],
+        "applied"
+    );
+    assert_eq!(
+        client.tool("map_snapshot")["structuredContent"]["disruptions"],
+        json!([])
+    );
+    assert_eq!(delete(&mut client)["status"], "applied");
+    assert!(child.wait().unwrap().success());
+    let (mut child, mut client) = start();
+    assert_eq!(list(&mut client), json!([]));
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn control(

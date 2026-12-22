@@ -50,6 +50,7 @@ pub struct App {
     next_heatmap: std::time::Instant,
     metrics: ca_app::metrics::MetricsPanel,
     scenario_exchange: ca_app::scenario_library::ScenarioExchange,
+    scenario_reply: Option<ca_app::desktop_mcp::ScenarioReply>,
     scenarios: ca_app::scenarios::ScenarioControls,
     parking_pending: Option<PendingParking>,
     buildings: ca_app::buildings::BuildingEditor,
@@ -177,6 +178,17 @@ impl App {
         }
         for result in self.commands.scenario_results() {
             self.scenario_exchange.capturing = false;
+            if let Some(reply) = self.scenario_reply.take() {
+                match result {
+                    ScenarioResult::Captured(result) => {
+                        reply.captured(result);
+                        continue;
+                    }
+                    ScenarioResult::Loaded(ref result) => {
+                        reply.loaded(result.as_ref().map(|_| ()).map_err(|e| *e))
+                    }
+                }
+            }
             match result {
                 ScenarioResult::Captured(Ok(scenario)) => {
                     self.scenario_exchange.store(scenario, ctx)
@@ -443,6 +455,7 @@ impl App {
             next_heatmap: std::time::Instant::now(),
             metrics: Default::default(),
             scenario_exchange: Default::default(),
+            scenario_reply: None,
             scenarios: Default::default(),
             parking_pending: None,
             buildings: Default::default(),
@@ -917,6 +930,29 @@ impl App {
             || session.document().editing_street().is_some()
             || self.buildings.active()
             || self.connection_draft.active();
+        if request.is_scenario() {
+            use ca_app::desktop_mcp::ScenarioEdit;
+            if let Some((edit, reply)) =
+                request.scenario(session, busy || self.scenario_exchange.busy())
+            {
+                let edit = match edit {
+                    ScenarioEdit::Capture(name, id) => Edit::CaptureScenario(name, id),
+                    ScenarioEdit::Load(scenario) => Edit::LoadScenario(Box::new(scenario)),
+                };
+                if self.commands.edit(edit) {
+                    // This request comes after the normal local edit check.
+                    if self.commands.local_simulation_edit.replace(false) {
+                        self.session
+                            .as_mut()
+                            .expect("session")
+                            .presentation_changed();
+                    }
+                    self.scenario_exchange.capturing = true;
+                    self.scenario_reply = Some(reply);
+                }
+            }
+            return;
+        }
         let Some(live) = request.live(session, self.playing, busy) else {
             return;
         };
@@ -1061,6 +1097,9 @@ impl App {
     }
 
     fn replace_map(&mut self, mut document: MapDocument) -> bool {
+        if self.scenario_exchange.capturing {
+            return false;
+        }
         document.inherit_profile_switch(self.time.enabled);
         let time = document.time().clone();
         let rain_probability = document.model().rain().1;
@@ -1470,7 +1509,7 @@ impl eframe::App for App {
         let mut parking_request = None;
         let mut live_request = None;
         let capture = self.mcp.next_request().and_then(|request| {
-            if request.is_live() {
+            if request.is_live() || request.is_scenario() {
                 live_request = Some(request);
                 None
             } else if request.is_parking() {

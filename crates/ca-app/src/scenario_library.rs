@@ -6,9 +6,18 @@ use eframe::egui;
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+pub(crate) enum Change {
+    Store(Scenario),
+    Create(Scenario),
+    Update(Scenario),
+    Delete(String),
+}
 
 #[derive(Clone)]
 pub struct ScenarioLibrary {
@@ -52,31 +61,73 @@ impl ScenarioLibrary {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(io::Error::other("scenario library too large"));
         }
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let temporary = self
             .path
-            .with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&temporary, bytes)?;
-        std::fs::rename(temporary, &self.path)?;
+            .with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = std::fs::File::create_new(&temporary)?;
+        let written = io::Write::write_all(&mut file, &bytes);
+        drop(file);
+        if let Err(error) = written.and_then(|()| std::fs::rename(&temporary, &self.path)) {
+            let _ = std::fs::remove_file(temporary);
+            return Err(error);
+        }
         self.entries = entries;
         Ok(())
     }
+    // The desktop and isolated processes share the same file. Lock a stable
+    // sibling because replacing the library changes its file identity.
+    pub(crate) fn change(
+        path: &Path,
+        change: Change,
+        permitted: impl Fn() -> bool,
+    ) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let lock = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock().map_err(io::Error::from)?;
+        let mut library = Self::open(path)?;
+        if !permitted() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let id = match &change {
+            Change::Store(s) | Change::Create(s) | Change::Update(s) => s.id(),
+            Change::Delete(id) => id,
+        };
+        let mut entries = std::mem::take(&mut library.entries);
+        let exists = entries.iter().any(|entry| entry.id() == id);
+        match change {
+            Change::Create(_) if exists => return Err(io::ErrorKind::AlreadyExists.into()),
+            Change::Update(_) | Change::Delete(_) if !exists => {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            _ => {}
+        }
+        entries.retain(|entry| entry.id() != id);
+        if let Change::Store(s) | Change::Create(s) | Change::Update(s) = change {
+            entries.push(s);
+        }
+        library.replace(entries)?;
+        Ok(library)
+    }
+    pub(crate) fn remote_change(change: Change, permitted: impl Fn() -> bool) -> io::Result<()> {
+        let path = data_path().ok_or_else(|| io::Error::other("no app data directory"))?;
+        Self::change(&path, change, permitted)?;
+        REFRESH.store(true, Ordering::Release);
+        Ok(())
+    }
     pub fn save(&mut self, scenario: Scenario) -> io::Result<()> {
-        let mut entries = self.entries.clone();
-        entries.retain(|entry| entry.id() != scenario.id());
-        entries.push(scenario);
-        self.replace(entries)
+        *self = Self::change(&self.path, Change::Store(scenario), || true)?;
+        Ok(())
     }
     pub fn delete(&mut self, id: &str) -> io::Result<()> {
-        self.replace(
-            self.entries
-                .iter()
-                .filter(|entry| entry.id() != id)
-                .cloned()
-                .collect(),
-        )
+        *self = Self::change(&self.path, Change::Delete(id.to_owned()), || true)?;
+        Ok(())
     }
 }
 
@@ -149,7 +200,7 @@ impl ScenarioExchange {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<LibraryResult> {
-        if !self.started {
+        if !self.busy() && (!self.started || REFRESH.swap(false, Ordering::AcqRel)) {
             self.started = true;
             self.worker(ctx, || {
                 data_path()

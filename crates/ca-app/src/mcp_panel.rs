@@ -117,6 +117,13 @@ impl Panel {
                                 {
                                     client.set_execution(execute);
                                 }
+                                let mut writes = client.scenario_write_granted();
+                                if ui
+                                    .checkbox(&mut writes, shell.tr("mcp.scenarioWrite", &[]))
+                                    .changed()
+                                {
+                                    client.set_scenario_write(writes);
+                                }
                                 let mut replace = client.replace_granted();
                                 if ui
                                     .checkbox(&mut replace, shell.tr("mcp.replace", &[]))

@@ -134,6 +134,15 @@ impl<S> MapSession<S> {
         }
     }
 
+    pub(crate) fn load_scenario(
+        &mut self,
+        scenario: &ca_core::scenario_json::Scenario,
+    ) -> Result<(), ca_core::scenario_json::ScenarioError> {
+        self.document.load_scenario(scenario)?;
+        self.presentation_changed();
+        Ok(())
+    }
+
     pub fn set_rain_probability(&mut self, probability: f64) {
         self.document
             .model_mut()

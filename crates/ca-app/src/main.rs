@@ -21,7 +21,7 @@ fn smoke_frames(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option
             Ok(Some(frames))
         }
         Some(arg) => bail!(
-            "unknown argument: {arg}; usage: ca-app [--smoke-frames N | --headless [--no-execution]]"
+            "unknown argument: {arg}; usage: ca-app [--smoke-frames N | --headless [--no-execution] [--allow-scenario-writes]]"
         ),
     }
 }
@@ -29,12 +29,16 @@ fn smoke_frames(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1).peekable();
     if args.next_if(|arg| arg == "--headless").is_some() {
-        let execute = args.next_if(|arg| arg == "--no-execution").is_none();
-        ensure!(
-            args.next().is_none(),
-            "usage: ca-app --headless [--no-execution]"
-        );
-        return Ok(ca_app::desktop_mcp::run_headless(execute)?);
+        let mut execute = true;
+        let mut writes = false;
+        for arg in args {
+            match arg.as_str() {
+                "--no-execution" => execute = false,
+                "--allow-scenario-writes" => writes = true,
+                _ => bail!("usage: ca-app --headless [--no-execution] [--allow-scenario-writes]"),
+            }
+        }
+        return Ok(ca_app::desktop_mcp::run_headless(execute, writes)?);
     }
     let smoke = smoke_frames(args)?;
     let filter = match std::env::var("RUST_LOG") {

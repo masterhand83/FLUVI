@@ -52,6 +52,11 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `network_edit` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` (see below) |
 | `simulation_step` | Both | `mapSession`, optional `revision`, `ticks` (1–8 desktop, 1–100 headless) |
 | `simulation_control` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` |
+| `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
+| `scenario_import` | Both | `mapSession`, optional `revision`, `scenarioJson` |
+| `scenario_list` | Both | `{}` |
+| `scenario_load` | Both | `mapSession`, optional `revision`, `id` |
+| `scenario_delete` | Both | `id` |
 | `map_presentation` | Both | `mapSession`, optional `revision`, `change` |
 | `map_capture` | Desktop | `{"view":"wholeMap"}` (default) or `{"view":"viewport"}` |
 
@@ -158,6 +163,35 @@ For an exact tick count, pause first. Then call `simulation_step`:
 Each tick uses the current hour for generation and advances an active clock
 by two seconds after traffic moves. Check `tick`, `clock` and `vehicles` in
 the next snapshot.
+
+## Scenarios
+
+The desktop and headless processes use the same user library. Their working
+maps stay separate. Use **Allow map access** to list or capture scenarios.
+To apply a scenario, enable simulation control. Loading a library entry also
+requires map access.
+
+1. Read `map_snapshot`. Copy `mapSession` and `revision` into `scenario_capture`
+   with a string `id` and `name`, for example `"storm-1"` and `"Storm"`.
+   The result contains `scenarioJson` in the native v1 format. It records
+   disruptions, rain probability (0–100 percent) and accident settings.
+2. To try the setup, pass the JSON text (up to 16 MiB) to `scenario_import`
+   with the current map session and revision. This leaves the library unchanged,
+   even if the ID already exists. The native desktop Import button still saves
+   a valid entry.
+3. To reuse a saved setup, select an `id` from `scenario_list.entries` and
+   call `scenario_load`. Both load and import check the street layout and cells,
+   replace disruptions and stop rain. Check `disruptions` in a new snapshot.
+
+Library writes are off by default. On desktop, select **Allow saving, updating
+and deleting library scenarios** for the client. In headless mode, start
+`ca-app --headless --allow-scenario-writes` to grant writes to all clients
+of that process. Check `scenarioWriteGranted` in `backend_capabilities`.
+
+`scenario_save` and `scenario_update` also require map access. Each captures
+the live configuration at the time of the call. Save requires a new ID.
+Update replaces an existing ID and sets its name. `scenario_delete` removes
+the selected ID and leaves the working map unchanged.
 
 ## Buildings and parking
 

@@ -33,6 +33,7 @@ fn save_reopen_load_and_delete_persist_across_restarts() {
     let id = reopened.entries()[0].id().to_owned();
     reopened.delete(&id).unwrap();
     assert!(ScenarioLibrary::open(&path).unwrap().entries().is_empty());
+    std::fs::remove_file(path.with_extension("lock")).unwrap();
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(directory).unwrap();
 }

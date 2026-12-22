@@ -1,5 +1,6 @@
 use std::{borrow::Cow, sync::Arc, time::Duration};
 
+use crate::scenario_library::{Change, ScenarioLibrary};
 use axum::{
     Router,
     extract::Request,
@@ -26,7 +27,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::oneshot;
 
-use super::{Client, Clients, Command, MapSnapshot, Outcome};
+use super::{
+    Client, Clients, Command, MapSnapshot, Outcome, ScenarioEdit,
+    scenarios::{self, Target},
+};
 
 const CAPABILITIES: &str = "backend_capabilities";
 const SNAPSHOT: &str = "map_snapshot";
@@ -38,6 +42,13 @@ const REPLACE: &str = "workspace_replace";
 const NETWORK_EDIT: &str = "network_edit";
 const STEP: &str = "simulation_step";
 const CONTROL: &str = "simulation_control";
+const SCENARIO_CAPTURE: &str = "scenario_capture";
+const SCENARIO_IMPORT: &str = "scenario_import";
+const LIST: &str = "scenario_list";
+const LOAD: &str = "scenario_load";
+const SAVE: &str = "scenario_save";
+const UPDATE: &str = "scenario_update";
+const DELETE: &str = "scenario_delete";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -184,6 +195,7 @@ struct Capabilities {
     replace_granted: bool,
     network_edit_granted: bool,
     execution_granted: bool,
+    scenario_write_granted: bool,
 }
 
 #[derive(JsonSchema, Serialize)]
@@ -279,6 +291,34 @@ impl ServerHandler for Server {
                 CONTROL,
                 "Control playback, virtual time, vehicles, disruptions and rain. Flood blocks physical traffic cells. Use mapSession and revision from map_snapshot. Requires execution permission.",
             ),
+            tool::<scenarios::Capture, scenarios::Captured>(
+                SCENARIO_CAPTURE,
+                "Capture live disruptions and weather settings as scenarioJson without saving. Requires map access.",
+            ),
+            tool::<scenarios::Import, Edited>(
+                SCENARIO_IMPORT,
+                "Apply scenarioJson to the working map only. Stops rain. Requires execution permission.",
+            ),
+            tool::<NoArguments, scenarios::Entries>(
+                LIST,
+                "List scenario library IDs and names. Requires map access.",
+            ),
+            tool::<scenarios::Load, Edited>(
+                LOAD,
+                "Apply a library scenario by ID. Stops rain. Requires map access and execution.",
+            ),
+            tool::<scenarios::Capture, Edited>(
+                SAVE,
+                "Save live disruptions and weather settings under a new ID. Requires map access and scenario write permission.",
+            ),
+            tool::<scenarios::Capture, Edited>(
+                UPDATE,
+                "Replace an existing scenario by ID with live settings and the supplied name. Requires map access and scenario write permission.",
+            ),
+            tool::<scenarios::Delete, Edited>(
+                DELETE,
+                "Delete a library entry by ID. Requires scenario write permission.",
+            ),
         ]))
     }
 
@@ -304,6 +344,7 @@ impl ServerHandler for Server {
                 replace_granted: self.client.replace_granted(),
                 network_edit_granted: self.client.network_edit_granted(),
                 execution_granted: self.client.execution_granted(),
+                scenario_write_granted: self.client.scenario_write_granted(),
             })),
             SNAPSHOT | CAPTURE if !self.client.map_read_granted() => denied(),
             SNAPSHOT => match serde_json::from_value::<SnapshotRequest>(args.into()) {
@@ -341,10 +382,83 @@ impl ServerHandler for Server {
                 },
                 Err(_) => invalid(),
             },
-            STEP | CONTROL if !self.client.execution_granted() => tool_error(
+            SAVE | UPDATE | DELETE if !self.client.scenario_write_granted() => denied(),
+            SCENARIO_CAPTURE | LIST | LOAD | SAVE | UPDATE if !self.client.map_read_granted() => {
+                denied()
+            }
+            LOAD if !self.client.execution_granted() => denied(),
+            LIST if !args.is_empty() => invalid(),
+            LIST => match scenarios::library().await {
+                Some(library) if self.client.map_read_granted() => {
+                    CallToolResult::structured(json!(scenarios::Entries::from_library(&library)))
+                }
+                Some(_) => denied(),
+                None => library_error(),
+            },
+            LOAD => {
+                let Ok(input) = serde_json::from_value::<scenarios::Load>(args.into()) else {
+                    return Ok(invalid().into());
+                };
+                match scenarios::library().await {
+                    Some(_) if !self.client.map_read_granted() => denied(),
+                    Some(library) => match library.entries().iter().find(|s| s.id() == input.id) {
+                        Some(s) => {
+                            self.dispatch(Command::Scenario(
+                                Target(input.map_session, input.revision),
+                                ScenarioEdit::Load(s.clone()),
+                            ))
+                            .await
+                        }
+                        None => missing(),
+                    },
+                    None => library_error(),
+                }
+            }
+            DELETE => match serde_json::from_value::<scenarios::Delete>(args.into()) {
+                Ok(input) => self.write_scenario(Change::Delete(input.id)).await,
+                Err(_) => invalid(),
+            },
+            SCENARIO_CAPTURE | SAVE | UPDATE => {
+                match serde_json::from_value::<scenarios::Capture>(args.into()) {
+                    Ok(input) => {
+                        self.dispatch_with_capture(
+                            Command::Scenario(
+                                Target(input.map_session, input.revision),
+                                ScenarioEdit::Capture(input.name, input.id),
+                            ),
+                            name,
+                        )
+                        .await
+                    }
+                    Err(_) => invalid(),
+                }
+            }
+            STEP | CONTROL | SCENARIO_IMPORT if !self.client.execution_granted() => tool_error(
                 "access_denied",
                 "Simulation control requires execution permission.",
             ),
+            SCENARIO_IMPORT => {
+                let Ok(input) = serde_json::from_value::<scenarios::Import>(args.into()) else {
+                    return Ok(invalid().into());
+                };
+                if input.scenario_json.len() > 16 * 1024 * 1024 {
+                    return Ok(tool_error("import_too_large", "Scenario exceeds 16 MiB.").into());
+                }
+                match tokio::task::spawn_blocking(move || {
+                    ca_core::scenario_json::Scenario::parse(&input.scenario_json)
+                })
+                .await
+                {
+                    Ok(Ok(scenario)) => {
+                        self.dispatch(Command::Scenario(
+                            Target(input.map_session, input.revision),
+                            ScenarioEdit::Load(scenario),
+                        ))
+                        .await
+                    }
+                    _ => tool_error("invalid_input", "Cannot parse FLUVI scenario JSON."),
+                }
+            }
             CONTROL => match serde_json::from_value(args.into()) {
                 Ok(input) => self.dispatch(Command::Live(input)).await,
                 Err(_) => invalid(),
@@ -425,7 +539,44 @@ impl Server {
         self.dispatch(Command::Replace(Box::new(candidate))).await
     }
 
+    async fn write_scenario(&self, change: Change) -> CallToolResult {
+        let client = self.client.clone();
+        let read = !matches!(change, Change::Delete(_));
+        let result = tokio::task::spawn_blocking(move || {
+            ScenarioLibrary::remote_change(change, || {
+                client.scenario_write_granted() && (!read || client.map_read_granted())
+            })
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => CallToolResult::structured(json!(Edited {
+                status: "applied".into()
+            })),
+            Ok(Err(e)) => match e.kind() {
+                std::io::ErrorKind::AlreadyExists => tool_error(
+                    "already_exists",
+                    "Choose a new scenario ID or use scenario_update.",
+                ),
+                std::io::ErrorKind::NotFound => missing(),
+                std::io::ErrorKind::WouldBlock => {
+                    tool_error("busy", "Another library change is in progress.")
+                }
+                _ if !self.client.scenario_write_granted()
+                    || (read && !self.client.map_read_granted()) =>
+                {
+                    denied()
+                }
+                _ => library_error(),
+            },
+            Err(_) => library_error(),
+        }
+    }
+
     async fn dispatch(&self, command: Command) -> CallToolResult {
+        self.dispatch_with_capture(command, SCENARIO_CAPTURE).await
+    }
+
+    async fn dispatch_with_capture(&self, command: Command, capture: &str) -> CallToolResult {
         let (reply, result) = oneshot::channel();
         if self
             .requests
@@ -440,6 +591,13 @@ impl Server {
         }
         // Once accepted, a replacement must report the owner's actual result.
         match result.await {
+            Ok(Outcome::Captured(scenario)) if self.client.map_read_granted() => match capture {
+                SAVE => self.write_scenario(Change::Create(scenario)).await,
+                UPDATE => self.write_scenario(Change::Update(scenario)).await,
+                _ => CallToolResult::structured(json!(scenarios::Captured {
+                    scenario_json: scenario.to_json()
+                })),
+            },
             Ok(Outcome::Applied) => CallToolResult::structured(json!(Edited {
                 status: "applied".into()
             })),
@@ -512,6 +670,17 @@ impl Server {
     }
 }
 
+fn missing() -> CallToolResult {
+    tool_error("not_found", "Check the ID with scenario_list.")
+}
+
+fn library_error() -> CallToolResult {
+    tool_error(
+        "library_error",
+        "Check the scenario library file and its permissions.",
+    )
+}
+
 fn denied() -> CallToolResult {
     tool_error(
         "access_denied",
@@ -523,7 +692,10 @@ fn tool<I: JsonSchema + 'static, T: JsonSchema + 'static>(
     name: &'static str,
     description: &'static str,
 ) -> Tool {
-    let read = matches!(name, CAPABILITIES | SNAPSHOT | CAPTURE);
+    let read = matches!(
+        name,
+        CAPABILITIES | SNAPSHOT | CAPTURE | SCENARIO_CAPTURE | LIST
+    );
     Tool::new(name, description, JsonObject::new())
         .with_input_schema::<I>()
         .with_output_schema::<ToolOutput<T>>()

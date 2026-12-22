@@ -10,6 +10,7 @@
   "mcp.client": "Session {{id}}: {{name}}",
   "mcp.mapRead": "Allow map access",
   "mcp.execution": "Allow control of playback, time, traffic and weather",
+  "mcp.scenarioWrite": "Allow saving, updating and deleting library scenarios",
   "mcp.networkEdit": "Allow changes to connections, lanes, traffic demand, buildings, parking and map presentation",
   "mcp.replace": "Allow replacement of the visible map (discards unsaved edits)",
   "mapFiles.close": "Close map",

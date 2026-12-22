@@ -4,6 +4,7 @@ mod live;
 mod network;
 mod presentation;
 mod protocol;
+mod scenarios;
 mod snapshot;
 
 use std::{
@@ -24,6 +25,7 @@ use tokio::sync::oneshot;
 pub use live::{Action, Live};
 pub use network::NetworkEdit;
 pub use presentation::Presentation;
+pub use scenarios::{ScenarioEdit, ScenarioReply};
 pub use snapshot::{MapSnapshot, Simulation};
 
 pub const PORT: u16 = 43489;
@@ -33,6 +35,7 @@ const REPLACE: u8 = 2;
 const CLOSED: u8 = 4;
 const NETWORK: u8 = 8;
 const EXECUTE: u8 = 16;
+const SCENARIO_WRITE: u8 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -111,6 +114,14 @@ impl Client {
         self.set_permission(EXECUTE, granted);
     }
 
+    pub fn scenario_write_granted(&self) -> bool {
+        self.access.load(Ordering::Acquire) & SCENARIO_WRITE != 0
+    }
+
+    pub fn set_scenario_write(&self, granted: bool) {
+        self.set_permission(SCENARIO_WRITE, granted);
+    }
+
     pub fn set_network_edit(&self, granted: bool) {
         self.set_permission(NETWORK, granted);
     }
@@ -133,6 +144,7 @@ impl Client {
 }
 
 enum Outcome {
+    Captured(ca_core::scenario_json::Scenario),
     Applied,
     Edited,
     Invalid(String),
@@ -156,6 +168,7 @@ pub struct Frame {
 }
 
 enum Command {
+    Scenario(scenarios::Target, ScenarioEdit),
     Presentation(presentation::Edit),
     Live(live::Input),
     Snapshot(Option<ImageJob>),
@@ -451,9 +464,13 @@ impl Listener {
 }
 
 /// An independent process owns one paused map. Only the printed URL grants access.
-pub fn run_headless(execute: bool) -> io::Result<()> {
+pub fn run_headless(execute: bool, writes: bool) -> io::Result<()> {
     use std::io::Write;
-    let access = MAP_READ | REPLACE | NETWORK | if execute { EXECUTE } else { 0 };
+    let access = MAP_READ
+        | REPLACE
+        | NETWORK
+        | if execute { EXECUTE } else { 0 }
+        | if writes { SCENARIO_WRITE } else { 0 };
     let listener = Listener::bind(0, Some(access));
     if listener.status() != Status::Listening || listener.port == PORT {
         return Err(io::Error::other("Cannot start headless MCP"));
@@ -478,6 +495,23 @@ pub fn run_headless(execute: bool) -> io::Result<()> {
             recv(listener.requests) -> request => request.map_err(io::Error::other)?,
             default(wait) => continue,
         };
+        if request.is_scenario() {
+            if let Some((edit, reply)) = request.scenario(&session, false) {
+                match edit {
+                    ScenarioEdit::Capture(name, id) => {
+                        reply.captured(session.document().capture_scenario(&name, &id))
+                    }
+                    ScenarioEdit::Load(scenario) => {
+                        let result = session.load_scenario(&scenario);
+                        if result.is_ok() {
+                            playback.edits += 1;
+                        }
+                        reply.loaded(result);
+                    }
+                }
+            }
+            continue;
+        }
         if request.is_live() {
             if let Some(live) = request.live(&session, playback.playing, false) {
                 playback.apply(live, &mut session, &mut metrics);
