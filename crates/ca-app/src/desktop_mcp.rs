@@ -1,5 +1,6 @@
 //! Loopback MCP listener and the application boundary for both map owners.
 mod buildings;
+mod experiment;
 mod live;
 mod network;
 mod presentation;
@@ -144,6 +145,9 @@ impl Client {
 }
 
 enum Outcome {
+    Progress(experiment::Progress),
+    Record(Box<experiment::Record>),
+    MissingJob,
     Captured(ca_core::scenario_json::Scenario, scenarios::Observation),
     Applied,
     Edited,
@@ -168,6 +172,7 @@ pub struct Frame {
 }
 
 enum Command {
+    Experiment(experiment::Operation),
     Scenario(scenarios::Operation),
     Presentation(presentation::Edit),
     Live(live::Input),
@@ -486,15 +491,24 @@ pub fn run_headless(execute: bool, writes: bool) -> io::Result<()> {
     let mut metrics = ca_core::metrics::Metrics::new(&[]);
     let mut start_revision = 0;
     let mut playback = live::Playback::default();
+    let mut jobs = experiment::Jobs::default();
     println!("{}", listener.url());
     io::stdout().flush()?;
     loop {
-        let wait = playback.advance(&mut session, &mut metrics);
+        let mut wait = playback.advance(&mut session, &mut metrics);
+        if jobs.advance() {
+            wait = std::time::Duration::ZERO;
+        }
         let request = crossbeam_channel::select! {
             recv(stopped) -> _ => return Ok(()),
             recv(listener.requests) -> request => request.map_err(io::Error::other)?,
             default(wait) => continue,
         };
+        if let Command::Experiment(operation) = request.command {
+            let outcome = jobs.handle(operation, &session);
+            let _ = request.reply.send(outcome);
+            continue;
+        }
         if request.is_scenario() {
             if let Some((edit, reply)) = request.scenario(&session, false) {
                 match edit {

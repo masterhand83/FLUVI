@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::{
-    Client, Clients, Command, MapSnapshot, Outcome,
+    Client, Clients, Command, MapSnapshot, Outcome, experiment,
     scenarios::{self, Destination, Operation},
 };
 
@@ -49,6 +49,10 @@ const LOAD: &str = "scenario_load";
 const SAVE: &str = "scenario_save";
 const UPDATE: &str = "scenario_update";
 const DELETE: &str = "scenario_delete";
+const START: &str = "experiment_start";
+const STATUS: &str = "experiment_status";
+const CANCEL: &str = "experiment_cancel";
+const RESULT: &str = "experiment_result";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -319,6 +323,22 @@ impl ServerHandler for Server {
                 DELETE,
                 "Delete a library entry by ID. Requires scenario write permission.",
             ),
+            tool::<experiment::Start, experiment::Progress>(
+                START,
+                "Headless only. Start a fresh seeded run from the current unsaved map and scenario. Replaces the last finished job. Requires execution.",
+            ),
+            tool::<experiment::Id, experiment::Progress>(
+                STATUS,
+                "Headless only. Read progress by jobId.",
+            ),
+            tool::<experiment::Id, experiment::Progress>(
+                CANCEL,
+                "Headless only. Stop the specified job and retain finished samples. Check returned status.",
+            ),
+            tool::<experiment::Page, experiment::Record>(
+                RESULT,
+                "Headless only. Read a finished job. Pass nextOffset as offset until null.",
+            ),
         ]))
     }
 
@@ -331,6 +351,28 @@ impl ServerHandler for Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
+            START | STATUS | CANCEL | RESULT if !self.headless => {
+                tool_error("headless_required", "Use a headless FLUVI process.")
+            }
+            START | STATUS | CANCEL | RESULT
+                if !self.client.execution_granted() || !self.client.map_read_granted() =>
+            {
+                denied()
+            }
+            START | STATUS | CANCEL | RESULT => {
+                use experiment::Operation;
+                let args = args.into();
+                let operation = match name {
+                    START => serde_json::from_value(args).map(Operation::Start),
+                    STATUS => serde_json::from_value(args).map(Operation::Status),
+                    CANCEL => serde_json::from_value(args).map(Operation::Cancel),
+                    _ => serde_json::from_value(args).map(Operation::Result),
+                };
+                match operation {
+                    Ok(op) => self.dispatch(Command::Experiment(op)).await,
+                    Err(_) => invalid(),
+                }
+            }
             NEW | CAPABILITIES if !args.is_empty() => invalid(),
             CAPABILITIES => CallToolResult::structured(json!(Capabilities {
                 rendering_available: !self.headless,
@@ -584,6 +626,11 @@ impl Server {
         }
         // Once accepted, a replacement must report the owner's actual result.
         match result.await {
+            Ok(Outcome::Progress(progress)) => CallToolResult::structured(json!(progress)),
+            Ok(Outcome::Record(record)) => CallToolResult::structured(json!(record)),
+            Ok(Outcome::MissingJob) => {
+                tool_error("job_unavailable", "Use the current headless job ID.")
+            }
             Ok(Outcome::Captured(scenario, observation)) if self.client.map_read_granted() => {
                 match destination {
                     Destination::Create => self.write_scenario(Change::Create(scenario)).await,
@@ -693,7 +740,7 @@ fn tool<I: JsonSchema + 'static, T: JsonSchema + 'static>(
 ) -> Tool {
     let read = matches!(
         name,
-        CAPABILITIES | SNAPSHOT | CAPTURE | SCENARIO_CAPTURE | LIST
+        CAPABILITIES | SNAPSHOT | CAPTURE | SCENARIO_CAPTURE | LIST | STATUS | RESULT
     );
     Tool::new(name, description, JsonObject::new())
         .with_input_schema::<I>()

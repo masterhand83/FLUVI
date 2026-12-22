@@ -922,6 +922,11 @@ impl MapDocument {
     }
 
     pub fn parse(text: &str) -> Result<Self, MapError> {
+        Self::parse_seeded(text, 42)
+    }
+
+    /// Construct all traffic random streams before applying any initial traffic.
+    pub fn parse_seeded(text: &str, seed: u64) -> Result<Self, MapError> {
         let mut data: Value = serde_json::from_str(text).map_err(|_| MapError)?;
         let root = data.as_object_mut().ok_or(MapError)?;
         // Language belongs to the app preferences, never to a map.
@@ -1089,7 +1094,7 @@ impl MapDocument {
             road["laneGenerationEnabled"] = json!(config.lane_generation_enabled);
             streets.push(Calle::new(config, vec![0; lanes * length]).map_err(|_| MapError)?);
         }
-        let mut model = TrafficModel::new(streets, 42);
+        let mut model = TrafficModel::new(streets, seed);
         let links = root
             .entry("conexiones")
             .or_insert(json!([]))

@@ -109,6 +109,11 @@ impl Metrics {
         &self.history
     }
 
+    /// Let a job stop before advancing traffic if it cannot store the next sample.
+    pub fn reserve_sample(&mut self) -> Result<(), std::collections::TryReserveError> {
+        self.history.try_reserve(1)
+    }
+
     pub fn live(&self) -> &[Point] {
         &self.history[self.history.len().saturating_sub(LIVE_POINTS)..]
     }

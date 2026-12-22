@@ -48,7 +48,11 @@ fn connects_and_discovers_before_a_project_is_open() {
             "scenario_load",
             "scenario_save",
             "scenario_update",
-            "scenario_delete"
+            "scenario_delete",
+            "experiment_start",
+            "experiment_status",
+            "experiment_cancel",
+            "experiment_result"
         ]
     );
     let schema = &tools["tools"][1];
@@ -245,6 +249,145 @@ fn network(client: &mut Client) -> serde_json::Value {
     );
     assert_eq!(result["structuredContent"]["saved"], false, "{result}");
     client.tool("map_snapshot")["structuredContent"].clone()
+}
+
+fn experiment(client: &mut Client, name: &str, args: serde_json::Value) -> serde_json::Value {
+    client.request("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
+}
+
+#[test]
+fn seeded_experiment_rebuilds_traffic_clock_and_metrics_after_random_use() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"generationOverride","probability":0.0})
+        )["status"],
+        "applied"
+    );
+    for ticks in [1, 2, 2] {
+        let map = client.tool("map_snapshot")["structuredContent"].clone();
+        let map = apply_control(
+            &mut client,
+            &map,
+            json!({"type":"randomFill","probability":0.7}),
+        );
+        assert_eq!(
+            experiment(
+                &mut client,
+                "simulation_step",
+                json!({"mapSession":map["mapSession"],"ticks":3})
+            )["status"],
+            "applied"
+        );
+        let before = client.tool("map_snapshot")["structuredContent"].clone();
+        let input = json!({"mapSession":before["mapSession"],"revision":before["revision"],
+            "seed":0,"ticks":ticks,"metricStreets":[0],"initial":{"clock":[6,23,59,58],"fillProbability":0.05}});
+        let start = experiment(&mut client, "experiment_start", input.clone());
+        assert!(start["jobId"].is_string(), "{start}");
+        let id = json!({"jobId":start["jobId"]});
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let progress = experiment(&mut client, "experiment_status", id.clone());
+            if progress["status"] != "running" {
+                assert_eq!(progress["status"], "completed", "{progress}");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+        let result = experiment(&mut client, "experiment_result", id);
+        assert_eq!(result["request"], input);
+        assert_eq!(result["generationOverride"], 0.0);
+        assert_eq!(result["actualTicks"], ticks);
+        assert_eq!(result["simulatedSeconds"], ticks * 2);
+        assert_eq!(result["complete"], true);
+        assert_eq!(result["units"]["density"], "%");
+        // SplitMix64 seed 0: only draw 2 passes 5%; draw 3 selects state 6.
+        assert_eq!(
+            result["vehicles"],
+            json!([{"street":0,"lane":0,"cell":2+ticks,"state":6}])
+        );
+        let samples = result["measurements"].as_array().unwrap();
+        assert_eq!(samples.len(), ticks as usize);
+        assert_eq!(
+            samples[0],
+            json!({"clock":[0,0,0,0],"elapsedSeconds":2,"population":1,
+            "density":8.33,"netChange":0.0,"speed":100.0,"throughput":0.83,"entropy":0.0})
+        );
+        if ticks == 2 {
+            assert_eq!(samples[1]["clock"], json!([0, 0, 0, 2]));
+            assert_eq!(samples[1]["density"], 8.33);
+        }
+        assert_eq!(client.tool("map_snapshot")["structuredContent"], before);
+    }
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn seeded_experiment_survives_disconnect_and_retains_cancelled_samples() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    let map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"disrupt","street":0,"lane":0,"cell":3,"kind":"flood"}),
+    );
+    let input = json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "seed":42,"ticks":100000000,"metricStreets":[1],"initial":{"clock":[1,0,0,0],"fillProbability":0}});
+    let start = experiment(&mut client, "experiment_start", input.clone());
+    let id = json!({"jobId":start["jobId"]});
+    client.disconnect();
+    let mut client = client.reconnect();
+    let progress = experiment(&mut client, "experiment_status", id.clone());
+    assert_eq!(progress["status"], "running", "{progress}");
+    assert!(progress["actualTicks"].as_u64().unwrap() > 0);
+    assert_eq!(
+        experiment(&mut client, "experiment_start", input.clone())["code"],
+        "busy"
+    );
+    let cancelled = experiment(&mut client, "experiment_cancel", id.clone());
+    assert_eq!(cancelled["status"], "cancelled");
+    let ticks = cancelled["actualTicks"].as_u64().unwrap();
+    assert!((1..100000000).contains(&ticks));
+    assert_eq!(cancelled["simulatedSeconds"], ticks * 2);
+    let result = experiment(&mut client, "experiment_result", id.clone());
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["status"], "cancelled");
+    assert_eq!(result["actualTicks"], ticks);
+    assert_eq!(result["measurements"][0]["population"], 0);
+    let scenario: serde_json::Value =
+        serde_json::from_str(result["scenarioJson"].as_str().unwrap()).unwrap();
+    assert_eq!(scenario["celdasBloqueadas"][0]["indice"], 3);
+    let last = experiment(
+        &mut client,
+        "experiment_result",
+        json!({"jobId":id["jobId"],"offset":ticks-1}),
+    );
+    assert_eq!(last["measurements"][0]["elapsedSeconds"], ticks * 2);
+    assert!(last["nextOffset"].is_null());
+    let unread = client.unread_tool("experiment_result", id);
+    assert_eq!(unread.status(), 200);
+    assert_eq!(
+        experiment(&mut client, "experiment_start", input)["status"],
+        "running"
+    );
+    drop(child.stdin.take());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("Shutdown blocked with an unread result");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    drop(unread);
 }
 
 fn scenario(

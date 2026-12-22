@@ -80,6 +80,17 @@ impl Client {
         self.request("tools/call", json!({"name": name, "arguments": {}}))
     }
 
+    pub fn reconnect(&self) -> Self {
+        Self::connect(&self.url, "Reconnected")
+    }
+
+    pub fn unread_tool(&mut self, name: &str, arguments: Value) -> Response<ureq::Body> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.post(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}}))
+    }
+
     pub fn status_with_headers(&self, headers: &[(&str, &str)]) -> u16 {
         self.send(
             &json!({"jsonrpc": "2.0", "id": 91, "method": "ping"}),

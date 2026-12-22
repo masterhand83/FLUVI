@@ -33,7 +33,7 @@ as New and Open. Clear the checkbox to revoke permission.
 Run the same executable with `--headless`. Keep standard input open. Connect
 the harness to the private Streamable HTTP URL printed on standard output.
 Anyone with that URL on the machine can read, edit, replace and step this
-process's map. Use `--headless --no-execution` to disable simulation control and stepping for all
+process's map. Use `--headless --no-execution` to disable simulation control, stepping and experiments for all
 clients of that process. `backend_capabilities` reports `executionGranted`.
 Each launch gets a separate URL and a blank paused map. No window, display,
 or account is required. Close standard input to stop the process. Disconnecting
@@ -52,6 +52,9 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `network_edit` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` (see below) |
 | `simulation_step` | Both | `mapSession`, optional `revision`, `ticks` (1–8 desktop, 1–100 headless) |
 | `simulation_control` | Both | `mapSession`, optional `revision` or `targetRevision`, `change` |
+| `experiment_start` | Headless | `mapSession`, `revision`, `seed`, `ticks`, `initial`, `metricStreets` |
+| `experiment_status`, `experiment_cancel` | Headless | `jobId` |
+| `experiment_result` | Headless | `jobId`, optional `offset` |
 | `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
 | `scenario_import` | Both | `mapSession`, optional `revision`, `scenarioJson` |
 | `scenario_list` | Both | `{}` |
@@ -163,6 +166,51 @@ For an exact tick count, pause first. Then call `simulation_step`:
 Each tick uses the current hour for generation and advances an active clock
 by two seconds after traffic moves. Check `tick`, `clock` and `vehicles` in
 the next snapshot.
+
+## Seeded experiments
+
+Use `map_snapshot` to get the session and revision. For example, call
+`experiment_start` with these arguments:
+
+```json
+{"mapSession":"<session>","revision":4,"seed":0,"ticks":600,
+ "initial":{"clock":[1,8,0,0],"fillProbability":0.05},"metricStreets":[0,2]}
+```
+
+Supply an unsigned 64-bit seed, a positive tick count (two seconds per tick)
+and distinct street indices. Select at least one street. All streets run.
+FLUVI calculates one series for the selected streets together. The clock
+uses `[weekday,hour,minute,second]`, Sunday = 0. The map's clock switch
+controls calendar advancement. Elapsed time always advances.
+
+FLUVI copies the unsaved configuration and current scenario, including
+disruptions, rain settings and generation override. It clears live vehicles,
+parking occupancy, temporary accidents and metric history. It initializes the
+random streams from `seed` and fills empty cells with `fillProbability`
+(0–1). Use 0 for an empty start. Later edits and playback stay separate.
+
+Keep the returned `jobId`. Call `experiment_status` with `{"jobId":"<id>"}`.
+Check `actualTicks`, `requestedTicks`, `simulatedSeconds` and `status`.
+While `running`, a new start or result request returns `busy`. To stop,
+call `experiment_cancel` and check the returned status. A client timeout
+does not confirm cancellation. A run can finish before cancellation arrives.
+
+For `completed`, `cancelled` or `failed`, call `experiment_result`. Only
+`completed` sets `complete` to true. Check `error` for a failure. Record
+version 1 includes `fluviVersion`, the original `request`, `mapJson`,
+`scenarioJson`, `rainActive`, `generationOverride`, final `vehicles` and
+`units`. The initial clock in `request` overrides the saved clock in
+`mapJson`. Each measurement covers one completed tick, starting at tick 1.
+Speed is the percentage of vehicles with a free cell ahead. Each page
+contains up to 1024 measurements. Pass `nextOffset` as `offset` with the
+same ID until `nextOffset` is null. Partial runs retain completed samples.
+
+The headless process owns one job. Clients with the private URL and job ID
+can read or cancel it after reconnecting. Disconnection leaves it running.
+Retrieve all pages before starting another job. The next accepted start
+replaces the previous record. Closing standard input stops the process
+between operations and discards the job and results. The simulation checks
+for shutdown between ticks and never waits for a client to read progress.
 
 ## Scenarios
 

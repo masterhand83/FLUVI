@@ -81,13 +81,33 @@ pub(super) struct Viewport {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-struct Vehicle {
+pub(super) struct Vehicle {
     /// Zero-based physical indices in this map session and revision.
     street: usize,
     lane: usize,
     cell: usize,
     /// Traffic model vehicle state (1 through 6).
     state: u8,
+}
+
+impl Vehicle {
+    pub(super) fn collect(map: &MapDocument) -> Vec<Self> {
+        let mut vehicles = Vec::new();
+        for (street, road) in map.model().streets().iter().enumerate() {
+            let length = road.config().tamano;
+            for (index, &state) in road.cells().iter().enumerate() {
+                if (1..=6).contains(&state) {
+                    vehicles.push(Self {
+                        street,
+                        lane: index / length,
+                        cell: index % length,
+                        state,
+                    });
+                }
+            }
+        }
+        vehicles
+    }
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -100,7 +120,7 @@ struct Parking {
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Sample {
+pub(super) struct Sample {
     clock: [u8; 4],
     elapsed_seconds: u64,
     population: usize,
@@ -109,6 +129,21 @@ struct Sample {
     speed: f64,
     throughput: f64,
     entropy: f64,
+}
+
+impl From<&ca_core::metrics::Point> for Sample {
+    fn from(p: &ca_core::metrics::Point) -> Self {
+        Self {
+            clock: p.clock.parts(),
+            elapsed_seconds: p.elapsed_seconds,
+            population: p.population,
+            density: p.density,
+            net_change: p.net_change,
+            speed: p.speed,
+            throughput: p.throughput,
+            entropy: p.entropy,
+        }
+    }
 }
 
 /// Extra capture data owned by the live simulation, absent on a fresh map.
@@ -309,20 +344,7 @@ impl Buffer {
                 }
             }
         }
-        snapshot.metric_history = self
-            .history
-            .iter()
-            .map(|p| Sample {
-                clock: p.clock.parts(),
-                elapsed_seconds: p.elapsed_seconds,
-                population: p.population,
-                density: p.density,
-                net_change: p.net_change,
-                speed: p.speed,
-                throughput: p.throughput,
-                entropy: p.entropy,
-            })
-            .collect();
+        snapshot.metric_history = self.history.iter().map(Sample::from).collect();
         snapshot
     }
 }
