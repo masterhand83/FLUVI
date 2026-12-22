@@ -5,10 +5,12 @@ use ca_core::{
 };
 use serde_json::{Value, json};
 mod images;
+pub(crate) use images::build_image_zip_reporting;
 pub use images::{build_image_zip, build_image_zip_with_options};
 mod dialog;
 pub use dialog::{ExportDialog, ImageOptions};
 mod worker;
+pub(crate) use worker::timestamp;
 pub use worker::{Kind, SaveJob, SaveResult, save_file, start_save};
 mod complete;
 pub use complete::{CompleteArchive, CompleteExport};

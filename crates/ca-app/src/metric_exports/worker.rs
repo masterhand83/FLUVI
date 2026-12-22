@@ -76,7 +76,7 @@ pub fn save_file(
     }
 }
 
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     let now = time::OffsetDateTime::now_utc();
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
@@ -142,7 +142,7 @@ pub fn start_save(
                     Kind::Images => (
                         build_image_zip_reporting(
                             &snapshot.history,
-                            &snapshot.document,
+                            &ca_core::heatmap::Snapshot::from_document(&snapshot.document),
                             snapshot.included,
                             options,
                             |done| worker_progress.set(10 + done as u8 * 10, Stage::Images),

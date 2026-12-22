@@ -45,7 +45,7 @@ impl CompleteExport {
         add(&mut zip, "mapa_actual.png", map_png)?;
         write_images(
             &snapshot.history,
-            &snapshot.document,
+            &ca_core::heatmap::Snapshot::from_document(&snapshot.document),
             snapshot.included,
             options,
             "graficas/",

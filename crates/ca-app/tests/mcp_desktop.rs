@@ -55,7 +55,9 @@ fn connects_and_discovers_before_a_project_is_open() {
             "experiment_status",
             "experiment_cancel",
             "experiment_result",
-            "experiment_export"
+            "experiment_export",
+            "metrics_start",
+            "metrics_status"
         ]
     );
     let schema = &tools["tools"][1];
@@ -165,6 +167,200 @@ fn empty_run(client: &mut Client) -> serde_json::Value {
             "{start} {state}"
         );
     }
+}
+
+fn metrics(client: &mut Client, args: serde_json::Value) -> serde_json::Value {
+    let start = call(client, "metrics_start", args);
+    assert_eq!(start["status"], "running", "{start}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let state = call(
+            client,
+            "metrics_status",
+            json!({"analysisId":start["analysisId"]}),
+        );
+        if state["status"] != "running" {
+            return state;
+        }
+        assert!(Instant::now() < deadline, "{state}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn metrics_native_files_and_errors() {
+    let client = &mut Research::new().client;
+    let report = metrics(
+        client,
+        json!({"source":{"format":"json","content":include_str!("../../ca-analysis/tests/fixtures/input.json")}}),
+    );
+    assert_eq!(report["status"], "completed", "{report}");
+    assert_eq!(report["samples"], 160);
+    assert_eq!(report["units"]["Velocidad"], "%");
+    let means = &report["results"]["estadisticas"]["rows"][1];
+    for (i, value) in [26.3, 1.34, -0.021875, 53., 1.471875]
+        .into_iter()
+        .enumerate()
+    {
+        assert!((means[i + 1].as_f64().unwrap() - value).abs() < 1e-9);
+    }
+    let csv = metrics(
+        client,
+        json!({"source":{"format":"csv","content":include_str!("fixtures/metric-exports/all.csv")}}),
+    );
+    assert_eq!(csv["samples"], 55);
+    let bad = metrics(client, json!({"source":{"format":"json","content":"{}"}}));
+    assert_eq!(bad["status"], "failed");
+    assert_eq!(bad["code"], "invalid_metrics");
+}
+
+#[test]
+fn metrics_import_exports_native_tables_and_plots() {
+    let Research { dir, client, .. } = &mut Research::new();
+    let source = json!({"format":"json","content":include_str!("../../ca-analysis/tests/fixtures/input.json")});
+    let result = metrics(client, json!({"source":source,"fileName":"report.json"}));
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(result["path"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(report["results"]["estadisticas"]["rows"][1][4], 53.);
+    let result = metrics(client, json!({"source":source,"fileName":"plots.zip"}));
+    assert_eq!(
+        result["path"],
+        json!(dir.canonicalize().unwrap().join("plots.zip"))
+    );
+    let mut zip =
+        zip::ZipArchive::new(std::fs::File::open(dir.join("plots.zip")).unwrap()).unwrap();
+    assert_eq!(zip.len(), 3);
+    for name in [
+        "analisis_temporal.png",
+        "diagramas_fundamentales.png",
+        "distribuciones_correlaciones.png",
+    ] {
+        let mut png = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut png).unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().width(), 1600);
+    }
+}
+
+#[test]
+fn metrics_run_preserves_duration_selection_and_all_samples() {
+    let Research { dir, client, .. } = &mut Research::new();
+    let id = empty_run(client);
+    let args = json!({"source":id,"fileName":"metrics.json"});
+    let state = metrics(client, args.clone());
+    assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["metricStreets"], json!([0]));
+    assert_eq!(state["simulatedSeconds"], 2050);
+    assert_eq!(state["runStatus"], "completed");
+    assert_eq!(state["results"]["estadisticas"]["rows"][0][1], 1025.);
+    let path = dir.canonicalize().unwrap().join("metrics.json");
+    assert_eq!(state["path"], json!(path));
+    let bytes = std::fs::read(&path).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["metrics"]["density"][1024], 0);
+    assert_eq!(data["metrics"]["timestamps"][1024], "Lunes 08:34:10");
+    assert_eq!(metrics(client, args)["code"], "destination_exists");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let csv = metrics(client, json!({"source":id,"fileName":"metrics.csv"}));
+    let text = std::fs::read_to_string(csv["path"].as_str().unwrap()).unwrap();
+    assert!(text.contains("Lunes 08:34:10,0,0,0,0,0\n"));
+}
+
+#[test]
+fn metrics_desktop_draws_recorded_series_and_cells_while_accepting_requests() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Charts");
+    let grant = grant_client(&listener, "Charts");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    grant.set_export_directory(Some(
+        ca_app::desktop_mcp::ExportDirectory::open(dir.clone()).unwrap(),
+    ));
+    let mut project: serde_json::Value =
+        serde_json::from_str(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
+    project["conexiones"] = json!([]);
+    let street = &mut project["calles"][0];
+    street["probabilidadGeneracion"] = json!(1.);
+    street["probabilidadSaltoDeCarril"] = json!(0.);
+    let session = MapSession::<()>::new(MapDocument::parse(&project.to_string()).unwrap());
+    let scenario = session
+        .document()
+        .capture_scenario("Dry", "dry")
+        .unwrap()
+        .to_json();
+    let batches = ca_app::desktop_mcp::DesktopBatches::default();
+    let mut routed = |name: &str, args: serde_json::Value| {
+        client.with_owner(
+            &listener,
+            |c| call(c, name, args),
+            |r| {
+                assert!(
+                    batches
+                        .route(r.experiment(&session, false).unwrap(), &session, false)
+                        .is_none()
+                );
+            },
+        )
+    };
+    let start = routed(
+        "experiment_batch_start",
+        json!({"mapSession":session.id().to_string(),"revision":0,"metricStreets":[0],
+        "initial":{"clock":[1,8,0,0],"fillProbability":0.},
+        "runs":[{"seed":41,"scenarioJson":scenario,"ticks":2}]}),
+    );
+    let source = json!({"jobId":start["jobId"],"runIndex":0});
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while routed("experiment_status", json!({"jobId":start["jobId"]}))["status"] == "running" {
+        assert!(Instant::now() < deadline);
+    }
+    let job = routed(
+        "metrics_start",
+        json!({"source":source,"fileName":"images.zip"}),
+    );
+    assert_eq!(job["status"], "running", "{start} {job}");
+    let id = json!({"analysisId":job["analysisId"]});
+    let current = snapshot(&listener, &session, &mut client);
+    assert_eq!(current["revision"], 0);
+    let mut state = call(&mut client, "metrics_status", id.clone());
+    assert_eq!(state["status"], "running", "{state}");
+    while state["status"] == "running" {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+        state = call(&mut client, "metrics_status", id.clone());
+    }
+    assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["simulatedSeconds"], 4);
+    let path = dir.canonicalize().unwrap().join("images.zip");
+    assert_eq!(state["path"], json!(path));
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(std::fs::read(path).unwrap())).unwrap();
+    assert_eq!(zip.len(), 7);
+    let mut decode = |name: &str| {
+        let mut png = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut png).unwrap();
+        image::load_from_memory(&png).unwrap().to_rgb8()
+    };
+    // Two six-cell lanes. One car per lane, then two: 16.67% to 33.33%.
+    let density = decode("densidad.png");
+    for (x, y) in [(185, 401), (830, 293), (1475, 185)] {
+        assert!(
+            (y - 2..=y + 2).any(|row| {
+                let [r, g, b] = density.get_pixel(x, row).0;
+                r < 100 && g > 90 && b > 150
+            }),
+            "missing density at {x},{y}"
+        );
+    }
+    let heat = decode("mapa_de_calor.png");
+    // Cars at cells 0 and 2: two of three cells at the end, two of five inside.
+    let cells = image::imageops::crop_imm(&heat, 0, 95, 1600, heat.height() - 240).to_image();
+    for color in [[238, 211, 173], [226, 224, 173], [91, 101, 116]] {
+        assert!(
+            cells.pixels().filter(|p| p.0 == color).count() > 100,
+            "{color:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 struct Research {

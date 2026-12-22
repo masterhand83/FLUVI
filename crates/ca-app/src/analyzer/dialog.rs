@@ -3,7 +3,6 @@ use crate::job_progress::{Progress, Stage};
 use crate::shell::{Language, Shell};
 use crossbeam_channel::Receiver;
 use egui::{self, TextureHandle};
-use std::io::{Cursor, Write};
 
 /// Dialog state is separate from the headless analyzer and its worker.
 #[derive(Default)]
@@ -250,20 +249,11 @@ fn save_files(
             let result = (|| {
                 worker_progress.set(10, Stage::Packing);
                 let (name, bytes, extension) = if zip {
-                    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
                     let count = files.len();
-                    for (index, (name, bytes)) in files.into_iter().enumerate() {
-                        archive
-                            .start_file(name, zip::write::SimpleFileOptions::default())
-                            .map_err(|e| e.to_string())?;
-                        archive.write_all(&bytes).map_err(|e| e.to_string())?;
-                        worker_progress.set(10 + ((index + 1) * 70 / count) as u8, Stage::Packing);
-                    }
-                    (
-                        "analisis_metricas.zip",
-                        archive.finish().map_err(|e| e.to_string())?.into_inner(),
-                        "zip",
-                    )
+                    let bytes = super::plot_archive(files, |done| {
+                        worker_progress.set(10 + (done * 70 / count) as u8, Stage::Packing);
+                    })?;
+                    ("analisis_metricas.zip", bytes, "zip")
                 } else {
                     let (name, bytes) = files.into_iter().next().ok_or("no plot")?;
                     (name, bytes, "png")

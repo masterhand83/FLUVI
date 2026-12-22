@@ -177,7 +177,7 @@ fn chart(history: &[Point], metric: Metric, tr: &Translator) -> String {
     svg
 }
 
-fn summary(history: &[Point], document: &MapDocument, included: usize, tr: &Translator) -> String {
+fn summary(history: &[Point], total: usize, included: usize, tr: &Translator) -> String {
     let mut svg = report(1050);
     text(
         &mut svg,
@@ -233,7 +233,7 @@ fn summary(history: &[Point], document: &MapDocument, included: usize, tr: &Tran
             "metrics.report.roads",
             &[
                 ("included", &included.to_string()),
-                ("total", &document.layout().len().to_string()),
+                ("total", &total.to_string()),
             ],
         ),
         tr.tr("metrics.report.heatmapNote", &[]),
@@ -247,16 +247,14 @@ fn summary(history: &[Point], document: &MapDocument, included: usize, tr: &Tran
 }
 
 fn heatmap(
-    document: &MapDocument,
+    frame: &Snapshot,
     options: &usvg::Options<'_>,
     scale: f32,
     export: ImageOptions,
     tr: &Translator,
 ) -> Result<tiny_skia::Pixmap, String> {
-    // Never use a cached dialog frame: compute from this export's live snapshot.
-    let frame = Snapshot::from_document(document);
     let image = crate::heatmap::render_on_white_with_quality(
-        &frame,
+        frame,
         [
             (1504. * scale).round() as usize,
             (1000. * scale).round() as usize,
@@ -330,12 +328,18 @@ pub fn build_image_zip_with_options(
     included: usize,
     export: ImageOptions,
 ) -> Result<Vec<u8>, String> {
-    build_image_zip_reporting(history, document, included, export, |_| {})
+    build_image_zip_reporting(
+        history,
+        &Snapshot::from_document(document),
+        included,
+        export,
+        |_| {},
+    )
 }
 
-pub(super) fn build_image_zip_reporting(
+pub(crate) fn build_image_zip_reporting(
     history: &[Point],
-    document: &MapDocument,
+    frame: &Snapshot,
     included: usize,
     export: ImageOptions,
     mut completed: impl FnMut(usize),
@@ -344,7 +348,7 @@ pub(super) fn build_image_zip_reporting(
     let options_zip =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut done = 0;
-    write_images(history, document, included, export, "", |name, bytes| {
+    write_images(history, frame, included, export, "", |name, bytes| {
         zip.start_file(name, options_zip)
             .map_err(|e| e.to_string())?;
         zip.write_all(bytes).map_err(|e| e.to_string())?;
@@ -358,7 +362,7 @@ pub(super) fn build_image_zip_reporting(
 /// Stream each encoded artifact once. Only the chart directory differs between archives.
 pub(super) fn write_images(
     history: &[Point],
-    document: &MapDocument,
+    frame: &Snapshot,
     included: usize,
     export: ImageOptions,
     chart_prefix: &str,
@@ -379,11 +383,15 @@ pub(super) fn write_images(
     }
     add(
         "resumen.png",
-        rasterize(summary(history, document, included, &tr), &options, scale)?,
+        rasterize(
+            summary(history, frame.street_count(), included, &tr),
+            &options,
+            scale,
+        )?,
     )?;
     add(
         "mapa_de_calor.png",
-        heatmap(document, &options, scale, export, &tr)?,
+        heatmap(frame, &options, scale, export, &tr)?,
     )?;
     Ok(())
 }

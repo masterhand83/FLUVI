@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::{
-    Client, Clients, Command, MapSnapshot, Outcome, experiment, exports,
+    Client, Clients, Command, MapSnapshot, Outcome, experiment, exports, metrics,
     scenarios::{self, Destination, Operation},
 };
 
@@ -56,6 +56,8 @@ const STATUS: &str = "experiment_status";
 const CANCEL: &str = "experiment_cancel";
 const RESULT: &str = "experiment_result";
 const EXPORT: &str = "experiment_export";
+const METRICS: &str = "metrics_start";
+const METRICS_STATUS: &str = "metrics_status";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -82,6 +84,7 @@ pub(super) fn router(
     let service = StreamableHttpService::new(
         move || {
             Ok(Server {
+                metrics: Default::default(),
                 retained: Default::default(),
                 headless: clients.headless,
                 client: clients.connect()?,
@@ -109,7 +112,14 @@ async fn reject_replay(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+enum RecordAction {
+    Page,
+    Export(exports::Export),
+    Analyze(Option<exports::Export>),
+}
+
 struct Server {
+    metrics: metrics::Jobs,
     activity: Sender<super::ToolActivity>,
     retained: std::sync::Mutex<Option<Arc<MapSnapshot>>>,
     headless: bool,
@@ -355,6 +365,14 @@ impl ServerHandler for Server {
                 EXPORT,
                 "Write the finished run record and full history to a new JSON file in the approved directory. Supply runIndex for batches. Requires map, execution and export access.",
             ),
+            tool::<metrics::Request, metrics::State>(
+                METRICS,
+                "Analyze FLUVI CSV or JSON content or a finished experiment (add runIndex for a batch). Optional new fileName: .json report or .zip plots for imports; .csv or .json history or .zip charts and heatmap for runs. Poll metrics_status with analysisId.",
+            ),
+            tool::<metrics::Id, metrics::State>(
+                METRICS_STATUS,
+                "Read the current session's analysis progress, results or failure.",
+            ),
         ]))
     }
 
@@ -390,6 +408,7 @@ impl ServerHandler for Server {
                     | CANCEL
                     | RESULT
                     | EXPORT
+                    | METRICS
             ) {
             let (tx, outcome) = crossbeam_channel::bounded(1);
             let _ = self.activity.try_send(super::ToolActivity {
@@ -421,15 +440,46 @@ impl Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
-            EXPORT if !self.client.execution_granted() || !self.client.map_read_granted() => {
+            EXPORT | METRICS | METRICS_STATUS
+                if !self.client.execution_granted() || !self.client.map_read_granted() =>
+            {
                 denied()
+            }
+            METRICS_STATUS => match serde_json::from_value(args.into()) {
+                Ok(id) => metrics_response(self.metrics.status(id)),
+                Err(_) => invalid(),
+            },
+            METRICS => {
+                use metrics::Source;
+                let Ok(request) = serde_json::from_value::<metrics::Request>(args.into()) else {
+                    return Ok(invalid());
+                };
+                let output = match request.output(&self.client) {
+                    Ok(output) => output,
+                    Err((code, message)) => return Ok(tool_error(code, message)),
+                };
+                match request.source {
+                    Source::File { format, content } => metrics_response(self.metrics.start(
+                        self.client.clone(),
+                        metrics::Work::File(format, content, output),
+                    )),
+                    Source::Run { job_id, run_index } => {
+                        self.dispatch_record(
+                            Command::Experiment(experiment::Operation::Result(
+                                experiment::Page::first(job_id, run_index),
+                            )),
+                            RecordAction::Analyze(output),
+                        )
+                        .await
+                    }
+                }
             }
             EXPORT => match serde_json::from_value::<exports::Request>(args.into()) {
                 Ok(request) => match request.prepare(&self.client) {
                     Ok((page, export)) => {
-                        self.dispatch_with_export(
+                        self.dispatch_record(
                             Command::Experiment(experiment::Operation::Result(page)),
-                            Some(export),
+                            RecordAction::Export(export),
                         )
                         .await
                     }
@@ -697,14 +747,10 @@ impl Server {
     }
 
     async fn dispatch(&self, command: Command) -> CallToolResult {
-        self.dispatch_with_export(command, None).await
+        self.dispatch_record(command, RecordAction::Page).await
     }
 
-    async fn dispatch_with_export(
-        &self,
-        command: Command,
-        export: Option<exports::Export>,
-    ) -> CallToolResult {
+    async fn dispatch_record(&self, command: Command, action: RecordAction) -> CallToolResult {
         let destination = match &command {
             Command::Scenario(Operation::Capture(_, destination)) => *destination,
             _ => Destination::Json,
@@ -730,8 +776,15 @@ impl Server {
             }
             Ok(Outcome::Progress(progress)) => CallToolResult::structured(json!(progress)),
             Ok(Outcome::Record(run)) => {
-                let Some(export) = export else {
-                    return CallToolResult::structured(json!(run.page()));
+                let export = match action {
+                    RecordAction::Page => return CallToolResult::structured(json!(run.page())),
+                    RecordAction::Analyze(output) => {
+                        return metrics_response(
+                            self.metrics
+                                .start(self.client.clone(), metrics::Work::Run(run, output)),
+                        );
+                    }
+                    RecordAction::Export(export) => export,
                 };
                 let client = self.client.clone();
                 match tokio::task::spawn_blocking(move || export.write(&client, run))
@@ -831,6 +884,13 @@ impl Server {
     }
 }
 
+fn metrics_response(result: Result<metrics::State, exports::Failure>) -> CallToolResult {
+    match result {
+        Ok(state) => CallToolResult::structured(json!(state)),
+        Err((code, message)) => tool_error(code, message),
+    }
+}
+
 fn missing() -> CallToolResult {
     tool_error("not_found", "Check the ID with scenario_list.")
 }
@@ -858,7 +918,14 @@ fn tool<I: JsonSchema + 'static, T: JsonSchema + 'static>(
 ) -> Tool {
     let read = matches!(
         name,
-        CAPABILITIES | SNAPSHOT | CAPTURE | SCENARIO_CAPTURE | LIST | STATUS | RESULT
+        CAPABILITIES
+            | SNAPSHOT
+            | CAPTURE
+            | SCENARIO_CAPTURE
+            | LIST
+            | STATUS
+            | RESULT
+            | METRICS_STATUS
     );
     Tool::new(name, description, JsonObject::new())
         .with_input_schema::<I>()

@@ -360,6 +360,7 @@ impl ExperimentRuns {
 
     pub fn reconcile(&mut self, map: &MapDocument, deleted: Option<usize>) {
         if let Some(job) = self.active() {
+            job.heatmap = ca_core::heatmap::Snapshot::from_document(map);
             let streets = map.model().streets();
             job.vehicles
                 .reserve(streets.iter().map(|s| s.cells().len()).sum());
@@ -471,6 +472,8 @@ struct Job {
     map_json: Arc<str>,
     scenario_json: String,
     metrics: Metrics,
+    final_time: ca_core::virtual_time::VirtualTime,
+    heatmap: ca_core::heatmap::Snapshot,
 }
 
 impl Job {
@@ -570,6 +573,8 @@ impl Job {
                 initial: StartingState::capture(map, if seeded.is_some() { 0 } else { tick }),
                 vehicles,
                 metrics,
+                final_time: map.time().clone(),
+                heatmap: ca_core::heatmap::Snapshot::from_document(map),
             },
             seeded.filter(|_| status == Status::Running),
         ))
@@ -577,6 +582,8 @@ impl Job {
 
     fn finish(&mut self, status: Status, map: &MapDocument) {
         self.status = status;
+        self.final_time.clone_from(map.time());
+        self.heatmap.refresh_traffic(map.model().streets());
         Vehicle::collect_into(map, &mut self.vehicles);
     }
 
@@ -611,6 +618,39 @@ impl Job {
 }
 
 impl Finished {
+    pub(super) fn images(&self, progress: impl FnMut(usize)) -> Result<Vec<u8>, String> {
+        crate::metric_exports::build_image_zip_reporting(
+            self.history(),
+            &self.job.heatmap,
+            self.job
+                .metrics
+                .included()
+                .iter()
+                .filter(|&&flag| flag)
+                .count(),
+            Default::default(),
+            progress,
+        )
+    }
+
+    pub(super) fn history(&self) -> &[ca_core::metrics::Point] {
+        self.job.metrics.history()
+    }
+
+    pub(super) fn context(&self) -> crate::metric_exports::Context {
+        crate::metric_exports::Context {
+            time: self.job.final_time.clone(),
+            export_date: crate::metric_exports::timestamp(),
+        }
+    }
+
+    pub(super) fn describe(&self, result: &mut serde_json::Value) {
+        let progress = self.job.progress();
+        result["runStatus"] = serde_json::json!(progress.status);
+        result["simulatedSeconds"] = progress.simulated_seconds.into();
+        result["metricStreets"] = serde_json::json!(self.job.request.run().metric_streets);
+    }
+
     pub(super) fn page(&self) -> Record<'_> {
         self.record(self.offset, 1024)
     }

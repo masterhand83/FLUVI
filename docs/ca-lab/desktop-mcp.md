@@ -58,6 +58,8 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `experiment_status`, `experiment_cancel` | Both | `jobId` |
 | `experiment_result` | Both | `jobId`, `runIndex` for batches, optional `offset` |
 | `experiment_export` | Both | `jobId`, `runIndex` for batches, `fileName` |
+| `metrics_start` | Both | `source`, optional `fileName` |
+| `metrics_status` | Both | `analysisId` |
 | `scenario_capture`, `scenario_save`, `scenario_update` | Both | `mapSession`, optional `revision`, `id`, `name` |
 | `scenario_import` | Both | `mapSession`, optional `revision`, `scenarioJson` |
 | `scenario_list` | Both | `{}` |
@@ -248,6 +250,48 @@ links. If you get `destination_changed`, check the original folder for
 the file and approve the folder again. If you get
 `destination_exists`, choose a new name. Native Save and Export dialogs
 keep their usual replacement behavior.
+
+## Metric analysis
+
+Grant map access and execution. Call `metrics_start` with the contents of
+a FLUVI CSV or JSON metric file. Do not send a local path. For example:
+
+```json
+{"source":{"format":"csv","content":"Marca de Tiempo,Densidad,Flujo,Generacion,Velocidad,Entropia\n08:00:02,25,1,0,50,1\n08:00:04,50,2,1,75,2\n"}}
+```
+
+The native analyzer accepts up to 16 MiB and 100,000 samples. It skips
+invalid numeric rows. Check `samples` for the number of rows used.
+To save the results of a file analysis, grant export access. Add
+`"fileName":"report.json"` for the tables, units and sample count or
+`"fileName":"plots.zip"` for the temporal, fundamental and distribution
+plots. A metric file has no street geometry for a road heatmap.
+
+Use `metrics_status` with the returned `analysisId` in the same session.
+While `status` is `running`, check `stage`. On `failed`, read `code` and
+`message`. On `completed`, read `results` and `units`. Table columns use
+the native Spanish names. A new job replaces the previous result in that
+session. Only one job per session and two per process can run at a time.
+
+For a stopped experiment with 1 to 100,000 samples, use its job ID.
+For larger runs, use `experiment_export` to save the full record.
+For a batch, add `runIndex`
+inside `source`. To save all samples, grant export access and supply
+a new `.csv` or `.json` name. For images, use `.zip`. The archive
+contains five full-history chart PNGs, a summary and the all-street
+density heatmap at the end of the run. Image text is in Spanish.
+FLUVI draws these images on the CPU in either mode.
+The [research export](#research-exports)
+folder and file safety rules apply.
+
+```json
+{"source":{"jobId":"<id>","runIndex":0},"fileName":"first.csv"}
+```
+
+Check `runStatus`, `metricStreets` and `simulatedSeconds` before you
+compare results. The duration includes only recorded ticks. Use
+`experiment_result` for individual measurements. A successful file
+operation returns an absolute `path`.
 
 ## Batch comparisons
 
@@ -461,6 +505,10 @@ Retry `busy` after the active job finishes. Headless returns
 snapshots and stepping remain available without a display.
 
 ## Verification
+
+- `cargo nextest run --locked -p ca-app --test mcp_desktop metrics_`
+  checks file analysis, native fixture values, full run exports, chart
+  traces, heatmap cells and desktop requests during image export.
 
 - `cargo nextest run --locked -p ca-app --test desktop_activity` checks
   desktop batch progress, selected frames, both cancellation paths and results.

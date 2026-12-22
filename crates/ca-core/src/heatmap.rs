@@ -70,6 +70,21 @@ impl Snapshot {
     pub fn street_count(&self) -> usize {
         self.streets
     }
+
+    /// Update the terminal traffic on unchanged, preallocated experiment geometry.
+    pub fn refresh_traffic(&mut self, streets: &[Calle]) {
+        assert_eq!(self.streets, streets.len());
+        let mut tiles = self.tiles.iter_mut();
+        for street in streets {
+            let length = street.config().tamano;
+            for (i, &cell) in street.cells().iter().enumerate() {
+                let tile = tiles.next().expect("unchanged experiment geometry");
+                tile.density = local_density(street, i / length, i % length);
+                tile.obstacle = cell == 7;
+            }
+        }
+        assert!(tiles.next().is_none());
+    }
 }
 
 /// Empty cells and obstructions have no heat value. Both remain in the denominator.

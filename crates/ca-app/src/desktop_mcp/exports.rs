@@ -62,7 +62,7 @@ pub(super) struct Request {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct Created {
-    path: String,
+    pub path: String,
 }
 
 pub(super) struct Export {
@@ -87,9 +87,19 @@ pub(super) const IO_ERROR: Failure = (
 
 impl Request {
     pub fn prepare(self, client: &Client) -> Result<(experiment::Page, Export), Failure> {
+        Ok((
+            experiment::Page::first(self.job_id, self.run_index),
+            Export::new(client, self.file_name, &["json"])?,
+        ))
+    }
+}
+
+impl Export {
+    pub fn new(client: &Client, name: String, extensions: &[&str]) -> Result<Self, Failure> {
         let directory = client.export_directory().ok_or(DENIED)?;
-        let name = self.file_name;
-        if !name.ends_with(".json")
+        if !name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| extensions.contains(&ext))
             || name.starts_with('.')
             || !name
                 .bytes()
@@ -97,19 +107,20 @@ impl Request {
         {
             return Err((
                 "invalid_destination",
-                "Use a .json file name with letters, digits, dots, dashes or underscores. Omit directory names.",
+                "Use a supported extension and only letters, digits, dots, dashes or underscores. Omit directory names.",
             ));
         }
-        Ok((
-            experiment::Page::first(self.job_id, self.run_index),
-            Export {
-                _permit: EXPORT_SLOTS
-                    .try_acquire()
-                    .map_err(|_| ("busy", "Wait for another export to finish."))?,
-                directory,
-                name,
-            },
-        ))
+        Ok(Self {
+            _permit: EXPORT_SLOTS
+                .try_acquire()
+                .map_err(|_| ("busy", "Wait for another export to finish."))?,
+            directory,
+            name,
+        })
+    }
+
+    pub fn extension(&self) -> &str {
+        self.name.rsplit_once('.').expect("validated extension").1
     }
 }
 
@@ -119,6 +130,16 @@ static EXPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(
 
 impl Export {
     pub fn write(self, client: &Client, run: experiment::Finished) -> Result<Created, Failure> {
+        self.publish(client, |out| {
+            serde_json::to_writer(out, &run.full_record()).map_err(|_| IO_ERROR)
+        })
+    }
+
+    pub fn publish(
+        self,
+        client: &Client,
+        write: impl FnOnce(&mut dyn Write) -> Result<(), Failure>,
+    ) -> Result<Created, Failure> {
         let path = self
             .directory
             .path
@@ -144,7 +165,7 @@ impl Export {
             .map_err(|_| IO_ERROR)?;
         let result = (|| {
             let mut out = BufWriter::new(file);
-            serde_json::to_writer(&mut out, &run.full_record()).map_err(|_| IO_ERROR)?;
+            write(&mut out)?;
             out.flush().map_err(|_| IO_ERROR)?;
             let file = out.into_inner().map_err(|_| IO_ERROR)?;
             let written = Handle::from_file(file.into_std()).map_err(|_| IO_ERROR)?;

@@ -8,6 +8,7 @@ pub use experiment::{
 };
 pub use exports::ExportDirectory;
 mod live;
+mod metrics;
 mod network;
 mod presentation;
 mod protocol;
