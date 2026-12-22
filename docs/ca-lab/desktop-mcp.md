@@ -185,7 +185,10 @@ controls calendar advancement. Elapsed time always advances.
 
 FLUVI copies the unsaved configuration and current scenario, including
 disruptions, rain settings and generation override. It clears live vehicles,
-parking occupancy, temporary accidents and metric history. It initializes the
+parking occupancy, temporary accidents and metric history. If street IDs
+conflict, the copy uses `experiment-<index>` IDs for scenario matching.
+FLUVI reserves memory for all requested samples before the first tick.
+If this fails, the record shows `failed` and zero ticks. FLUVI initializes the
 random streams from `seed` and fills empty cells with `fillProbability`
 (0–1). Use 0 for an empty start. Later edits and playback stay separate.
 

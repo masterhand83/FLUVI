@@ -351,14 +351,6 @@ impl ServerHandler for Server {
         let name = request.name.as_ref();
         let invalid = || tool_error("invalid_input", "Check the tool's input schema.");
         let result = match name {
-            START | STATUS | CANCEL | RESULT if !self.headless => {
-                tool_error("headless_required", "Use a headless FLUVI process.")
-            }
-            START | STATUS | CANCEL | RESULT
-                if !self.client.execution_granted() || !self.client.map_read_granted() =>
-            {
-                denied()
-            }
             START | STATUS | CANCEL | RESULT => {
                 use experiment::Operation;
                 let args = args.into();
@@ -368,9 +360,14 @@ impl ServerHandler for Server {
                     CANCEL => serde_json::from_value(args).map(Operation::Cancel),
                     _ => serde_json::from_value(args).map(Operation::Result),
                 };
-                match operation {
-                    Ok(op) => self.dispatch(Command::Experiment(op)).await,
-                    Err(_) => invalid(),
+                if !self.headless {
+                    tool_error("headless_required", "Use a headless FLUVI process.")
+                } else if !self.client.execution_granted() || !self.client.map_read_granted() {
+                    denied()
+                } else if let Ok(op) = operation {
+                    self.dispatch(Command::Experiment(op)).await
+                } else {
+                    invalid()
                 }
             }
             NEW | CAPABILITIES if !args.is_empty() => invalid(),

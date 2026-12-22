@@ -251,7 +251,7 @@ fn network(client: &mut Client) -> serde_json::Value {
     client.tool("map_snapshot")["structuredContent"].clone()
 }
 
-fn experiment(client: &mut Client, name: &str, args: serde_json::Value) -> serde_json::Value {
+fn call_tool(client: &mut Client, name: &str, args: serde_json::Value) -> serde_json::Value {
     client.request("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
 }
 
@@ -275,7 +275,7 @@ fn seeded_experiment_rebuilds_traffic_clock_and_metrics_after_random_use() {
             json!({"type":"randomFill","probability":0.7}),
         );
         assert_eq!(
-            experiment(
+            call_tool(
                 &mut client,
                 "simulation_step",
                 json!({"mapSession":map["mapSession"],"ticks":3})
@@ -285,19 +285,19 @@ fn seeded_experiment_rebuilds_traffic_clock_and_metrics_after_random_use() {
         let before = client.tool("map_snapshot")["structuredContent"].clone();
         let input = json!({"mapSession":before["mapSession"],"revision":before["revision"],
             "seed":0,"ticks":ticks,"metricStreets":[0],"initial":{"clock":[6,23,59,58],"fillProbability":0.05}});
-        let start = experiment(&mut client, "experiment_start", input.clone());
+        let start = call_tool(&mut client, "experiment_start", input.clone());
         assert!(start["jobId"].is_string(), "{start}");
         let id = json!({"jobId":start["jobId"]});
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            let progress = experiment(&mut client, "experiment_status", id.clone());
+            let progress = call_tool(&mut client, "experiment_status", id.clone());
             if progress["status"] != "running" {
                 assert_eq!(progress["status"], "completed", "{progress}");
                 break;
             }
             assert!(std::time::Instant::now() < deadline);
         }
-        let result = experiment(&mut client, "experiment_result", id);
+        let result = call_tool(&mut client, "experiment_result", id);
         assert_eq!(result["request"], input);
         assert_eq!(result["generationOverride"], 0.0);
         assert_eq!(result["actualTicks"], ticks);
@@ -326,6 +326,71 @@ fn seeded_experiment_rebuilds_traffic_clock_and_metrics_after_random_use() {
 }
 
 #[test]
+fn seeded_experiment_reports_impossible_history_capacity_without_advancing() {
+    let (mut child, mut client) = headless();
+    let map = network(&mut client);
+    // Two seconds per tick fits u64, but the samples cannot fit in a Vec.
+    let input = json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "seed":7,"ticks":u64::MAX/2,"metricStreets":[0],"initial":{"clock":[1,0,0,0],"fillProbability":0}});
+    let start = call_tool(&mut client, "experiment_start", input);
+    assert_eq!(start["status"], "failed");
+    let result = call_tool(
+        &mut client,
+        "experiment_result",
+        json!({"jobId":start["jobId"]}),
+    );
+    assert_eq!(result["actualTicks"], 0);
+    assert_eq!(result["simulatedSeconds"], 0);
+    assert_eq!(result["complete"], false);
+    assert!(result["error"].is_string());
+    assert_eq!(result["measurements"], json!([]));
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn seeded_experiment_keeps_duplicate_names_distinct_and_closes_large_streams() {
+    use std::io::Read;
+    let (mut child, mut client) = headless();
+    let mut project: serde_json::Value =
+        serde_json::from_str(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
+    project["calles"][1]["nombre"] = json!("Entrada");
+    project["conexiones"] = json!([]);
+    // The structured result and text copy exceed the loopback socket buffers.
+    project["notes"] = json!("x".repeat(6 * 1024 * 1024));
+    assert_eq!(
+        call_tool(
+            &mut client,
+            "project_import",
+            json!({"mapJson":project.to_string()})
+        )["saved"],
+        false
+    );
+    let map = client.tool("map_snapshot")["structuredContent"].clone();
+    let map = apply_control(
+        &mut client,
+        &map,
+        json!({"type":"disrupt","street":1,"lane":0,"cell":3,"kind":"flood"}),
+    );
+    let input = json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "seed":2,"ticks":1,"metricStreets":[1],"initial":{"clock":[1,0,0,0],"fillProbability":1}});
+    let start = call_tool(&mut client, "experiment_start", input);
+    assert!(start["jobId"].is_string(), "{start}");
+    let id = json!({"jobId":start["jobId"]});
+    for close in [true, false] {
+        let mut response = client.unread_tool("experiment_result", id.clone());
+        let mut chunk = [0; 65536];
+        response
+            .body_mut()
+            .as_reader()
+            .read_exact(&mut chunk)
+            .unwrap();
+        if !close {
+            stop_headless(&mut child);
+        }
+    }
+}
+
+#[test]
 fn seeded_experiment_survives_disconnect_and_retains_cancelled_samples() {
     let (mut child, mut client) = headless();
     let map = network(&mut client);
@@ -335,24 +400,24 @@ fn seeded_experiment_survives_disconnect_and_retains_cancelled_samples() {
         json!({"type":"disrupt","street":0,"lane":0,"cell":3,"kind":"flood"}),
     );
     let input = json!({"mapSession":map["mapSession"],"revision":map["revision"],
-        "seed":42,"ticks":100000000,"metricStreets":[1],"initial":{"clock":[1,0,0,0],"fillProbability":0}});
-    let start = experiment(&mut client, "experiment_start", input.clone());
+        "seed":42,"ticks":5000000,"metricStreets":[1],"initial":{"clock":[1,0,0,0],"fillProbability":0}});
+    let start = call_tool(&mut client, "experiment_start", input.clone());
     let id = json!({"jobId":start["jobId"]});
     client.disconnect();
     let mut client = client.reconnect();
-    let progress = experiment(&mut client, "experiment_status", id.clone());
+    let progress = call_tool(&mut client, "experiment_status", id.clone());
     assert_eq!(progress["status"], "running", "{progress}");
     assert!(progress["actualTicks"].as_u64().unwrap() > 0);
     assert_eq!(
-        experiment(&mut client, "experiment_start", input.clone())["code"],
+        call_tool(&mut client, "experiment_start", input.clone())["code"],
         "busy"
     );
-    let cancelled = experiment(&mut client, "experiment_cancel", id.clone());
+    let cancelled = call_tool(&mut client, "experiment_cancel", id.clone());
     assert_eq!(cancelled["status"], "cancelled");
     let ticks = cancelled["actualTicks"].as_u64().unwrap();
-    assert!((1..100000000).contains(&ticks));
+    assert!((1..5000000).contains(&ticks));
     assert_eq!(cancelled["simulatedSeconds"], ticks * 2);
-    let result = experiment(&mut client, "experiment_result", id.clone());
+    let result = call_tool(&mut client, "experiment_result", id.clone());
     assert_eq!(result["complete"], false);
     assert_eq!(result["status"], "cancelled");
     assert_eq!(result["actualTicks"], ticks);
@@ -360,7 +425,7 @@ fn seeded_experiment_survives_disconnect_and_retains_cancelled_samples() {
     let scenario: serde_json::Value =
         serde_json::from_str(result["scenarioJson"].as_str().unwrap()).unwrap();
     assert_eq!(scenario["celdasBloqueadas"][0]["indice"], 3);
-    let last = experiment(
+    let last = call_tool(
         &mut client,
         "experiment_result",
         json!({"jobId":id["jobId"],"offset":ticks-1}),
@@ -370,9 +435,14 @@ fn seeded_experiment_survives_disconnect_and_retains_cancelled_samples() {
     let unread = client.unread_tool("experiment_result", id);
     assert_eq!(unread.status(), 200);
     assert_eq!(
-        experiment(&mut client, "experiment_start", input)["status"],
+        call_tool(&mut client, "experiment_start", input)["status"],
         "running"
     );
+    stop_headless(&mut child);
+    drop(unread);
+}
+
+fn stop_headless(child: &mut std::process::Child) {
     drop(child.stdin.take());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
@@ -387,7 +457,6 @@ fn seeded_experiment_survives_disconnect_and_retains_cancelled_samples() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    drop(unread);
 }
 
 fn scenario(
@@ -398,7 +467,7 @@ fn scenario(
 ) -> serde_json::Value {
     args["mapSession"] = map["mapSession"].clone();
     args["revision"] = map["revision"].clone();
-    client.request("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
+    call_tool(client, name, args)
 }
 
 #[test]
@@ -965,6 +1034,12 @@ fn headless_edits_can_be_granted_without_execution() {
         json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"ticks":1}}),
     );
     assert_eq!(denied["structuredContent"]["code"], "access_denied");
+    let input = json!({"mapSession":map["mapSession"],"revision":map["revision"],
+        "seed":1,"ticks":1,"metricStreets":[0],"initial":{"clock":[0,0,0,0],"fillProbability":0}});
+    assert_eq!(
+        call_tool(&mut client, "experiment_start", input)["code"],
+        "access_denied"
+    );
     assert_eq!(
         edit(
             &mut client,

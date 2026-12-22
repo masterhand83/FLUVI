@@ -69,11 +69,15 @@ impl Client {
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> Value {
+        result(self.raw_request(method, params))
+    }
+
+    fn raw_request(&mut self, method: &str, params: Value) -> Response<ureq::Body> {
         let id = self.next_id;
         self.next_id += 1;
-        result(self.post(&json!({
+        self.post(&json!({
             "jsonrpc": "2.0", "id": id, "method": method, "params": params
-        })))
+        }))
     }
 
     pub fn tool(&mut self, name: &str) -> Value {
@@ -85,10 +89,7 @@ impl Client {
     }
 
     pub fn unread_tool(&mut self, name: &str, arguments: Value) -> Response<ureq::Body> {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.post(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
-            "params":{"name":name,"arguments":arguments}}))
+        self.raw_request("tools/call", json!({"name":name,"arguments":arguments}))
     }
 
     pub fn status_with_headers(&self, headers: &[(&str, &str)]) -> u16 {

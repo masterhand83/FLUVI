@@ -1443,6 +1443,29 @@ impl MapDocument {
             .as_str()
             .unwrap_or(&self.layout[index].name)
     }
+
+    /// Keep the exported scenario unambiguous even for legacy maps that use
+    /// the same fallback name or ID for several streets.
+    pub fn experiment_inputs(
+        &self,
+    ) -> Result<(String, crate::scenario_json::Scenario), crate::scenario_json::ScenarioError> {
+        let mut ids = std::collections::HashSet::new();
+        let mut copy;
+        let source = if (0..self.layout.len()).all(|i| ids.insert(self.street_id(i))) {
+            self
+        } else {
+            copy = self.clone();
+            for i in 0..copy.layout.len() {
+                copy.data["calles"][i]["id"] = json!(format!("experiment-{i}"));
+            }
+            &copy
+        };
+        Ok((
+            source.to_json(),
+            source.capture_scenario("Experiment", "experiment")?,
+        ))
+    }
+
     pub fn to_json(&self) -> String {
         let mut data = self.data.clone();
         if !data["personalizacion"].is_object() {

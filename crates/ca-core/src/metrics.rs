@@ -109,9 +109,12 @@ impl Metrics {
         &self.history
     }
 
-    /// Let a job stop before advancing traffic if it cannot store the next sample.
-    pub fn reserve_sample(&mut self) -> Result<(), std::collections::TryReserveError> {
-        self.history.try_reserve(1)
+    /// Reserve the known sample count before a fixed-duration run.
+    pub fn reserve_history(
+        &mut self,
+        ticks: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.history.try_reserve_exact(ticks)
     }
 
     pub fn live(&self) -> &[Point] {

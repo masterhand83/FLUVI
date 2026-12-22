@@ -91,18 +91,22 @@ pub(super) struct Vehicle {
 }
 
 impl Vehicle {
+    fn from_cell(street: usize, index: usize, length: usize, state: u8) -> Option<Self> {
+        (1..=6).contains(&state).then(|| Self {
+            street,
+            lane: index / length,
+            cell: index % length,
+            state,
+        })
+    }
+
     pub(super) fn collect(map: &MapDocument) -> Vec<Self> {
         let mut vehicles = Vec::new();
         for (street, road) in map.model().streets().iter().enumerate() {
             let length = road.config().tamano;
             for (index, &state) in road.cells().iter().enumerate() {
-                if (1..=6).contains(&state) {
-                    vehicles.push(Self {
-                        street,
-                        lane: index / length,
-                        cell: index % length,
-                        state,
-                    });
+                if let Some(vehicle) = Self::from_cell(street, index, length, state) {
+                    vehicles.push(vehicle);
                 }
             }
         }
@@ -334,13 +338,8 @@ impl Buffer {
                         kind: mark,
                     });
                 }
-                if (1..=6).contains(&state) {
-                    snapshot.vehicles.push(Vehicle {
-                        street,
-                        lane: index / length,
-                        cell: index % length,
-                        state,
-                    });
+                if let Some(vehicle) = Vehicle::from_cell(street, index, length, state) {
+                    snapshot.vehicles.push(vehicle);
                 }
             }
         }

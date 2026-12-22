@@ -99,20 +99,7 @@ pub(super) struct Jobs(Option<Job>);
 
 impl Jobs {
     pub fn advance(&mut self) -> bool {
-        let Some(job) = self.0.as_mut().filter(|j| j.status == Status::Running) else {
-            return false;
-        };
-        if job.metrics.reserve_sample().is_err() {
-            job.status = Status::Failed;
-            return false;
-        }
-        job.map.tick();
-        job.metrics
-            .update(job.map.model().streets(), job.map.time().clock);
-        if job.metrics.history().len() as u64 == job.request.ticks {
-            job.status = Status::Completed;
-        }
-        job.status == Status::Running
+        self.0.as_mut().is_some_and(Job::advance)
     }
 
     pub fn handle(&mut self, op: Operation, session: &MapSession<()>) -> Outcome {
@@ -184,12 +171,11 @@ impl Job {
             }
             *flag = true;
         }
-        let map_json = source.to_json();
+        let (map_json, scenario) = source
+            .experiment_inputs()
+            .map_err(|_| "Cannot capture the working scenario.")?;
         let mut map = MapDocument::parse_seeded(&map_json, request.seed)
             .map_err(|_| "Cannot reconstruct the working map.")?;
-        let scenario = source
-            .capture_scenario("Experiment", "experiment")
-            .map_err(|_| "Cannot capture the working scenario.")?;
         map.load_scenario(&scenario)
             .map_err(|_| "Cannot restore the working scenario.")?;
         let (active, probability) = source.model().rain();
@@ -206,15 +192,35 @@ impl Job {
         let streets = map.model().streets();
         let mut metrics = Metrics::new(streets);
         metrics.set_included(streets, selected);
+        let status = if usize::try_from(request.ticks)
+            .is_ok_and(|ticks| metrics.reserve_history(ticks).is_ok())
+        {
+            Status::Running
+        } else {
+            Status::Failed
+        };
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
             request,
-            status: Status::Running,
+            status,
             map_json,
             scenario_json: scenario.to_json(),
             map,
             metrics,
         })
+    }
+
+    fn advance(&mut self) -> bool {
+        if self.status != Status::Running {
+            return false;
+        }
+        self.map.tick();
+        self.metrics
+            .update(self.map.model().streets(), self.map.time().clock);
+        if self.metrics.history().len() as u64 == self.request.ticks {
+            self.status = Status::Completed;
+        }
+        self.status == Status::Running
     }
 
     fn progress(&self) -> Progress {
