@@ -26,13 +26,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::oneshot;
 
-use super::{Client, Clients, MapSnapshot, Outcome};
+use super::{Client, Clients, Command, MapSnapshot, Outcome};
 
 const CAPABILITIES: &str = "backend_capabilities";
 const SNAPSHOT: &str = "map_snapshot";
 const NEW: &str = "project_new";
 const IMPORT: &str = "project_import";
 const REPLACE: &str = "workspace_replace";
+const NETWORK_EDIT: &str = "network_edit";
+const STEP: &str = "simulation_step";
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Step {
+    pub map_session: String,
+    pub revision: u64,
+    /// Number of two-second ticks, 1 through 100.
+    pub ticks: u32,
+}
 
 pub(super) fn router(
     port: u16,
@@ -116,6 +127,12 @@ struct Replaced {
 }
 
 #[derive(JsonSchema, Serialize)]
+struct Edited {
+    /// Desktop: accepted for ordered rendering. Headless: applied to the simulation.
+    status: String,
+}
+
+#[derive(JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Capabilities {
     backend: Backend,
@@ -125,6 +142,7 @@ struct Capabilities {
     /// True if the desktop user granted this session access to map_snapshot.
     map_read_granted: bool,
     replace_granted: bool,
+    network_edit_granted: bool,
 }
 
 #[derive(JsonSchema, Serialize)]
@@ -200,6 +218,14 @@ impl ServerHandler for Server {
                 REPLACE,
                 "Discard the visible map and unsaved edits. Select blank or import from mapJson. Desktop only. Requires replacement permission.",
             ),
+            tool::<super::network::Input, Edited>(
+                NETWORK_EDIT,
+                "Edit the network using zero-based snapshot indices. Each link must join one street pair. Refresh map_snapshot after each edit. Requires network edit permission.",
+            ),
+            tool::<Step, Edited>(
+                STEP,
+                "Advance the paused headless map by 1 to 100 ticks. Use mapSession and revision from map_snapshot. Headless only.",
+            ),
         ]))
     }
 
@@ -222,8 +248,24 @@ impl ServerHandler for Server {
                 session_number: self.client.id(),
                 map_read_granted: self.client.map_read_granted(),
                 replace_granted: self.client.replace_granted(),
+                network_edit_granted: self.client.network_edit_granted(),
             })),
-            SNAPSHOT => self.dispatch(None).await,
+            SNAPSHOT => self.dispatch(Command::Snapshot).await,
+            STEP if !self.headless => tool_error(
+                "wrong_backend",
+                "Use desktop transport controls to step the visible simulation.",
+            ),
+            STEP => match serde_json::from_value::<Step>(args.into()) {
+                Ok(step) if (1..=100).contains(&step.ticks) => {
+                    self.dispatch(Command::Step(step)).await
+                }
+                _ => invalid(),
+            },
+            NETWORK_EDIT if !self.client.network_edit_granted() => denied(),
+            NETWORK_EDIT => match serde_json::from_value(args.into()) {
+                Ok(edit) => self.dispatch(Command::Network(edit)).await,
+                Err(_) => invalid(),
+            },
             NEW | IMPORT if !self.headless => tool_error(
                 "wrong_backend",
                 "Use workspace_replace for the visible map.",
@@ -264,18 +306,18 @@ impl Server {
                 map
             }
         };
-        self.dispatch(Some(Box::new(candidate))).await
+        self.dispatch(Command::Replace(Box::new(candidate))).await
     }
 
-    async fn dispatch(&self, candidate: Option<Box<MapDocument>>) -> CallToolResult {
-        if candidate.is_none() && !self.client.map_read_granted() {
+    async fn dispatch(&self, command: Command) -> CallToolResult {
+        if matches!(command, Command::Snapshot) && !self.client.map_read_granted() {
             return denied();
         }
         let (reply, result) = oneshot::channel();
         if self
             .requests
             .try_send(super::Request {
-                candidate,
+                command,
                 client: self.client.clone(),
                 reply,
             })
@@ -285,6 +327,13 @@ impl Server {
         }
         // Once accepted, a replacement must report the owner's actual result.
         match result.await {
+            Ok(Outcome::Edited) => CallToolResult::structured(json!(Edited {
+                status: if self.headless { "applied" } else { "accepted" }.into()
+            })),
+            Ok(Outcome::Changed) => {
+                tool_error("state_changed", "Read map_snapshot again before editing.")
+            }
+            Ok(Outcome::Invalid(message)) => tool_error("invalid_input", &message),
             Ok(Outcome::Snapshot(buffer)) if self.client.map_read_granted() => {
                 CallToolResult::structured(json!(buffer.into_snapshot()))
             }

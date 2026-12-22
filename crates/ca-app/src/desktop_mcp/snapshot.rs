@@ -11,7 +11,7 @@ pub struct MapSnapshot {
     /// Scope all indices to this map session and revision. Replacement changes the session.
     map_session: String,
     name: String,
-    /// Map geometry revision. Simulation ticks do not advance it.
+    /// Map geometry and network configuration revision. Ticks do not advance it.
     revision: u64,
     /// Applied simulation edits, including configuration outside geometry.
     edit_revision: u64,
@@ -20,12 +20,22 @@ pub struct MapSnapshot {
     /// Virtual day, hour, minute, second.
     clock: [u8; 4],
     generation_override: Option<f64>,
+    profiles: Profiles,
     vehicles: Vec<Vehicle>,
     parking: Vec<Parking>,
     /// All available samples, oldest first, including points outside the live chart.
     metric_history: Vec<Sample>,
     /// Streets in physical map order, including accepted unsaved edits.
     streets: Vec<Street>,
+    /// Zero-based registration order. All mappings in a link join the same street pair.
+    connections: Vec<super::network::Link>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct Profiles {
+    enabled: bool,
+    /// Sunday through Saturday. Each row starts at midnight and contains 24 hourly multipliers.
+    week: Box<[[f64; 24]; 7]>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -91,9 +101,9 @@ struct Street {
     lanes: Vec<Lane>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-enum StreetKind {
+pub(super) enum StreetKind {
     Generator,
     Connection,
     Sink,
@@ -160,9 +170,9 @@ struct Lane {
     generation_enabled: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-enum Direction {
+pub(super) enum Direction {
     /// Travels towards increasing physical cell indices (clockwise on roundabouts).
     Forward,
     /// Travels towards decreasing physical cell indices (counterclockwise on roundabouts).
@@ -264,12 +274,17 @@ impl MapSnapshot {
             edit_revision: 0,
             tick: 0,
             generation_override: None,
+            profiles: Profiles {
+                enabled: map.time().enabled,
+                week: Box::new(*map.time().profiles()),
+            },
             clock: map.time().clock.parts(),
             vehicles: Vec::new(),
             parking: Vec::with_capacity(map.buildings().len()),
             metric_history: Vec::new(),
             name: map.name().into(),
             revision,
+            connections: map.model().connections().iter().map(Into::into).collect(),
             streets: map
                 .layout()
                 .iter()

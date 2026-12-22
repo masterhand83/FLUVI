@@ -1242,6 +1242,21 @@ impl MapDocument {
         }
     }
 
+    /// Check both model rules and the single street pair required by the map codec.
+    pub fn validate_link(
+        &self,
+        index: Option<usize>,
+        connection: &Connection,
+    ) -> Result<(), crate::connections::ConnectionError> {
+        if let Some(index) = index {
+            self.model
+                .validate_connection_replacement(index, connection)?;
+        } else {
+            self.model.validate_connection(connection)?;
+        }
+        Self::connection_pair(connection).map(|_| ())
+    }
+
     /// Register one street-pair link atomically in both traffic and map data.
     pub fn add_connection(
         &mut self,
@@ -1257,9 +1272,9 @@ impl MapDocument {
         Ok(())
     }
 
-    fn connection_data(
+    fn connection_pair(
         connection: &Connection,
-    ) -> Result<Value, crate::connections::ConnectionError> {
+    ) -> Result<Mapping, crate::connections::ConnectionError> {
         use crate::connections::ConnectionError;
         let first = *connection
             .mappings()
@@ -1271,6 +1286,13 @@ impl MapDocument {
         }) {
             return Err(ConnectionError::InvalidMapping);
         }
+        Ok(first)
+    }
+
+    fn connection_data(
+        connection: &Connection,
+    ) -> Result<Value, crate::connections::ConnectionError> {
+        let first = Self::connection_pair(connection)?;
         let kind = match connection {
             Connection::Lineal(_) => "LINEAL",
             Connection::Incorporacion(_) => "INCORPORACION",

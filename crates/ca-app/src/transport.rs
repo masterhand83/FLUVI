@@ -20,6 +20,13 @@ impl Default for TransportControls {
 }
 
 impl TransportControls {
+    pub fn set_generation_override(&mut self, value: Option<f64>) {
+        self.override_enabled = value.is_some();
+        if let Some(probability) = value {
+            self.generation_probability = probability;
+        }
+    }
+
     pub fn generation_override(&self) -> Option<f64> {
         self.override_enabled.then_some(self.generation_probability)
     }

@@ -36,7 +36,9 @@ fn connects_and_discovers_before_a_project_is_open() {
             "map_snapshot",
             "project_new",
             "project_import",
-            "workspace_replace"
+            "workspace_replace",
+            "network_edit",
+            "simulation_step"
         ]
     );
     let schema = &tools["tools"][1];
@@ -52,24 +54,18 @@ fn connects_and_discovers_before_a_project_is_open() {
     let capabilities = client.tool("backend_capabilities");
     assert_eq!(
         capabilities["structuredContent"],
-        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false})
+        json!({"backend": "desktop", "sessionNumber": 1, "mapReadGranted": false,"replaceGranted":false,"networkEditGranted":false})
     );
     let denied = client.tool("map_snapshot");
     assert_eq!(denied["isError"], true);
     assert_eq!(denied["structuredContent"]["code"], "access_denied");
 }
 
-#[test]
-fn windowless_projects_share_contracts_but_never_target_the_desktop() {
+fn headless() -> (std::process::Child, Client) {
     use std::{
         io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
-    let listener = Listener::start(0);
-    let mut desktop = Client::connect(&listener.url(), "Visible");
-    grant_client(&listener, "Visible").set_map_read(true);
-    let workspace = MapSession::<()>::new(MapDocument::empty());
-    let before = snapshot(&listener, &workspace, &mut desktop);
     let mut child = Command::new(env!("CARGO_BIN_EXE_ca-app"))
         .arg("--headless")
         .env_remove("DISPLAY")
@@ -83,7 +79,17 @@ fn windowless_projects_share_contracts_but_never_target_the_desktop() {
         .read_line(&mut url)
         .unwrap();
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
-    let mut client = Client::connect(url.trim(), "Research");
+    (child, Client::connect(url.trim(), "Research"))
+}
+
+#[test]
+fn windowless_projects_share_contracts_but_never_target_the_desktop() {
+    let listener = Listener::start(0);
+    let mut desktop = Client::connect(&listener.url(), "Visible");
+    grant_client(&listener, "Visible").set_map_read(true);
+    let workspace = MapSession::<()>::new(MapDocument::empty());
+    let before = snapshot(&listener, &workspace, &mut desktop);
+    let (mut child, mut client) = headless();
     assert_eq!(
         client.request("tools/list", json!({})),
         desktop.request("tools/list", json!({}))
@@ -116,6 +122,13 @@ fn windowless_projects_share_contracts_but_never_target_the_desktop() {
     assert_eq!(map["streets"][0]["geometry"]["origin"], json!([2.0, 4.0]));
     assert_eq!(map["streets"][0]["generationProbability"], 0.35);
     assert_eq!(map["streets"][0]["lanes"][1]["direction"], "reverse");
+    assert_eq!(
+        map["connections"][0],
+        json!({"type":"linear","mapping":{
+            "sourceStreet":0,"sourceLane":0,"sourceCell":-1,
+            "destinationStreet":1,"destinationLane":0,"destinationCell":0
+        }})
+    );
     for (args, code) in [
         (json!({"mapJson":"{"}), "invalid_map"),
         (json!({"path":"file"}), "invalid_input"),
@@ -133,6 +146,249 @@ fn windowless_projects_share_contracts_but_never_target_the_desktop() {
     assert_eq!(snapshot(&listener, &workspace, &mut desktop), before);
     client.disconnect();
     drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}
+
+fn network(client: &mut Client) -> serde_json::Value {
+    let mut project: serde_json::Value =
+        serde_json::from_str(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
+    project["conexiones"] = json!([]);
+    project["configuracionTiempo"] =
+        json!({"diaActual":6,"horaActual":23,"minutoActual":59,"segundoActual":58});
+    let result = client.request(
+        "tools/call",
+        json!({"name":"project_import","arguments":{"mapJson":project.to_string()}}),
+    );
+    assert_eq!(result["structuredContent"]["saved"], false, "{result}");
+    client.tool("map_snapshot")["structuredContent"].clone()
+}
+
+fn edit(
+    client: &mut Client,
+    map: &serde_json::Value,
+    change: serde_json::Value,
+) -> serde_json::Value {
+    client.request(
+        "tools/call",
+        json!({"name":"network_edit","arguments":{
+            "mapSession":map["mapSession"],"revision":map["revision"],"change":change
+        }}),
+    )["structuredContent"]
+        .clone()
+}
+
+#[test]
+fn desktop_network_changes_require_a_live_grant_and_queue_capacity() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Builder");
+    let grant = grant_client(&listener, "Builder");
+    grant.set_map_read(true);
+    let mut session = MapSession::<()>::new(
+        MapDocument::parse(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap(),
+    );
+    let before = snapshot(&listener, &session, &mut client);
+    let call = |client: &mut Client| {
+        edit(
+            client,
+            &before,
+            json!({"type":"deleteConnection","index":0}),
+        )
+    };
+    assert_eq!(call(&mut client)["code"], "access_denied");
+    grant.set_network_edit(true);
+    let revoked = client.with_owner(&listener, call, |request| {
+        grant.set_network_edit(false);
+        request.network(&mut session, |_| true);
+    });
+    assert_eq!(revoked["code"], "access_denied");
+    grant.set_network_edit(true);
+    let busy = client.with_owner(&listener, call, |request| {
+        request.network(&mut session, |_| false);
+    });
+    assert_eq!(busy["code"], "busy");
+    assert_eq!(snapshot(&listener, &session, &mut client), before);
+    let accepted = client.with_owner(&listener, call, |request| {
+        request.network(&mut session, |_| true);
+    });
+    assert_eq!(accepted["status"], "accepted");
+    let after = snapshot(&listener, &session, &mut client);
+    assert_eq!(after["connections"][0]["type"], "incorporation");
+    let stale = client.with_owner(&listener, call, |request| {
+        request.network(&mut session, |_| true);
+    });
+    assert_eq!(stale["code"], "state_changed");
+    assert_eq!(snapshot(&listener, &session, &mut client), after);
+}
+
+#[test]
+fn midnight_generation_reaches_the_reverse_receiving_lane() {
+    let (mut child, mut client) = headless();
+    let mut map = network(&mut client);
+    let mut week = [[0.0; 24]; 7];
+    week[0][0] = 1.0;
+    let mut invalid = week;
+    invalid[6][23] = 3.1;
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"profiles","enabled":true,"week":invalid})
+        )["code"],
+        "invalid_input"
+    );
+    assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    for change in [
+        json!({"type":"profiles","enabled":true,"week":week}),
+        json!({"type":"laneGeneration","street":0,"lane":1,"enabled":false}),
+        json!({"type":"generation","street":0,"probability":0.0}),
+        json!({"type":"generationOverride","probability":1.0}),
+        json!({"type":"addConnection","link":{"type":"linear","mapping":{
+            "sourceStreet":0,"sourceLane":0,"sourceCell":-1,
+            "destinationStreet":1,"destinationLane":1,"destinationCell":5
+        }}}),
+    ] {
+        let result = edit(&mut client, &map, change);
+        assert_eq!(result["status"], "applied", "{result}");
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+    }
+    assert_eq!(map["profiles"]["week"], json!(week));
+    assert_eq!(map["profiles"]["enabled"], true);
+    assert_eq!(map["generationOverride"], 1.0);
+    assert_eq!(map["streets"][0]["generationProbability"], 0.0);
+    let step = |client: &mut Client, map: &serde_json::Value, ticks: u32| {
+        let result=client.request("tools/call",json!({"name":"simulation_step","arguments":{"mapSession":map["mapSession"],"revision":map["revision"],"ticks":ticks}}));
+        assert_eq!(result["structuredContent"]["status"], "applied", "{result}");
+        let after = client.tool("map_snapshot")["structuredContent"].clone();
+        assert_eq!(after["revision"], map["revision"]);
+        assert_eq!(after["editRevision"], map["editRevision"]);
+        after
+    };
+    map = step(&mut client, &map, 1);
+    assert_eq!(map["clock"], json!([0, 0, 0, 0]));
+    assert_eq!(map["vehicles"], json!([]));
+    map = step(&mut client, &map, 1);
+    assert_eq!(map["vehicles"].as_array().unwrap().len(), 1);
+    assert_eq!(map["vehicles"][0]["cell"], 1);
+    assert_eq!(
+        edit(&mut client, &map, json!({"type":"clearGenerationOverride"}))["status"],
+        "applied"
+    );
+    map = client.tool("map_snapshot")["structuredContent"].clone();
+    assert!(map["generationOverride"].is_null());
+    // Four more ticks to reach cell 5. Transfer precedes movement on tick 7.
+    map = step(&mut client, &map, 5);
+    assert_eq!(map["tick"], 7);
+    assert_eq!(map["vehicles"].as_array().unwrap().len(), 1);
+    let car = &map["vehicles"][0];
+    assert_eq!(car["street"], 1);
+    assert_eq!(car["lane"], 1);
+    assert_eq!(car["cell"], 4);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn lane_edits_are_atomic_and_keep_unselected_streets() {
+    let (mut child, mut client) = headless();
+    let mut map = network(&mut client);
+    assert_eq!(
+        edit(
+            &mut client,
+            &map,
+            json!({"type":"bulkLanes","streets":[0,1],"directions":["forward","forward","reverse"]})
+        )["status"],
+        "applied"
+    );
+    map = client.tool("map_snapshot")["structuredContent"].clone();
+    for street in map["streets"].as_array().unwrap() {
+        assert_eq!(street["lanes"][1]["direction"], "forward");
+        assert_eq!(street["lanes"][2]["direction"], "reverse");
+    }
+    let other = map["streets"][1].clone();
+    for change in [
+        json!({"type":"direction","street":0,"lane":1,"direction":"reverse"}),
+        json!({"type":"laneGeneration","street":0,"lane":2,"enabled":false}),
+        json!({"type":"streetKind","street":0,"kind":"connection"}),
+        json!({"type":"generation","street":0,"probability":0.8}),
+        json!({"type":"laneChange","street":0,"probability":0.2}),
+    ] {
+        assert_eq!(edit(&mut client, &map, change)["status"], "applied");
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+    }
+    let road = &map["streets"][0];
+    assert_eq!(road["lanes"][1]["direction"], "reverse");
+    assert_eq!(road["lanes"][2]["generationEnabled"], false);
+    assert_eq!(road["kind"], "connection");
+    assert_eq!(road["generationProbability"], 0.8);
+    assert_eq!(road["laneChangeProbability"], 0.2);
+    assert_eq!(map["streets"][1], other);
+    for change in [
+        json!({"type":"bulkLanes","streets":[0,2],"directions":["reverse"]}),
+        json!({"type":"bulkLanes","streets":[1,1],"directions":["forward"]}),
+        json!({"type":"bulkLanes","streets":[0,1],"directions":[]}),
+        json!({"type":"laneGeneration","street":0,"lane":3,"enabled":true}),
+        json!({"type":"generation","street":1,"probability":1.01}),
+    ] {
+        assert_eq!(edit(&mut client, &map, change)["code"], "invalid_input");
+        assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+    }
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn connections_preserve_physical_endpoints_and_reject_stale_indices() {
+    let (mut child, mut client) = headless();
+    let mut map = network(&mut client);
+    let a = json!({"sourceStreet":0,"sourceLane":0,"sourceCell":-1,"destinationStreet":1,"destinationLane":1,"destinationCell":5});
+    let mut b = a.clone();
+    b["destinationLane"] = json!(0);
+    b["destinationCell"] = json!(0);
+    let links = |x: &serde_json::Value, y: &serde_json::Value| {
+        [
+            json!({"type":"linear","mapping":x}),
+            json!({"type":"incorporation","rows":[{"mapping":x,"enabled":true},{"mapping":y,"enabled":false}]}),
+            json!({"type":"probabilistic","rows":[{"mapping":x,"probability":0.6},{"mapping":y,"probability":0.9}]}),
+            json!({"type":"weightedSplit","rows":[{"mapping":x,"probability":0.3},{"mapping":y,"probability":0.7}]}),
+        ]
+    };
+    for (original, replacement) in links(&a, &b).into_iter().zip(links(&b, &a)) {
+        let result = edit(
+            &mut client,
+            &map,
+            json!({"type":"addConnection","link":original}),
+        );
+        assert_eq!(result["status"], "applied", "{result}");
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+        assert_eq!(map["connections"], json!([original]));
+        let delete = json!({"type":"deleteConnection","index":0});
+        let mut bad = a.clone();
+        bad["destinationCell"] = json!(6);
+        assert_eq!(
+            edit(
+                &mut client,
+                &map,
+                json!({"type":"replaceConnection","index":0,"link":{"type":"linear","mapping":bad}})
+            )["code"],
+            "invalid_input"
+        );
+        assert_eq!(client.tool("map_snapshot")["structuredContent"], map);
+        assert_eq!(
+            edit(
+                &mut client,
+                &map,
+                json!({"type":"replaceConnection","index":0,"link":replacement})
+            )["status"],
+            "applied"
+        );
+        assert_eq!(
+            edit(&mut client, &map, delete.clone())["code"],
+            "state_changed"
+        );
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+        assert_eq!(map["connections"], json!([replacement]));
+        assert_eq!(edit(&mut client, &map, delete)["status"], "applied");
+        map = client.tool("map_snapshot")["structuredContent"].clone();
+        assert_eq!(map["connections"], json!([]));
+    }
     assert!(child.wait().unwrap().success());
 }
 

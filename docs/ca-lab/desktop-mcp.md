@@ -47,6 +47,8 @@ Both modes expose the same tools. Check `backend_capabilities` for `backend`,
 | `project_new` | Headless | `{}` |
 | `project_import` | Headless | `{"mapJson":"{\"calles\":[]}"}` |
 | `workspace_replace` | Desktop | `{"source":"blank"}` or `{"source":"import","mapJson":"{\"calles\":[]}"}` |
+| `network_edit` | Both | `mapSession`, `revision`, `change` (see below) |
+| `simulation_step` | Headless | `mapSession`, `revision`, `ticks` (1–100) |
 
 Pass the project JSON text (up to 16 MiB) in `mapJson`. FLUVI validates it
 before replacement. A successful replacement returns `saved: false`.
@@ -56,11 +58,56 @@ Grants apply to FLUVI operations. They do not control other tools in the harness
 Both servers listen only on `127.0.0.1` and reject browser origins.
 
 `map_snapshot` reports street geometry, vehicle positions, parking capacity
-and occupancy, and the full available metric history in time order. Scope
+and occupancy, connections, hourly profiles, and the full available metric history in time order. Scope
 indices to `mapSession` and `revision`. Discard them after replacement or
-a geometry revision. `editRevision` also tracks simulation edits such as a
+a geometry or network change. `editRevision` also tracks simulation edits such as a
 generation override. Normal ticks advance `tick` without changing these
 revisions. Use all four fields to identify the captured state.
+
+## Connections and traffic demand
+
+On desktop, select **Allow changes to connections, lanes and traffic demand**
+for the client. Check `networkEditGranted` in `backend_capabilities`. Read
+and replacement permissions are separate. Use `project_import` in headless
+mode or open a map in the desktop app to supply the streets.
+
+Copy `mapSession` and `revision` from one `map_snapshot` into each request.
+Set `change` in `network_edit` to one of these objects:
+
+```json
+{"type":"addConnection","link":{"type":"linear","mapping":{"sourceStreet":0,"sourceLane":0,"sourceCell":-1,"destinationStreet":1,"destinationLane":0,"destinationCell":0}}}
+```
+
+Use `replaceConnection` with `index` and `link`, or `deleteConnection` with
+`index`. The index is the position in `connections`. Streets, lanes, physical
+cells and connections start at zero. Source cell `-1` follows the last
+physical cell. All rows must join the same ordered pair of streets.
+For `incorporation`, supply `rows` of `{mapping, enabled}`. For `probabilistic`
+and `weightedSplit`, supply `rows` of `{mapping, probability}`. Independent
+trials run in row order. A weighted split needs at least two rows with one
+source and a probability total of 1.
+
+| `change.type` | Other fields |
+| --- | --- |
+| `bulkLanes` | `streets`: unique indices; `directions`: 1–10 values (`forward` or `reverse`). The array length sets the lane count on each street. Reducing it removes out-of-range cells and endpoints. |
+| `direction` | `street`, `lane`, `direction` |
+| `laneGeneration` | `street`, `lane`, `enabled` |
+| `streetKind` | `street`, `kind`: `generator`, `connection` or `sink` |
+| `generation`, `laneChange` | `street`, `probability` (0–1) |
+| `generationOverride` | `probability` (0–1), applied to generators before hourly scaling |
+| `clearGenerationOverride` | No other fields. Use stored probabilities again. |
+| `profiles` | `enabled`, `week`: seven arrays from Sunday through Saturday, each with 24 hourly multipliers (0–3) from midnight |
+
+Headless returns `status: applied`. Desktop returns `status: accepted` for
+changes that the app accepted for rendering. Read `map_snapshot` to check
+the result before the next edit. On `state_changed`, read a new snapshot
+and check the targets again. `busy` can indicate a full queue or an active
+editor. Invalid edits leave the network unchanged.
+
+`simulation_step` advances the headless map by the requested tick count.
+Each tick uses the current hour for generation and advances an active clock
+by two seconds after traffic moves. Check `tick`, `clock` and `vehicles` in
+the next snapshot. Use the transport controls for the visible map.
 
 ## Verification
 

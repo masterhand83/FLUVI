@@ -103,6 +103,13 @@ impl Panel {
                                 {
                                     client.set_map_read(granted);
                                 }
+                                let mut edit = client.network_edit_granted();
+                                if ui
+                                    .checkbox(&mut edit, shell.tr("mcp.networkEdit", &[]))
+                                    .changed()
+                                {
+                                    client.set_network_edit(edit);
+                                }
                                 let mut replace = client.replace_granted();
                                 if ui
                                     .checkbox(&mut replace, shell.tr("mcp.replace", &[]))

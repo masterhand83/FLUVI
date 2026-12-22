@@ -81,7 +81,27 @@ impl<S> MapSession<S> {
     }
 
     pub fn set_time(&mut self, time: ca_core::virtual_time::VirtualTime) {
+        let old = self.document.time();
+        if old.enabled != time.enabled || old.profiles() != time.profiles() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.document.set_time(time);
+    }
+
+    pub fn set_generation_override(&mut self, value: Option<f64>) {
+        self.document
+            .model_mut()
+            .set_generation_override(value)
+            .expect("validated probability");
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(crate) fn step(&mut self, metrics: &mut ca_core::metrics::Metrics, ticks: u32) {
+        metrics.reconcile(self.document.model().streets(), None);
+        for _ in 0..ticks {
+            self.document.tick();
+            metrics.update(self.document.model().streets(), self.document.time().clock);
+        }
     }
 
     pub fn set_rain_probability(&mut self, probability: f64) {
@@ -107,7 +127,9 @@ impl<S> MapSession<S> {
         &mut self,
         connection: ca_core::connections::Connection,
     ) -> Result<(), ca_core::connections::ConnectionError> {
-        self.document.add_connection(connection)
+        self.document.add_connection(connection)?;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
     }
 
     pub fn on_street_event(&mut self, listener: StreetListener) {
@@ -119,11 +141,15 @@ impl<S> MapSession<S> {
         index: usize,
         connection: ca_core::connections::Connection,
     ) -> Result<(), ca_core::connections::ConnectionError> {
-        self.document.replace_connection(index, connection)
+        self.document.replace_connection(index, connection)?;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
     }
 
     pub fn delete_connection(&mut self, index: usize) -> bool {
-        self.document.delete_connection(index)
+        let deleted = self.document.delete_connection(index);
+        self.revision = self.revision.wrapping_add(u64::from(deleted));
+        deleted
     }
 
     pub fn edit_streets(

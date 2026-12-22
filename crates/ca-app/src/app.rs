@@ -896,6 +896,52 @@ impl App {
         }
     }
 
+    fn mcp_request(&mut self) -> Option<ca_app::desktop_mcp::Capture> {
+        use ca_app::desktop_mcp::NetworkEdit;
+        let request = self.mcp.next_request()?;
+        let mut changed = false;
+        let mut streets = false;
+        let next = request.network(self.session.as_mut().expect("session"), |edit| {
+            if self.connection_draft.active() || self.time_dialogs.is_open() {
+                return false;
+            }
+            changed = self.commands.edit(match edit {
+                NetworkEdit::Override(value) => {
+                    self.transport.set_generation_override(*value);
+                    return true;
+                }
+                NetworkEdit::Profiles(time) => {
+                    if !self.commands.edit(Edit::Profiles(time.clone())) {
+                        return false;
+                    }
+                    self.time.apply_profiles(time);
+                    return true;
+                }
+                NetworkEdit::Street(edit) => {
+                    streets = true;
+                    Edit::Street(edit.clone())
+                }
+                NetworkEdit::Add(link) => Edit::Connection(link.clone()),
+                NetworkEdit::Replace(i, link) => Edit::ReplaceConnection(*i, link.clone()),
+                NetworkEdit::Delete(i) => Edit::DeleteConnection(*i),
+            });
+            changed
+        });
+        if changed {
+            self.connection_draft.cancel();
+            if streets {
+                let session = self.session.as_ref().expect("session");
+                self.metrics.configure(session.document(), None);
+                self.map
+                    .as_mut()
+                    .expect("map")
+                    .configure(session.document(), self.map_shift);
+            }
+            self.refresh_connection_arrows();
+        }
+        next?.apply(|map| self.replace_map(map))
+    }
+
     fn refresh_connection_arrows(&mut self) {
         let document = self.session.as_ref().expect("session").document();
         if let Some(connections) = &mut self.connections {
@@ -1340,17 +1386,21 @@ impl eframe::App for App {
             return;
         }
         self.map_files(ctx);
-        let capture = self
-            .mcp
-            .next_request()
-            .and_then(|request| request.apply(|map| self.replace_map(map)));
+        let capture = self.mcp_request();
         self.scenario_library(ctx);
         if self.error.is_some() || self.smoke_frames.is_some_and(|n| self.progress.frames >= n) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        let previous_override = self.transport.generation_override();
         self.control_panel(ctx);
         self.controls(ctx);
+        if previous_override != self.transport.generation_override() {
+            self.session
+                .as_mut()
+                .expect("session")
+                .set_generation_override(self.transport.generation_override());
+        }
         if let Some(options) = self.metric_export_dialog.show(ctx, &self.shell) {
             self.start_metric_export(ctx, ca_app::metric_exports::Kind::Images, options);
         }

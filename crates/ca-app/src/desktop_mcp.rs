@@ -1,4 +1,5 @@
 //! Loopback MCP listener and the application boundary for both map owners.
+mod network;
 mod protocol;
 mod snapshot;
 
@@ -17,6 +18,7 @@ use ca_core::map_json::MapDocument;
 use crossbeam_channel::{Receiver, bounded};
 use tokio::sync::oneshot;
 
+pub use network::NetworkEdit;
 pub use snapshot::{MapSnapshot, Simulation};
 
 pub const PORT: u16 = 43489;
@@ -24,6 +26,7 @@ const DENIED: u8 = 0;
 const MAP_READ: u8 = 1;
 const REPLACE: u8 = 2;
 const CLOSED: u8 = 4;
+const NETWORK: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -50,7 +53,7 @@ impl Clients {
             id: self.next_id.fetch_add(1, Ordering::Relaxed) + 1,
             name: OnceLock::new(),
             access: AtomicU8::new(if self.headless {
-                MAP_READ | REPLACE
+                MAP_READ | REPLACE | NETWORK
             } else {
                 DENIED
             }),
@@ -93,6 +96,14 @@ impl Client {
         self.set_permission(REPLACE, granted);
     }
 
+    pub fn network_edit_granted(&self) -> bool {
+        self.access.load(Ordering::Acquire) & NETWORK != 0
+    }
+
+    pub fn set_network_edit(&self, granted: bool) {
+        self.set_permission(NETWORK, granted);
+    }
+
     fn set_permission(&self, bit: u8, granted: bool) {
         let _ = self
             .access
@@ -111,33 +122,63 @@ impl Client {
 }
 
 enum Outcome {
+    Edited,
+    Invalid(String),
+    Changed,
     Denied,
     Busy,
     Replaced,
     Snapshot(Box<snapshot::Buffer>),
 }
 
+enum Command {
+    Step(protocol::Step),
+    Snapshot,
+    Replace(Box<MapDocument>),
+    Network(network::Input),
+}
+
 pub struct Request {
     client: Arc<Client>,
-    candidate: Option<Box<MapDocument>>,
+    command: Command,
     reply: oneshot::Sender<Outcome>,
 }
 
 impl Request {
+    /// Validate on the owner thread before enqueueing. Pass other requests through.
+    pub fn network<S>(
+        self,
+        session: &mut MapSession<S>,
+        enqueue: impl FnOnce(&NetworkEdit) -> bool,
+    ) -> Option<Self> {
+        let Command::Network(input) = self.command else {
+            return Some(self);
+        };
+        if !self.reply.is_closed() {
+            let outcome = if self.client.network_edit_granted() {
+                input.apply(session, enqueue)
+            } else {
+                Outcome::Denied
+            };
+            let _ = self.reply.send(outcome);
+        }
+        None
+    }
+
     /// Recheck the session grant on the owner thread, immediately before use.
     pub fn apply(self, replace: impl FnOnce(MapDocument) -> bool) -> Option<Capture> {
         if self.reply.is_closed() {
             return None;
         }
-        let outcome = match self.candidate {
-            Some(map) if self.client.replace_granted() => {
+        let outcome = match self.command {
+            Command::Replace(map) if self.client.replace_granted() => {
                 if replace(*map) {
                     Outcome::Replaced
                 } else {
                     Outcome::Busy
                 }
             }
-            None if self.client.map_read_granted() => {
+            Command::Snapshot if self.client.map_read_granted() => {
                 return Some(Capture {
                     client: self.client,
                     reply: self.reply,
@@ -311,17 +352,58 @@ pub fn run_headless() -> io::Result<()> {
             let _ = stop.send(());
         })?;
     let mut session = MapSession::new(MapDocument::empty());
+    let mut metrics = ca_core::metrics::Metrics::new(&[]);
+    let mut generation_override = None;
+    let mut start_revision = 0;
     println!("{}", listener.url());
     io::stdout().flush()?;
     loop {
-        crossbeam_channel::select! {
+        let request = crossbeam_channel::select! {
             recv(stopped) -> _ => return Ok(()),
-            recv(listener.requests) -> request => {
-                let request = request.map_err(io::Error::other)?;
-                if let Some(capture) = request.apply(|map| session.replace(true,map,&mut ())) {
-                    capture.prepare(&session, 0).finish(session.document(), Simulation::default());
-                }
+            recv(listener.requests) -> request => request.map_err(io::Error::other)?,
+        };
+        if let Command::Step(step) = request.command {
+            if request.reply.is_closed() {
+                continue;
             }
+            let outcome = if !request.client.network_edit_granted() {
+                Outcome::Denied
+            } else if step.map_session != session.id().to_string()
+                || step.revision != session.revision()
+            {
+                Outcome::Changed
+            } else {
+                session.step(&mut metrics, step.ticks);
+                Outcome::Edited
+            };
+            let _ = request.reply.send(outcome);
+            continue;
+        }
+        let Some(request) = request.network(&mut session, |edit| {
+            if let NetworkEdit::Override(value) = edit {
+                generation_override = *value;
+            }
+            true
+        }) else {
+            continue;
+        };
+        if let Some(capture) = request.apply(|map| {
+            generation_override = None;
+            metrics = ca_core::metrics::Metrics::new(map.model().streets());
+            session.replace(true, map, &mut ());
+            start_revision = session.revision();
+            true
+        }) {
+            let history = metrics.history();
+            capture.prepare(&session, history.len()).finish(
+                session.document(),
+                Simulation {
+                    edit_revision: session.revision().wrapping_sub(start_revision),
+                    tick: history.len() as u64,
+                    history,
+                    generation_override,
+                },
+            );
         }
     }
 }

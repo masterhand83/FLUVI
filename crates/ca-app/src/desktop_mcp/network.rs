@@ -1,0 +1,347 @@
+use super::Outcome;
+use super::snapshot::{Direction, StreetKind};
+use crate::map_session::MapSession;
+use ca_core::connections::{Connection, Mapping, MergeRow, WeightedRow};
+use ca_core::{
+    streets::{StreetChange, StreetEdit},
+    traffic::{CalleType, LaneDirection},
+};
+use rmcp::schemars::{self, JsonSchema};
+use serde::{Deserialize, Serialize};
+
+/// Zero-based physical streets, lanes and cells, independent of travel direction.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Endpoints {
+    source_street: usize,
+    source_lane: usize,
+    /// -1 follows the last physical cell on resize.
+    source_cell: isize,
+    destination_street: usize,
+    destination_lane: usize,
+    destination_cell: usize,
+}
+
+impl From<Mapping> for Endpoints {
+    fn from(m: Mapping) -> Self {
+        Self {
+            source_street: m.source_street,
+            source_lane: m.source_lane,
+            source_cell: m.source_cell,
+            destination_street: m.destination_street,
+            destination_lane: m.destination_lane,
+            destination_cell: m.destination_cell,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Merge {
+    mapping: Endpoints,
+    enabled: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Trial {
+    mapping: Endpoints,
+    /// Fraction from 0 to 1.
+    probability: f64,
+}
+
+impl From<&WeightedRow> for Trial {
+    fn from(row: &WeightedRow) -> Self {
+        Self {
+            mapping: row.mapping.into(),
+            probability: row.weight,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Link {
+    Linear {
+        mapping: Endpoints,
+    },
+    Incorporation {
+        rows: Vec<Merge>,
+    },
+    /// Independent trials in row order.
+    Probabilistic {
+        rows: Vec<Trial>,
+    },
+    /// Legacy split: two or more destinations with a common source and total probability 1.
+    WeightedSplit {
+        rows: Vec<Trial>,
+    },
+}
+
+impl From<Endpoints> for Mapping {
+    fn from(m: Endpoints) -> Self {
+        Self {
+            source_street: m.source_street,
+            source_lane: m.source_lane,
+            source_cell: m.source_cell,
+            destination_street: m.destination_street,
+            destination_lane: m.destination_lane,
+            destination_cell: m.destination_cell,
+        }
+    }
+}
+
+impl From<Trial> for WeightedRow {
+    fn from(row: Trial) -> Self {
+        Self {
+            mapping: row.mapping.into(),
+            weight: row.probability,
+        }
+    }
+}
+
+impl From<Link> for Connection {
+    fn from(link: Link) -> Self {
+        match link {
+            Link::Linear { mapping } => Self::Lineal(mapping.into()),
+            Link::Incorporation { rows } => Self::Incorporacion(
+                rows.into_iter()
+                    .map(|r| MergeRow {
+                        mapping: r.mapping.into(),
+                        enabled: r.enabled,
+                    })
+                    .collect(),
+            ),
+            Link::Probabilistic { rows } => {
+                Self::ProbabilityTrials(rows.into_iter().map(Into::into).collect())
+            }
+            Link::WeightedSplit { rows } => {
+                Self::Probabilistica(rows.into_iter().map(Into::into).collect())
+            }
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Input {
+    /// Use mapSession and revision from the same map_snapshot.
+    map_session: String,
+    revision: u64,
+    change: Change,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+enum Change {
+    Profiles {
+        enabled: bool,
+        /// Seven days from Sunday, each with 24 hourly multipliers from 0 to 3 starting at midnight.
+        week: Box<[[f64; 24]; 7]>,
+    },
+    /// Override stored probabilities before hourly scaling. Fraction from 0 to 1.
+    GenerationOverride {
+        probability: f64,
+    },
+    ClearGenerationOverride {},
+    /// Set lane count and physical directions on every listed street. Supply 1 to 10 directions.
+    BulkLanes {
+        streets: Vec<usize>,
+        directions: Vec<Direction>,
+    },
+    Direction {
+        street: usize,
+        lane: usize,
+        direction: Direction,
+    },
+    LaneGeneration {
+        street: usize,
+        lane: usize,
+        enabled: bool,
+    },
+    StreetKind {
+        street: usize,
+        kind: StreetKind,
+    },
+    /// Stored generator probability, fraction from 0 to 1.
+    Generation {
+        street: usize,
+        probability: f64,
+    },
+    /// Lane change probability, fraction from 0 to 1.
+    LaneChange {
+        street: usize,
+        probability: f64,
+    },
+    AddConnection {
+        link: Link,
+    },
+    ReplaceConnection {
+        index: usize,
+        link: Link,
+    },
+    DeleteConnection {
+        index: usize,
+    },
+}
+
+pub enum NetworkEdit {
+    Profiles(Box<ca_core::virtual_time::VirtualTime>),
+    Override(Option<f64>),
+    Street(StreetEdit),
+    Add(Connection),
+    Replace(usize, Connection),
+    Delete(usize),
+}
+
+impl From<Direction> for LaneDirection {
+    fn from(direction: Direction) -> Self {
+        match direction {
+            Direction::Forward => Self::Forward,
+            Direction::Reverse => Self::Reverse,
+        }
+    }
+}
+
+impl From<StreetKind> for CalleType {
+    fn from(kind: StreetKind) -> Self {
+        match kind {
+            StreetKind::Generator => Self::Generador,
+            StreetKind::Connection => Self::Conexion,
+            StreetKind::Sink => Self::Devorador,
+        }
+    }
+}
+
+impl Input {
+    pub(super) fn apply<S>(
+        self,
+        session: &mut MapSession<S>,
+        enqueue: impl FnOnce(&NetworkEdit) -> bool,
+    ) -> Outcome {
+        if session.id().to_string() != self.map_session || session.revision() != self.revision {
+            return Outcome::Changed;
+        }
+        let map = session.document();
+        if map.editing_street().is_some() {
+            return Outcome::Busy;
+        }
+        let update = |street, change| NetworkEdit::Street(StreetEdit::Update(street, change));
+        let edit = match self.change {
+            Change::Profiles { enabled, week } => {
+                let mut time = Box::new(map.time().clone());
+                time.enabled = enabled;
+                for (day, hours) in week.iter().enumerate() {
+                    if !time.set_profile(day, *hours) {
+                        return Outcome::Invalid("Hourly multipliers must be in 0..=3.".into());
+                    }
+                }
+                NetworkEdit::Profiles(time)
+            }
+            Change::GenerationOverride { probability } => {
+                if !(0.0..=1.0).contains(&probability) {
+                    return Outcome::Invalid("Probability must be in 0..=1.".into());
+                }
+                NetworkEdit::Override(Some(probability))
+            }
+            Change::ClearGenerationOverride {} => NetworkEdit::Override(None),
+            Change::BulkLanes {
+                streets,
+                directions,
+            } => NetworkEdit::Street(StreetEdit::Bulk {
+                streets,
+                lanes: directions.len(),
+                directions: directions.into_iter().map(Into::into).collect(),
+            }),
+            Change::StreetKind { street, kind } => update(street, StreetChange::Type(kind.into())),
+            Change::Generation {
+                street,
+                probability,
+            } => update(street, StreetChange::Generation(probability)),
+            Change::LaneChange {
+                street,
+                probability,
+            } => update(street, StreetChange::LaneChange(probability)),
+            Change::LaneGeneration {
+                street,
+                lane,
+                enabled,
+            } => update(street, StreetChange::LaneGeneration { lane, enabled }),
+            Change::Direction {
+                street,
+                lane,
+                direction,
+            } => update(
+                street,
+                StreetChange::Direction {
+                    lane,
+                    direction: direction.into(),
+                },
+            ),
+            Change::AddConnection { link } => NetworkEdit::Add(link.into()),
+            Change::ReplaceConnection { index, link } => NetworkEdit::Replace(index, link.into()),
+            Change::DeleteConnection { index } => NetworkEdit::Delete(index),
+        };
+        let valid = match &edit {
+            NetworkEdit::Street(edit) => {
+                if let Err(error) = map.validate_street_edit(edit) {
+                    return Outcome::Invalid(error.to_string());
+                }
+                Ok(())
+            }
+            NetworkEdit::Add(link) => map.validate_link(None, link),
+            NetworkEdit::Replace(i, link) => map.validate_link(Some(*i), link),
+            NetworkEdit::Delete(i) if *i >= map.model().connections().len() => {
+                return Outcome::Invalid("Unknown connection index.".into());
+            }
+            NetworkEdit::Delete(_) | NetworkEdit::Profiles(_) | NetworkEdit::Override(_) => Ok(()),
+        };
+        if let Err(error) = valid {
+            return Outcome::Invalid(error.to_string());
+        }
+        if !enqueue(&edit) {
+            return Outcome::Busy;
+        }
+        match edit {
+            NetworkEdit::Profiles(time) => session.set_time(*time),
+            NetworkEdit::Override(value) => session.set_generation_override(value),
+            NetworkEdit::Street(edit) => {
+                session.edit_streets(edit).expect("validated street edit");
+            }
+            NetworkEdit::Add(link) => session.add_connection(link).expect("validated connection"),
+            NetworkEdit::Replace(i, link) => session
+                .replace_connection(i, link)
+                .expect("validated replacement"),
+            NetworkEdit::Delete(i) => assert!(session.delete_connection(i)),
+        }
+        Outcome::Edited
+    }
+}
+
+impl From<&Connection> for Link {
+    fn from(link: &Connection) -> Self {
+        match link {
+            Connection::Lineal(m) => Self::Linear {
+                mapping: (*m).into(),
+            },
+            Connection::Incorporacion(rows) => Self::Incorporation {
+                rows: rows
+                    .iter()
+                    .map(|r| Merge {
+                        mapping: r.mapping.into(),
+                        enabled: r.enabled,
+                    })
+                    .collect(),
+            },
+            Connection::ProbabilityTrial(row) => Self::Probabilistic {
+                rows: vec![row.into()],
+            },
+            Connection::ProbabilityTrials(rows) => Self::Probabilistic {
+                rows: rows.iter().map(Into::into).collect(),
+            },
+            Connection::Probabilistica(rows) => Self::WeightedSplit {
+                rows: rows.iter().map(Into::into).collect(),
+            },
+        }
+    }
+}
