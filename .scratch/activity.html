@@ -47,36 +47,28 @@ progress::-moz-progress-bar{background:var(--blue)}
 #stage .chosen{background:#deecff;color:#084fae;border-color:#88aff0}
 details>summary{cursor:pointer;font-weight:600}
 details[open]>summary{margin-bottom:8px}
-.grid{display:grid;grid-template-columns:auto repeat(3,1fr);gap:6px;align-items:center;text-align:center}
-.grid label{text-align:left}
-#stage .grid button{padding:10px 0}
-#stage .grid .done{color:#087156;background:#e2f5ef;border-color:#c3e4dc}
-#stage .grid .active{background:#155eba;color:white}
-#stage .grid [aria-pressed=true]{outline:2px solid #183758;outline-offset:1px}
-.timeline{left:17px;right:auto;top:130px;max-height:calc(100vh - 210px)}
+.timeline,.grouped{left:17px;right:auto;top:130px;max-height:calc(100vh - 210px)}
 .event{margin-left:5px;border-left:1px solid #beccdb;padding:0 0 10px 16px;position:relative}
 .event:before{content:'';position:absolute;left:-5px;top:4px;width:9px;height:9px;background:currentColor;border-radius:50%}
 .event:last-child{padding-bottom:0}
-.strip{width:min(870px,calc(100vw - 34px));top:auto;bottom:84px;left:50%;transform:translateX(-50%)}
-.strip .line{flex-wrap:wrap}
-.strip progress{width:135px;margin:0}
-.focus{text-align:center;left:17px;right:auto;top:130px;width:306px;max-height:calc(100vh - 210px)}
-.gauge{margin:15px auto;width:124px;height:124px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--blue) var(--pct),#dfe7f0 0)}
-.gauge b{display:grid;place-content:center;background:#fcfdfe;border-radius:50%;width:108px;height:108px;font-size:26px}
-.focus section{text-align:left}
-.focus select{width:100%}
+.grouped summary span{float:right;font-weight:500}
+.grouped .history{margin:11px 0 0 6px}
+.grouped section{padding-block:12px}
+.grouped .event small{float:right}
+.inspect{width:370px}
+.inspect .feed{padding:7px;max-height:242px;overflow:auto}
+#stage .feed button{display:flex;gap:9px;align-items:center;width:100%;padding:6px 8px}
+.feed button:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.feed .good:before{color:#087156}
+.feed .bad:before{color:var(--red)}
+.feed .live:before{color:var(--blue)}
+.detail{background:#eff5fc;min-height:101px}
+.detail .line{margin-top:9px}
+.detail p{line-height:1.5}
 .watch{background:#163960;color:white}
 #stage .watch button{color:#183758}
 .notice{background:#fff7e9;color:#754309}
 footer{justify-content:space-between;flex-wrap:wrap;position:sticky;bottom:0;background:#fcfdfe}
-.queue .row{padding:4px 0;min-height:30px}
-.queue section,.queue>div,.queue footer{padding-block:9px}
-.strip{display:flex;flex-wrap:wrap}
-.strip[hidden]{display:none}
-.strip>*{width:100%}
-.strip section,.strip footer{width:50%;padding-block:8px}
-.strip section{align-content:center}
-.strip .line{padding-block:7px}
 @media(prefers-reduced-motion:no-preference){
  details[open] .history,.notice,.watch{animation:appear 160ms ease-out}
  @keyframes appear{from{opacity:0;transform:translateY(-3px)}}
@@ -183,21 +175,20 @@ footer{justify-content:space-between;flex-wrap:wrap;position:sticky;bottom:0;bac
 <main id="stage"></main>
 <nav class="proto-picker" aria-label="Prototype variants">
   <span class="proto-picker-highlight" aria-hidden="true"></span>
-  <button class="proto-picker-item" data-active aria-current="true">Queue</button>
-  <button class="proto-picker-item">Matrix</button>
-  <button class="proto-picker-item">Timeline</button>
-  <button class="proto-picker-item">Strip</button>
-  <button class="proto-picker-item">Focus</button>
+  <button class="proto-picker-item" data-active aria-current="true">Timeline</button>
+  <button class="proto-picker-item">Grouped</button>
+  <button class="proto-picker-item">Inspect</button>
   <span class="proto-picker-divider" aria-hidden="true"></span>
   <button class="proto-picker-item proto-picker-replay" aria-label="Replay animation (R)">↻</button>
 </nav>
 <script>
-const names=['Queue','Matrix','Timeline','Strip','Focus'];
+const names=['Timeline','Grouped','Inspect'];
+let inspected;
 const scenarios=['Clear','Rain','Flood'];
 const runs=scenarios.flatMap(name=>[41,42,43].map(seed=>`${name} · Seed ${seed}`));
 let index,ticks,selected,watch,online,status,confirming,collapsed,playing,clock,zoom,remote;
 const variants=names.map((name,i)=>()=>{
- index=4;ticks=2160;selected=4;watch=null;online=true;status='Running';
+ index=4;ticks=2160;selected=4;watch=null;online=true;status='Running';inspected='live';
  confirming=collapsed=playing=remote=false;clock=0;zoom=1;
  return `<header><strong>FLUVI</strong><span class="sep"></span>University campus <small>Workspace</small>
  <span class="push"></span><small>Simulate MCP</small><span id="client"></span>
@@ -237,7 +228,6 @@ function campus(){
 const button=(action,text,cls='')=>`<button class="${cls}" data-action="${action}">${text}</button>`;
 const active=()=>status==='Running';
 const result=i=>i<index?'Complete':i===index?status:'Skipped';
-const percent=()=>Math.floor(ticks/60);
 function controls(i){
  if(i<index)return '<span class="good">✓ Complete</span>';
  if(!active())return result(i);
@@ -254,27 +244,46 @@ const count=()=>`${index} / 9 complete`;
 const summary=()=>`<div><div class="line"><h2>Weather comparison</h2><small class="push">${count()}</small></div>
  ${active()?`${meter()}<div class="line">${runs[index]}<small class="push" data-ticks></small></div>`:''}</div>`;
 const select=()=>`<select aria-label="Select run">${runs.map((r,i)=>`<option value="${i}" ${selected===i?'selected':''}>${i+1}. ${r}</option>`).join('')}</select>`;
-const selectedState=()=>selected<index?'Complete':selected>index?(active()?'Queued':'Skipped'):status;
+function grouped(){
+ const group=(id,title,state,color,body)=>{
+  const open=el(`#${id}`)?.open??(id==='weather');
+  return `<section><details id="${id}" ${open?'open':''}><summary><span class="${color}">${state}</span>${title}</summary><div class="history">${body}</div></details></section>`;
+ };
+ return `<div><div class="line"><b class="live">${runs[index]}</b><small class="push" data-ticks></small></div>${meter()}
+ <div class="line">${select()}<span class="push">${controls(selected)}</span></div></div>`+
+ group('weather','Weather comparison',count(),'live',
+ `<div class="event live">Running · ${runs[index]}</div>`+
+ runs.slice(0,index).reverse().map(r=>`<div class="event">${r}<small>Complete</small></div>`).join('')+
+ `<div class="event muted">Started batch · 9 runs</div>`)+
+ group('baseline','Morning baseline','3 complete','good',
+ [43,42,41].map(seed=>`<div class="event">Clear · Seed ${seed}<small>6,000 ticks</small></div>`).join(''))+
+ group('east','East gate','Failed','bad',
+ `<div class="event bad">Memory limit · Run 2 could not start</div><div class="event">Run 1 complete · 6,000 ticks</div>`);
+}
+function inspect(){
+ const item=(id,label,state,color)=>`<button data-action="inspect:${id}" aria-pressed="${inspected===id}" class="${color} ${inspected===id?'chosen':'ghost'}">${label}<small class="push">${state}</small></button>`;
+ const feed=item('live',runs[index],'Running','live')+
+ runs.slice(0,index).reverse().map((r,k)=>item(String(index-k-1),r,'Complete','good')).join('')+
+ item('baseline','Morning baseline','3 complete','good')+item('east','East gate','Failed','bad');
+ const detail=inspected==='live'?`<b>Watch a run</b><div class="line">${select()}<span class="push">${controls(selected)}</span></div>`:
+ inspected==='east'?`<b class="bad">East gate · Memory limit</b><p>Run 2 could not start. Run 1 completed before the batch stopped.</p>`:
+ inspected==='baseline'?`<b>Morning baseline · Complete</b><p>Clear · Seeds 41–43<br>3 runs · 6,000 ticks each</p>`:
+ `<b>${runs[inspected]} · Complete</b><p>Run ${Number(inspected)+1} of 9 · 6,000 ticks<br>Result available via MCP</p>`;
+ return `${summary()}<div class="feed">${feed}</div><section class="detail">${detail}</section>`;
+}
 function content(){
  if(!active())return `<div><h2>${status} · Weather comparison</h2><p>${count()}</p>
  ${index<9?`<p>${runs[index]} · ${ticks} / 6,000 ticks</p><p>${8-index} skipped · ${index+1} results available via MCP</p>`:'<p>All 9 results available via MCP</p>'}</div>${recent()}`;
  switch(current){
- case 0:return `${summary()}<div><small>RUN QUEUE</small>${runs.slice(index).map((r,k)=>`<div class="row"><small>0${index+k+1}</small>${r}<span class="push">${controls(index+k)}</span></div>`).join('')}</div>${recent()}`;
- case 1:return `${summary()}<div class="grid"><small>Seed</small><b>41</b><b>42</b><b>43</b>
- ${runs.map((r,i)=>`${i%3?'':`<label>${scenarios[i/3]}</label>`}
- <button aria-label="${r}" aria-pressed="${selected===i}" class="${i<index?'done':i===index?'active':''}" data-action="pick:${i}">${i<index?'✓':i===index?'<span data-pct></span>':'—'}</button>`).join('')}</div>
- <div class="line">${runs[selected]}<span class="push">${controls(selected)}</span></div>${recent()}`;
- case 2:return `<div><h2>Weather comparison</h2><p>${count()}</p></div><div>
+  case 0:return `<div><h2>Weather comparison</h2><p>${count()}</p></div><div>
  <div class="event live"><b>Running · ${runs[index]}</b>${meter()}<small data-ticks></small></div>
  ${runs.slice(0,index).reverse().slice(0,3).map(r=>`<div class="event good">Completed · ${r}</div>`).join('')}
  <div class="event muted">Started batch · 9 runs</div>
  <div class="event good">Morning baseline · 3 complete</div>
  <div class="event bad">East gate failed · Memory limit</div></div>
  <div class="line">${select()}<span class="push">${controls(selected)}</span></div>`;
- case 3:return `<div class="line"><b>Weather comparison</b><small>${count()}</small>Run ${index+1}${meter()}<span data-pct></span><span class="push">${select()}</span>${controls(selected)}</div>${recent()}`;
- case 4:return `<div><h2>Weather comparison</h2><p>${count()} · ${runs[index]}</p>
- <div class="gauge"><b><span data-pct></span><small>Run ${index+1} of 9</small></b></div>
- <small data-ticks></small></div><div>${select()}<div class="line" style="margin-top:10px">${selectedState()}<span class="push">${controls(selected)}</span></div></div>${recent()}`;
+  case 1:return grouped();
+  case 2:return inspect();
  }
 }
 const el=s=>stage.querySelector(s);
@@ -282,7 +291,7 @@ let expanded;
 function update(){
  if(!el('article'))return;
  el('#client').innerHTML=(online&&active()?button('remote','Cancel via MCP'):'')+button('connect',online?'Disconnect':'Reconnect','ghost');
- expanded=el('details')?.open??(current===0);
+ expanded=el('details')?.open??false;
  el('article').hidden=collapsed;
  el('article').innerHTML=`<div class="title line ${online?'':'off'}"><b>Activity</b><small>${online?'MCP connected':'Disconnected'}</small>
  <span class="push">${button('toggle','Hide','ghost')}</span></div>
@@ -298,9 +307,7 @@ function draw(){
  if(!el('#cars'))return;
  if(el('#clock'))el('#clock').textContent=new Date(28800000+clock*1000).toISOString().slice(11,19);
  if(el('progress'))el('progress').value=ticks;
- if(el('[data-pct]'))el('[data-pct]').textContent=percent()+'%';
  if(el('[data-ticks]'))el('[data-ticks]').textContent=`${ticks.toLocaleString('en-US')} / 6,000 ticks`;
- if(el('.gauge'))el('.gauge').style.setProperty('--pct',percent()+'%');
  const view=watch===index;
  el('svg').style.transform=`scale(${zoom})`;
  el('svg').style.filter=view&&index>=3?'saturate(.7) brightness(.88)':'';
@@ -329,14 +336,14 @@ document.querySelector('#stage').onclick=e=>{
  case 'plus':case 'minus':
  zoom=Math.max(1,Math.min(2,zoom+(action==='plus'?.25:-.25)));
  el('#scale').textContent=zoom*100+'%';draw();return;
- case 'pick':selected=+id;break;
+ case 'inspect':inspected=id;update();el(`[data-action="inspect:${id}"]`).focus();return;
  case 'watch':watch=+id;break;
  case 'back':watch=null;break;
  case 'cancel':confirming=true;break;
  case 'keep':confirming=false;break;
  case 'stop':case 'remote':
  remote=action==='remote';status='Cancelled';confirming=false;watch=null;collapsed=false;break;
- case 'start':index=ticks=selected=0;status='Running';remote=false;break;
+ case 'start':index=ticks=selected=0;status='Running';remote=false;inspected='live';break;
  }
  update();
 };
