@@ -417,6 +417,42 @@ impl Building {
         next
     }
 
+    /// Data URLs must have passed the app's decoder before assignment.
+    pub fn image(
+        center: [f64; 2],
+        size: [f64; 2],
+        image: String,
+        legacy: bool,
+    ) -> Result<Self, BuildingError> {
+        let mut b = Self::rectangle(center, size);
+        if image.starts_with("data:") {
+            b.saved["appearanceMode"] = json!("uploaded-image");
+            b.saved["imageData"] = Value::String(image);
+            if legacy {
+                b.saved["imageRotationConvention"] = json!("legacy");
+            }
+        } else {
+            b.image_asset = Some(artwork::path(&image).ok_or(BuildingError("missing-image"))?);
+            b.saved["imagen"] = json!(image);
+            b.image_key = Some(image);
+        }
+        Ok(b)
+    }
+
+    pub fn missing_image(&self) -> bool {
+        if self.vertices.is_some() {
+            return false;
+        }
+        if self.saved["appearanceMode"] == "uploaded-image" {
+            self.image_data().is_none_or(str::is_empty)
+        } else {
+            self.image_asset.is_none()
+                && self.saved["imagen"]
+                    .as_str()
+                    .is_some_and(|key| !key.is_empty())
+        }
+    }
+
     /// Retain imported metadata and parking when replacing a building's appearance.
     pub fn with_saved_metadata(mut self, previous: Option<&Self>) -> Result<Self, BuildingError> {
         let mut saved = previous
@@ -424,7 +460,7 @@ impl Building {
             .unwrap_or_else(|| self.saved.clone());
         for key in [
             "geometryType",
-            "vertices",
+            "useLabelArtwork",
             "appearanceMode",
             "imagen",
             "imageData",
@@ -435,8 +471,14 @@ impl Building {
                 saved[key] = value.clone();
             }
         }
-        if self.vertices.is_none() && !self.is_image() {
-            saved["appearanceMode"] = json!("rectangle");
+        if self.vertices.is_none() {
+            saved
+                .as_object_mut()
+                .expect("building object")
+                .remove("vertices");
+            if !self.is_image() {
+                saved["useLabelArtwork"] = json!(false);
+            }
         }
         self.saved = saved;
         self.validate()?;
@@ -458,14 +500,15 @@ impl Building {
         );
         result.saved = value.clone();
         result.label = value["label"].as_str().unwrap_or("").into();
-        if value["geometryType"] != "polygon"
-            && value["appearanceMode"] != "uploaded-image"
-            && value["appearanceMode"] != "rectangle"
-        {
+        if value["geometryType"] != "polygon" && value["appearanceMode"] != "uploaded-image" {
             let key = value["imagen"]
                 .as_str()
                 .filter(|key| !key.is_empty())
-                .unwrap_or(&result.label);
+                .unwrap_or(if value["useLabelArtwork"] == false {
+                    ""
+                } else {
+                    &result.label
+                });
             result.image_asset = artwork::path(key);
             if result.image_asset.is_some() {
                 result.image_key = Some(key.into());

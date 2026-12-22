@@ -1029,18 +1029,55 @@ mod tests {
             resources.scene.parking_occupancies().collect::<Vec<_>>(),
             vec![(building, 2)]
         );
-        let mut too_small = document.model().parking(building).unwrap().config.clone();
-        too_small.capacity = 1;
-        assert!(commands.edit(Edit::Parking(building, Some(Box::new(too_small)))));
-        resources.prepare(&device, &queue);
+        // The editor still sees zero parked cars. Only the simulation can reject this edit.
+        let listener = ca_app::desktop_mcp::Listener::start(0);
+        let mut client = mcp_client::Client::connect(&listener.url(), "Parking");
+        client.tool("backend_capabilities");
+        listener.clients().unwrap()[0].set_network_edit(true);
+        let session = ca_app::map_session::MapSession::<()>::new(document);
+        let result =
+            client.with_owner(
+                &listener,
+                |client| {
+                    client.request("tools/call", serde_json::json!({
+                "name":"network_edit","arguments":{
+                    "mapSession":session.id().to_string(),"revision":session.revision(),
+                    "change":{"type":"configureParking","index":building,"config":{
+                        "capacity":1,"pairs":[{
+                            "entrance":{"street":0,"lane":0,"cell":1},
+                            "exit":{"street":0,"lane":0,"cell":5}
+                        }],"entryProbabilities":vec![1.;24],"exitProbabilities":vec![0.;24]
+                    }}
+                }
+            }))
+                },
+                |request| {
+                    let (_, reply) = request
+                        .parking(&session, |(i, c)| {
+                            commands.edit(Edit::Parking(*i, c.clone().map(Box::new)))
+                        })
+                        .expect("valid against editor state");
+                    resources.prepare(&device, &queue);
+                    let (target, result) = commands.parking_results().next().unwrap();
+                    assert_eq!(target, building);
+                    reply.finish(result);
+                },
+            );
+        assert_eq!(result["structuredContent"]["code"], "invalid_input");
         assert_eq!(
-            commands.parking_results().collect::<Vec<_>>(),
-            vec![(
-                building,
-                Err(ca_core::parking::ParkingError(
-                    "parking.validation.capacityBelowOccupancy"
-                ))
-            )]
+            result["structuredContent"]["message"],
+            "parking.validation.capacityBelowOccupancy"
+        );
+        assert_eq!(
+            resources
+                .scene
+                .document()
+                .model()
+                .parking(building)
+                .unwrap()
+                .config
+                .capacity,
+            6
         );
         commands.parking_updates().for_each(drop);
         assert!(commands.edit(Edit::ScenarioTime(Clock::default())));

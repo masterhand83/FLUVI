@@ -32,6 +32,11 @@ struct Startup {
     ready: Option<Receiver<(TrafficScene, TrafficDisplay)>>,
 }
 
+struct PendingParking {
+    change: ca_app::parking_form::ParkingRequest,
+    reply: Option<ca_app::desktop_mcp::ParkingReply>,
+}
+
 pub struct App {
     labels: ca_app::labels::Labels,
     minimap: ca_app::minimap::Minimap,
@@ -46,10 +51,7 @@ pub struct App {
     metrics: ca_app::metrics::MetricsPanel,
     scenario_exchange: ca_app::scenario_library::ScenarioExchange,
     scenarios: ca_app::scenarios::ScenarioControls,
-    parking_pending: Option<(
-        ca_app::parking_form::ParkingRequest,
-        Option<ca_app::desktop_mcp::ParkingReply>,
-    )>,
+    parking_pending: Option<PendingParking>,
     buildings: ca_app::buildings::BuildingEditor,
     time: ca_core::virtual_time::VirtualTime,
     time_dialogs: ca_app::time::TimeDialogs,
@@ -499,7 +501,11 @@ impl App {
             self.metrics.receive(packet);
         }
         for (building, result) in self.commands.parking_results() {
-            let Some(((target, config), reply)) = self.parking_pending.take() else {
+            let Some(PendingParking {
+                change: (target, config),
+                reply,
+            }) = self.parking_pending.take()
+            else {
                 continue;
             };
             assert_eq!(building, target);
@@ -1863,35 +1869,41 @@ impl eframe::App for App {
                 .try_send(capture.prepare(session, capacity));
         }
         let session = self.session.as_ref().expect("session");
-        if self.parking_pending.is_none()
-            && let Some((building, config)) = self
-                .buildings
-                .take_parking_request(session.document(), session.revision())
-        {
-            if self
-                .commands
-                .edit(Edit::Parking(building, config.clone().map(Box::new)))
-            {
-                self.parking_pending = Some(((building, config), None));
-                self.edit_pause.begin(&mut self.playing);
+        let enqueue = |(building, config): &ca_app::parking_form::ParkingRequest| {
+            self.commands
+                .edit(Edit::Parking(*building, config.clone().map(Box::new)))
+        };
+        let local = self
+            .buildings
+            .take_parking_request(session.document(), session.revision());
+        let remote = parking_request.and_then(|request| {
+            request.parking(session, |change| {
+                local.is_none()
+                    && !self.buildings.active()
+                    && self.buildings.selected().is_none()
+                    && enqueue(change)
+            })
+        });
+        self.parking_pending = if let Some(change) = local {
+            if enqueue(&change) {
+                Some(PendingParking {
+                    change,
+                    reply: None,
+                })
             } else {
                 self.shell.notify(
                     ca_app::shell::Severity::Warning,
                     self.shell.tr("shell.cellEditBusy", &[]),
                 );
+                None
             }
-        }
-        if let Some(request) = parking_request
-            && let Some((change, reply)) = request.parking(session, |(building, config)| {
-                self.parking_pending.is_none()
-                    && !self.buildings.active()
-                    && self.buildings.selected().is_none()
-                    && self
-                        .commands
-                        .edit(Edit::Parking(*building, config.clone().map(Box::new)))
+        } else {
+            remote.map(|(change, reply)| PendingParking {
+                change,
+                reply: Some(reply),
             })
-        {
-            self.parking_pending = Some((change, Some(reply)));
+        };
+        if self.parking_pending.is_some() {
             self.edit_pause.begin(&mut self.playing);
         }
         self.shell.overlays(ctx);

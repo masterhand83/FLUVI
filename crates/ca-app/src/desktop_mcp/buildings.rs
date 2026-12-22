@@ -53,19 +53,12 @@ impl Shape {
                 center,
                 size,
                 image,
-            } => {
-                let mut saved = Building::rectangle(center, size).to_json();
-                if image.starts_with("data:") {
-                    saved["appearanceMode"] = "uploaded-image".into();
-                    saved["imageData"] = image.into();
-                    if previous.is_some_and(Building::legacy_image_rotation) {
-                        saved["imageRotationConvention"] = "legacy".into();
-                    }
-                } else {
-                    saved["imagen"] = image.into();
-                }
-                Building::from_json(&saved)?
-            }
+            } => Building::image(
+                center,
+                size,
+                image,
+                previous.is_some_and(Building::legacy_image_rotation),
+            )?,
         };
         b.label = label;
         b.angle = angle;
@@ -85,9 +78,12 @@ impl Shape {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Site {
     label: String,
     angle: f64,
+    display_angle: f64,
+    missing_image: bool,
     color: String,
     shape: Shape,
     parking: Option<Box<Config>>,
@@ -113,6 +109,8 @@ impl Site {
         Self {
             label: b.label.clone(),
             angle: b.angle,
+            display_angle: b.display_angle(),
+            missing_image: b.missing_image(),
             color: b.color.clone(),
             shape,
             parking: parking.map(|p| Box::new(p.into())),

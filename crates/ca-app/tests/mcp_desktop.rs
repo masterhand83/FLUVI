@@ -245,6 +245,29 @@ fn building_shapes_and_artwork_round_trip_through_mcp() {
 }
 
 #[test]
+fn imported_artwork_reports_missing_sources_and_display_rotation() {
+    let (mut child, mut client) = headless();
+    let project = json!({"calles":[],"edificios":[
+        {"appearanceMode":"rectangle","imagen":"escom","angle":30},
+        {"imagen":"unavailable"},
+        {"appearanceMode":"uploaded-image"}
+    ]});
+    let result = client.request(
+        "tools/call",
+        json!({"name":"project_import","arguments":{"mapJson":project.to_string()}}),
+    );
+    assert_eq!(result["structuredContent"]["saved"], false, "{result}");
+    let map = client.tool("map_snapshot");
+    let sites = &map["structuredContent"]["buildings"];
+    assert_eq!(sites[0]["shape"]["image"], "escom");
+    assert_eq!(sites[0]["displayAngle"], -30.);
+    assert_eq!(sites[0]["missingImage"], false);
+    assert_eq!(sites[1]["missingImage"], true);
+    assert_eq!(sites[2]["missingImage"], true);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn parking_configuration_is_separate_from_live_traffic() {
     let (mut child, mut client) = headless();
     let mut map = network(&mut client);

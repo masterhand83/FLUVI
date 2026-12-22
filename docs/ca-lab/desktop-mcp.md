@@ -136,8 +136,9 @@ polygon, use `{"type":"polygon","vertices":[[0,0],[40,0],[0,30]]}`. Supply
 vertices in their final positions, including rotation. For artwork, use
 `{"type":"image","center":[100,50],"size":[40,20],"image":"escom"}`.
 Use a bundled key or a base64 data URL for a PNG, JPEG or WebP up to 5 MiB.
-Snapshots return the assigned key or data URL. Bundled images use the
-legacy angle convention.
+Snapshots return the assigned key or data URL. `missingImage` flags an
+unknown imported key or absent upload data. `displayAngle` accounts for
+the legacy rotation convention.
 
 ```json
 {"type":"configureParking","index":0,"config":{"capacity":10,"pairs":[{"entrance":{"street":0,"lane":0,"cell":1},"exit":{"street":0,"lane":0,"cell":5}}],"entryProbabilities":[0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0],"exitProbabilities":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1]}}
