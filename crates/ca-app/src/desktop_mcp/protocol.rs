@@ -186,7 +186,7 @@ impl ServerHandler for Server {
             ),
             tool::<NoArguments, MapSnapshot>(
                 SNAPSHOT,
-                "Read the working map's accepted street geometry and lane configuration, including unsaved edits. Requires map access.",
+                "Read accepted geometry, lane configuration, live vehicles, parking, and full available metric history. Includes unsaved edits. Requires map access.",
             ),
             tool::<NoArguments, Replaced>(
                 NEW,
@@ -233,37 +233,15 @@ impl ServerHandler for Server {
                 "Use project_new or project_import in headless mode.",
             ),
             NEW | IMPORT | REPLACE if !self.client.replace_granted() => denied(),
-            NEW | IMPORT | REPLACE => {
-                let args = serde_json::Value::Object(args);
-                let source = match name {
-                    NEW => Ok(Replacement::Blank {}),
-                    IMPORT => {
-                        serde_json::from_value::<Import>(args).map(|input| Replacement::Import {
-                            map_json: input.map_json,
-                        })
-                    }
-                    _ => serde_json::from_value(args),
-                };
-                match source {
-                    Err(_) => invalid(),
-                    Ok(Replacement::Blank {}) => {
-                        self.dispatch(Some(Box::new(MapDocument::empty()))).await
-                    }
-                    Ok(Replacement::Import { map_json }) => {
-                        if map_json.len() > 16 * 1024 * 1024 {
-                            return Ok(
-                                tool_error("import_too_large", "Project exceeds 16 MiB.").into()
-                            );
-                        }
-                        match tokio::task::spawn_blocking(move || MapDocument::parse(&map_json))
-                            .await
-                        {
-                            Ok(Ok(map)) => self.dispatch(Some(Box::new(map))).await,
-                            _ => tool_error("invalid_map", "Cannot parse FLUVI project JSON."),
-                        }
-                    }
-                }
-            }
+            NEW => self.replace(Replacement::Blank {}).await,
+            IMPORT => match serde_json::from_value::<Import>(args.into()) {
+                Ok(Import { map_json }) => self.replace(Replacement::Import { map_json }).await,
+                Err(_) => invalid(),
+            },
+            REPLACE => match serde_json::from_value(args.into()) {
+                Ok(source) => self.replace(source).await,
+                Err(_) => invalid(),
+            },
             _ => return Err(ErrorData::invalid_params("Unknown FLUVI tool.", None)),
         };
         Ok(result.into())
@@ -271,6 +249,24 @@ impl ServerHandler for Server {
 }
 
 impl Server {
+    async fn replace(&self, source: Replacement) -> CallToolResult {
+        let candidate = match source {
+            Replacement::Blank {} => MapDocument::empty(),
+            Replacement::Import { map_json } => {
+                if map_json.len() > 16 * 1024 * 1024 {
+                    return tool_error("import_too_large", "Project exceeds 16 MiB.");
+                }
+                let Ok(Ok(map)) =
+                    tokio::task::spawn_blocking(move || MapDocument::parse(&map_json)).await
+                else {
+                    return tool_error("invalid_map", "Cannot parse FLUVI project JSON.");
+                };
+                map
+            }
+        };
+        self.dispatch(Some(Box::new(candidate))).await
+    }
+
     async fn dispatch(&self, candidate: Option<Box<MapDocument>>) -> CallToolResult {
         if candidate.is_none() && !self.client.map_read_granted() {
             return denied();
@@ -287,15 +283,14 @@ impl Server {
         {
             return tool_error("busy", "FLUVI cannot accept the request now.");
         }
-        match tokio::time::timeout(Duration::from_secs(5), result).await {
-            Ok(Ok(Outcome::Snapshot(snapshot))) if self.client.map_read_granted() => {
-                CallToolResult::structured(json!(snapshot))
+        // Once accepted, a replacement must report the owner's actual result.
+        match result.await {
+            Ok(Outcome::Snapshot(buffer)) if self.client.map_read_granted() => {
+                CallToolResult::structured(json!(buffer.into_snapshot()))
             }
-            Ok(Ok(Outcome::Replaced)) => {
-                CallToolResult::structured(json!(Replaced { saved: false }))
-            }
-            Ok(Ok(Outcome::Busy)) => tool_error("busy", "FLUVI could not replace the map."),
-            Ok(Ok(_)) => denied(),
+            Ok(Outcome::Replaced) => CallToolResult::structured(json!(Replaced { saved: false })),
+            Ok(Outcome::Busy) => tool_error("busy", "FLUVI could not complete the request."),
+            Ok(_) => denied(),
             _ => tool_error(
                 "busy",
                 "FLUVI did not confirm completion. Check the working map.",

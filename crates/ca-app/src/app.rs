@@ -1781,10 +1781,12 @@ impl eframe::App for App {
         });
         if let Some(capture) = capture {
             let session = self.session.as_ref().expect("session");
-            let _ =
-                self.commands
-                    .observations
-                    .try_send((capture, session.id(), session.revision()));
+            let capacity =
+                self.progress.generation as usize + crate::timing::MAX_STEPS_PER_FRAME as usize;
+            let _ = self
+                .commands
+                .observations
+                .try_send(capture.prepare(session, capacity));
         }
         let session = self.session.as_ref().expect("session");
         if self.parking_pending.is_none()

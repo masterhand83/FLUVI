@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 
 HOST = "127.0.0.1"
@@ -21,7 +22,7 @@ def can_connect():
         return False
 
 
-def post(method, params, *, message_id=None, session=None):
+def post(method, params, *, message_id=None, session=None, endpoint=None):
     message = {"jsonrpc": "2.0", "method": method, "params": params}
     headers = {
         "Accept": "application/json, text/event-stream",
@@ -32,9 +33,9 @@ def post(method, params, *, message_id=None, session=None):
     if session is not None:
         headers.update({"Mcp-Session-Id": session, "Mcp-Protocol-Version": VERSION})
 
-    connection = HTTPConnection(HOST, PORT, timeout=5)
+    connection = HTTPConnection(HOST, endpoint.port if endpoint else PORT, timeout=5)
     try:
-        connection.request("POST", "/mcp", json.dumps(message), headers)
+        connection.request("POST", endpoint.path if endpoint else "/mcp", json.dumps(message), headers)
         response = connection.getresponse()
         expected = 202 if message_id is None else 200
         if response.status != expected:
@@ -53,9 +54,33 @@ def post(method, params, *, message_id=None, session=None):
         connection.close()
 
 
+def initialize(endpoint=None):
+    initialized, session = post("initialize", {
+        "protocolVersion": VERSION,
+        "clientInfo": {"name": "FLUVI package check", "version": "1"},
+        "capabilities": {},
+    }, message_id=1, endpoint=endpoint)
+    if not session or initialized["serverInfo"]["name"] != "FLUVI":
+        raise RuntimeError("Expected a session from the packaged FLUVI process")
+    post("notifications/initialized", {}, session=session, endpoint=endpoint)
+    return session
+
+
 def check(executable):
     if can_connect():
         raise RuntimeError(f"Port {PORT} is already in use")
+    with subprocess.Popen([executable, "--headless"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as headless:
+        endpoint = urlsplit(headless.stdout.readline().decode().strip())
+        if endpoint.hostname != HOST or not endpoint.port or endpoint.port == PORT:
+            raise RuntimeError("Expected a separate headless loopback URL")
+        research = initialize(endpoint)
+        check_desktop(executable, endpoint, research)
+        headless.stdin.close()
+        if headless.wait(timeout=10):
+            raise RuntimeError("Headless shutdown failed")
+
+
+def check_desktop(executable, endpoint, research):
     with subprocess.Popen([executable, "--smoke-frames", "180"]) as app:
         try:
             deadline = time.monotonic() + 60
@@ -64,15 +89,15 @@ def check(executable):
                     raise RuntimeError("Packaged FLUVI did not start the MCP listener")
                 time.sleep(0.05)
 
-            initialized, session = post("initialize", {
-                "protocolVersion": VERSION,
-                "clientInfo": {"name": "FLUVI package check", "version": "1"},
-                "capabilities": {},
-            }, message_id=1)
-            if app.poll() is not None or not session or initialized["serverInfo"]["name"] != "FLUVI":
-                raise RuntimeError("Expected a session from the packaged FLUVI process")
-            post("notifications/initialized", {}, session=session)
-            tools, _ = post("tools/list", {}, message_id=2, session=session)
+            session = initialize()
+            created, _ = post("tools/call", {"name": "project_new"}, message_id=2,
+                              session=research, endpoint=endpoint)
+            if created["structuredContent"].get("saved") is not False:
+                raise RuntimeError("Failed to create an isolated headless map")
+            backend, _ = post("tools/call", {"name": "backend_capabilities"}, message_id=2, session=session)
+            if backend["structuredContent"]["backend"] != "desktop":
+                raise RuntimeError("Headless creation changed the desktop endpoint")
+            tools, _ = post("tools/list", {}, message_id=5, session=session)
             expected = {"backend_capabilities", "map_snapshot", "project_new", "project_import", "workspace_replace"}
             if not expected <= {tool["name"] for tool in tools["tools"]}:
                 raise RuntimeError(f"Unexpected desktop tools: {tools}")

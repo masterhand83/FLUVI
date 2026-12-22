@@ -67,10 +67,11 @@ revisions. Use all four fields to identify the captured state.
 - `cargo nextest run --locked -p ca-app --test mcp_desktop` checks the public MCP
   interface with the reusable client in `crates/ca-app/tests/support/mcp_client.rs`.
   The test reads geometry after edits through the same `MapSession` used by the
-   desktop. It also starts the headless executable and checks both endpoints.
+  desktop. It also starts the headless executable and checks both endpoints.
 - The desktop release workflow starts the packaged native executable on Linux
-  x64, Windows x64, macOS x64, and macOS arm64. It initializes MCP, discovers
-  tools, verifies that an unapproved client cannot read the map, and checks that
-  the listener closes at exit. The existing windowed smoke checks still apply.
+  x64, Windows x64, macOS x64, and macOS arm64. It runs both modes together,
+  creates a headless project, and checks the desktop URL. It verifies that an
+  unapproved client cannot read or replace the visible map. The window must
+  continue after disconnection and the listener must close at exit.
 - Check external harnesses manually. Record each harness version with the
   result. This release check does not establish harness compatibility.

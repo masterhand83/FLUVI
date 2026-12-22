@@ -12,6 +12,25 @@ pub struct Client {
 }
 
 impl Client {
+    /// Run the caller and the actual map owner's request loop on separate threads.
+    pub fn with_owner(
+        &mut self,
+        listener: &ca_app::desktop_mcp::Listener,
+        call: impl FnOnce(&mut Self) -> Value + Send,
+        mut handle: impl FnMut(ca_app::desktop_mcp::Request),
+    ) -> Value {
+        std::thread::scope(|scope| {
+            let task = scope.spawn(move || call(self));
+            while !task.is_finished() {
+                if let Some(request) = listener.next_request() {
+                    handle(request);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            task.join().unwrap()
+        })
+    }
+
     pub fn connect(url: &str, name: &str) -> Self {
         let mut client = Self {
             agent: Agent::config_builder()

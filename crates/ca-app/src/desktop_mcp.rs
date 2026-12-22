@@ -21,7 +21,7 @@ pub use snapshot::{MapSnapshot, Simulation};
 
 pub const PORT: u16 = 43489;
 const DENIED: u8 = 0;
-const GRANTED: u8 = 1;
+const MAP_READ: u8 = 1;
 const REPLACE: u8 = 2;
 const CLOSED: u8 = 4;
 
@@ -50,7 +50,7 @@ impl Clients {
             id: self.next_id.fetch_add(1, Ordering::Relaxed) + 1,
             name: OnceLock::new(),
             access: AtomicU8::new(if self.headless {
-                GRANTED | REPLACE
+                MAP_READ | REPLACE
             } else {
                 DENIED
             }),
@@ -78,11 +78,11 @@ impl Client {
     }
 
     pub fn map_read_granted(&self) -> bool {
-        self.access.load(Ordering::Acquire) & GRANTED != 0
+        self.access.load(Ordering::Acquire) & MAP_READ != 0
     }
 
     pub fn set_map_read(&self, granted: bool) {
-        self.set_permission(GRANTED, granted);
+        self.set_permission(MAP_READ, granted);
     }
 
     pub fn replace_granted(&self) -> bool {
@@ -114,7 +114,7 @@ enum Outcome {
     Denied,
     Busy,
     Replaced,
-    Snapshot(Box<MapSnapshot>),
+    Snapshot(Box<snapshot::Buffer>),
 }
 
 pub struct Request {
@@ -156,22 +156,32 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn finish(
-        self,
-        session: uuid::Uuid,
-        revision: u64,
-        map: &MapDocument,
-        live: Simulation<'_>,
-    ) {
-        if self.reply.is_closed() {
+    pub fn prepare<S>(self, session: &MapSession<S>, history_capacity: usize) -> Observation {
+        Observation {
+            capture: self,
+            buffer: Box::new(snapshot::Buffer::new(session, history_capacity)),
+        }
+    }
+}
+
+pub struct Observation {
+    capture: Capture,
+    buffer: Box<snapshot::Buffer>,
+}
+
+impl Observation {
+    pub fn finish(mut self, map: &MapDocument, live: Simulation<'_>) {
+        if self.capture.reply.is_closed() {
             return;
         }
-        let outcome = if self.client.map_read_granted() {
-            Outcome::Snapshot(Box::new(MapSnapshot::new(map, session, revision, live)))
-        } else {
+        let outcome = if !self.capture.client.map_read_granted() {
             Outcome::Denied
+        } else if self.buffer.fill(map, live) {
+            Outcome::Snapshot(self.buffer)
+        } else {
+            Outcome::Busy
         };
-        let _ = self.reply.send(outcome);
+        let _ = self.capture.reply.send(outcome);
     }
 }
 
@@ -305,11 +315,11 @@ pub fn run_headless() -> io::Result<()> {
     io::stdout().flush()?;
     loop {
         crossbeam_channel::select! {
-            recv(stopped)->_=>return Ok(()),
-            recv(listener.requests)->request=>{
-                let request=request.map_err(io::Error::other)?;
-                if let Some(capture)=request.apply(|map|session.replace(true,map,&mut ())) {
-                    capture.finish(session.id(),session.revision(),session.document(),Simulation::default());
+            recv(stopped) -> _ => return Ok(()),
+            recv(listener.requests) -> request => {
+                let request = request.map_err(io::Error::other)?;
+                if let Some(capture) = request.apply(|map| session.replace(true,map,&mut ())) {
+                    capture.prepare(&session, 0).finish(session.document(), Simulation::default());
                 }
             }
         }

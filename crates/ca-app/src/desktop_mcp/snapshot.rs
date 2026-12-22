@@ -169,19 +169,68 @@ enum Direction {
     Reverse,
 }
 
-impl MapSnapshot {
-    pub(super) fn new(
-        map: &MapDocument,
-        session: uuid::Uuid,
-        revision: u64,
-        live: Simulation<'_>,
-    ) -> Self {
-        let mut vehicles = Vec::new();
-        for (street, road) in map.model().streets().iter().enumerate() {
-            let length = road.config().tamano;
-            for (index, &state) in road.cells().iter().enumerate() {
+/// The UI prepares geometry and storage. The simulation copies only live data.
+/// The listener expands the packed cells and measurements after capture.
+pub(super) struct Buffer {
+    snapshot: MapSnapshot,
+    cells: Vec<u8>,
+    history: Vec<ca_core::metrics::Point>,
+}
+
+impl Buffer {
+    pub fn new<S>(session: &crate::map_session::MapSession<S>, history_capacity: usize) -> Self {
+        let map = session.document();
+        Self {
+            snapshot: MapSnapshot::new(map, session.id(), session.revision()),
+            cells: Vec::with_capacity(map.model().streets().iter().map(|s| s.cells().len()).sum()),
+            history: Vec::with_capacity(history_capacity),
+        }
+    }
+
+    pub fn fill(&mut self, map: &MapDocument, live: Simulation<'_>) -> bool {
+        let snapshot = &mut self.snapshot;
+        let roads = map.model().streets();
+        if roads.len() != snapshot.streets.len()
+            || live.history.len() > self.history.capacity()
+            || map.buildings().len() > snapshot.parking.capacity()
+        {
+            return false;
+        }
+        for (road, street) in roads.iter().zip(&snapshot.streets) {
+            if road.config().tamano != street.cells_per_lane
+                || road.config().carriles != street.lanes.len()
+            {
+                return false;
+            }
+            self.cells.extend_from_slice(road.cells());
+        }
+        self.history.extend_from_slice(live.history);
+        snapshot.edit_revision = live.edit_revision;
+        snapshot.tick = live.tick;
+        snapshot.generation_override = live.generation_override;
+        snapshot.clock = map.time().clock.parts();
+        for building in 0..map.buildings().len() {
+            if let Some(lot) = map.model().parking(building) {
+                snapshot.parking.push(Parking {
+                    building,
+                    capacity: lot.config.capacity,
+                    occupied: lot.occupied(),
+                });
+            }
+        }
+        true
+    }
+
+    pub fn into_snapshot(self) -> MapSnapshot {
+        let mut snapshot = self.snapshot;
+        let mut remaining = self.cells.as_slice();
+        for (street, road) in snapshot.streets.iter().enumerate() {
+            let length = road.cells_per_lane;
+            let (cells, rest) = remaining.split_at(length * road.lanes.len());
+            remaining = rest;
+            for (index, &state) in cells.iter().enumerate() {
                 if (1..=6).contains(&state) {
-                    vehicles.push(Vehicle {
+                    snapshot.vehicles.push(Vehicle {
                         street,
                         lane: index / length,
                         cell: index % length,
@@ -190,37 +239,35 @@ impl MapSnapshot {
                 }
             }
         }
+        snapshot.metric_history = self
+            .history
+            .iter()
+            .map(|p| Sample {
+                clock: p.clock.parts(),
+                elapsed_seconds: p.elapsed_seconds,
+                population: p.population,
+                density: p.density,
+                net_change: p.net_change,
+                speed: p.speed,
+                throughput: p.throughput,
+                entropy: p.entropy,
+            })
+            .collect();
+        snapshot
+    }
+}
+
+impl MapSnapshot {
+    fn new(map: &MapDocument, session: uuid::Uuid, revision: u64) -> Self {
         Self {
             map_session: session.to_string(),
-            edit_revision: live.edit_revision,
-            tick: live.tick,
-            generation_override: live.generation_override,
+            edit_revision: 0,
+            tick: 0,
+            generation_override: None,
             clock: map.time().clock.parts(),
-            vehicles,
-            parking: (0..map.buildings().len())
-                .filter_map(|building| {
-                    let lot = map.model().parking(building)?;
-                    Some(Parking {
-                        building,
-                        capacity: lot.config.capacity,
-                        occupied: lot.occupied(),
-                    })
-                })
-                .collect(),
-            metric_history: live
-                .history
-                .iter()
-                .map(|p| Sample {
-                    clock: p.clock.parts(),
-                    elapsed_seconds: p.elapsed_seconds,
-                    population: p.population,
-                    density: p.density,
-                    net_change: p.net_change,
-                    speed: p.speed,
-                    throughput: p.throughput,
-                    entropy: p.entropy,
-                })
-                .collect(),
+            vehicles: Vec::new(),
+            parking: Vec::with_capacity(map.buildings().len()),
+            metric_history: Vec::new(),
             name: map.name().into(),
             revision,
             streets: map

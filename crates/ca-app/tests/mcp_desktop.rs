@@ -191,21 +191,18 @@ fn visible_replacement_requires_a_separate_grant_and_resets_live_state() {
         for _ in 0..ticks {
             scene.tick();
         }
-        std::thread::scope(|scope| {
-            let task = scope.spawn(|| match args {
-                Some(input) => replace(&mut client, input),
+        client.with_owner(
+            &listener,
+            |client| match args {
+                Some(input) => replace(client, input),
                 None => client.tool("map_snapshot"),
-            });
-            while !task.is_finished() {
-                if let Some(capture) = listener.next_request().and_then(|request| {
-                    request.apply(|map| {
-                        scene = TrafficScene::from_document(&map);
-                        workspace.replace(true, map, &mut ())
-                    })
+            },
+            |request| {
+                if let Some(capture) = request.apply(|map| {
+                    scene = TrafficScene::from_document(&map);
+                    workspace.replace(true, map, &mut ())
                 }) {
-                    capture.finish(
-                        workspace.id(),
-                        workspace.revision(),
+                    capture.prepare(&workspace, 65).finish(
                         scene.document(),
                         ca_app::desktop_mcp::Simulation {
                             tick: scene.metrics().history().len() as u64,
@@ -214,10 +211,9 @@ fn visible_replacement_requires_a_separate_grant_and_resets_live_state() {
                         },
                     );
                 }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            task.join().unwrap()["structuredContent"].clone()
-        })
+            },
+        )["structuredContent"]
+            .clone()
     };
     let initial = call(0, None);
     assert_eq!(initial["vehicles"][0]["cell"], 1);
@@ -391,24 +387,17 @@ fn snapshot(
     workspace: &MapSession<()>,
     client: &mut Client,
 ) -> serde_json::Value {
-    std::thread::scope(|scope| {
-        let call = scope.spawn(move || client.tool("map_snapshot"));
-        while !call.is_finished() {
-            if let Some(capture) = listener
-                .next_request()
-                .and_then(|r| r.apply(|_| panic!("unexpected replacement")))
-            {
-                capture.finish(
-                    workspace.id(),
-                    workspace.revision(),
-                    workspace.document(),
-                    Default::default(),
-                );
+    let response = client.with_owner(
+        listener,
+        |c| c.tool("map_snapshot"),
+        |r| {
+            if let Some(capture) = r.apply(|_| panic!("unexpected replacement")) {
+                capture
+                    .prepare(workspace, 0)
+                    .finish(workspace.document(), Default::default());
             }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        let response = call.join().unwrap();
-        assert_ne!(response["isError"], true, "{response}");
-        response["structuredContent"].clone()
-    })
+        },
+    );
+    assert_ne!(response["isError"], true, "{response}");
+    response["structuredContent"].clone()
 }

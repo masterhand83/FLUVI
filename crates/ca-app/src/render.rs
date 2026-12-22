@@ -8,9 +8,7 @@ use eframe::{egui, wgpu};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::timing::TickControl;
-use ca_app::desktop_mcp::{Capture, Simulation};
-
-type Observation = (Capture, uuid::Uuid, u64);
+use ca_app::desktop_mcp::{Observation, Simulation};
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
@@ -123,6 +121,7 @@ pub struct Commands {
     state: Sender<Paint>,
     stale_state: Receiver<Paint>,
     edits: Sender<Edit>,
+    stale_edits: Receiver<Edit>,
     replacement: Sender<TrafficScene>,
 }
 
@@ -176,6 +175,7 @@ pub fn command_channel() -> (Commands, Requests) {
             state: state_tx,
             stale_state: state.clone(),
             edits: edits_tx,
+            stale_edits: edits.clone(),
             replacement: replacement_tx,
         },
         Requests {
@@ -257,8 +257,14 @@ impl Commands {
         }
     }
     pub fn replace(&self, scene: TrafficScene) -> bool {
+        if self.replacement.try_send(scene).is_err() {
+            return false;
+        }
+        // The UI is the sole producer. Only edits queued before this call are stale.
+        self.stale_edits.try_iter().for_each(drop);
+        self.stale_buildings.try_iter().for_each(drop);
         self.heatmaps.try_iter().for_each(drop);
-        self.replacement.try_send(scene).is_ok()
+        true
     }
     /// Returns false if the edit queue is full/closed. The caller must report it.
     pub fn send(&self, state: Paint, edit: Option<CellRef>) -> bool {
@@ -354,9 +360,6 @@ impl Resources {
             self.road_preview = roads.preview;
         }
         if let Ok(scene) = self.requests.replacement.try_recv() {
-            // All old edits are obsolete. UI and render reset in this same frame.
-            while self.requests.edits.try_recv().is_ok() {}
-            while self.requests.buildings.try_recv().is_ok() {}
             while self.requests.captures.try_recv().is_ok() {}
             while self.requests.metric_exports.try_recv().is_ok() {}
             self.display = TrafficDisplay::new(device, &scene, self.format);
@@ -577,10 +580,8 @@ impl Resources {
             self.frame_window = now;
         }
         let _ = self.events.try_send(Event::Progress(self.progress));
-        if let Ok((capture, session, revision)) = self.requests.observations.try_recv() {
+        if let Ok(capture) = self.requests.observations.try_recv() {
             capture.finish(
-                session,
-                revision,
                 self.scene.document(),
                 Simulation {
                     edit_revision: self.edit_revision,
@@ -699,6 +700,11 @@ impl CallbackTrait for PaintCallback {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/mcp_client.rs"]
+mod mcp_client;
 
 #[cfg(test)]
 mod tests {
@@ -1170,23 +1176,57 @@ mod tests {
         let document =
             MapDocument::parse(include_str!("../../ca-core/tests/fixtures/map-v1.json")).unwrap();
         assert!(commands.replace(TrafficScene::from_document(&document)));
+        assert!(commands.edit(Edit::Toggle(CellRef {
+            street: 0,
+            lane: 0,
+            index: 1
+        })));
         let loaded = prepare(&commands, state);
         assert_eq!(
-            loaded.population, 0,
-            "old fill must not enter the loaded map"
+            loaded.population, 1,
+            "only the edit accepted after replacement must survive"
         );
         assert_eq!(loaded.generation, 0);
-        assert_eq!(
-            prepare(
-                &commands,
-                Paint {
-                    step_ticket: 1,
-                    ..state
-                }
-            )
-            .generation,
-            1
-        );
+        let listener = ca_app::desktop_mcp::Listener::start(0);
+        let mut client = mcp_client::Client::connect(&listener.url(), "Render");
+        client.tool("backend_capabilities");
+        listener.clients().unwrap()[0].set_map_read(true);
+        let session = ca_app::map_session::MapSession::<()>::new(document);
+        let mut observe = |paint| {
+            client.with_owner(
+                &listener,
+                |c| c.tool("map_snapshot"),
+                |r| {
+                    if let Some(capture) = r.apply(|_| unreachable!()) {
+                        assert!(
+                            commands
+                                .observations
+                                .try_send(capture.prepare(&session, 8))
+                                .is_ok()
+                        );
+                        prepare(&commands, paint);
+                    }
+                },
+            )["structuredContent"]
+                .clone()
+        };
+        let first = observe(state);
+        assert_eq!(first["vehicles"][0]["cell"], 1);
+        let step = Paint {
+            step_ticket: 1,
+            ..state
+        };
+        let ticked = observe(step);
+        assert_eq!(ticked["tick"], 1);
+        assert_eq!(ticked["editRevision"], first["editRevision"]);
+        let changed = observe(Paint {
+            generation_override: Some(0.8),
+            ..step
+        });
+        assert_eq!(changed["tick"], 1);
+        assert_ne!(changed["editRevision"], ticked["editRevision"]);
+        assert_eq!(changed["generationOverride"], 0.8);
+        client.disconnect();
     }
 
     #[test]
