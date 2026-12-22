@@ -20,15 +20,22 @@ For web apps, run focused tests with `pnpm test`, filtering to the affected modu
 
 Use ASD-STE100 Simplified Technical English in all responses.
 
-## CA Lab navigation
+## CA Lab (v2) navigation — read first
 
-For Rust crates, the root Cargo configuration, or CA Lab development tooling,
-read `docs/ca-lab/development.md` before building or running verification.
+For v2 work, including Rust crates, root Cargo configuration and CA Lab tooling:
+
+1. Read `docs/ca-lab/application-map.md` before searching or opening source files.
+2. Read only the linked feature sections for the task. Start with the listed
+   files and symbols. Search more widely if a route is missing or stale.
+3. Before building or testing, read the verification instructions listed in
+   the map. For Rust edits, check the affected package, run the relevant tests
+   and follow the delivery requirements.
+
+Update the map when routes or guide ranges change.
+
 Crate architecture rules are scoped in `crates/AGENTS.md`. Dependency versions
 are authoritative in root `Cargo.toml`; avoid copying version lists into instructions.
 
-- During Rust edits, check the affected package and run the relevant test
-  targets. Follow the CA Lab development guide for delivery verification.
 - Reuse the main checkout's Cargo artifacts. Run one heavy CA Lab build at a
   time on the same machine. Use separate target directories for build trials.
 - Use the `fluvi-rust-builds` skill to measure slow builds, investigate
