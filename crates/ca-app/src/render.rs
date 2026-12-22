@@ -25,7 +25,10 @@ pub enum Event {
 }
 
 pub enum ScenarioResult {
-    Captured(Result<ca_core::scenario_json::Scenario, ca_core::scenario_json::ScenarioError>),
+    Captured(
+        Result<ca_core::scenario_json::Scenario, ca_core::scenario_json::ScenarioError>,
+        u64,
+    ),
     Loaded(Result<ca_core::scenario_json::Scenario, ca_core::scenario_json::ScenarioError>),
 }
 
@@ -513,7 +516,7 @@ impl Resources {
                     let _ = self
                         .requests
                         .scenario_results
-                        .try_send(ScenarioResult::Captured(result));
+                        .try_send(ScenarioResult::Captured(result, self.progress.generation));
                     false
                 }
                 Edit::LoadScenario(scenario) => {
@@ -2482,7 +2485,7 @@ mod tests {
         )));
         assert!(commands.edit(Edit::CaptureScenario("Accident".into(), "a".into())));
         resources.prepare(&device, &queue);
-        let ScenarioResult::Captured(Ok(saved)) = commands.scenario_results().next().unwrap()
+        let ScenarioResult::Captured(Ok(saved), _) = commands.scenario_results().next().unwrap()
         else {
             panic!("capture failed")
         };
@@ -2544,7 +2547,7 @@ mod tests {
         let ScenarioResult::Loaded(Ok(loaded)) = &results[0] else {
             panic!("load failed")
         };
-        let ScenarioResult::Captured(Ok(saved)) = &results[1] else {
+        let ScenarioResult::Captured(Ok(saved), 0) = &results[1] else {
             panic!("capture failed")
         };
         let mut controls = ca_app::scenarios::ScenarioControls::default();

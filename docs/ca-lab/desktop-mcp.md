@@ -173,7 +173,8 @@ requires map access.
 
 1. Read `map_snapshot`. Copy `mapSession` and `revision` into `scenario_capture`
    with a string `id` and `name`, for example `"storm-1"` and `"Storm"`.
-   The result contains `scenarioJson` in the native v1 format. It records
+   The result identifies `mapSession`, `revision` and `tick`. Its
+   `scenarioJson` field uses the native v1 format and records
    disruptions, rain probability (0–100 percent) and accident settings.
 2. To try the setup, pass the JSON text (up to 16 MiB) to `scenario_import`
    with the current map session and revision. This leaves the library unchanged,

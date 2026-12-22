@@ -44,11 +44,28 @@ impl Entries {
     }
 }
 
-pub(super) async fn library() -> Option<ScenarioLibrary> {
-    tokio::task::spawn_blocking(|| ScenarioLibrary::open(&scenario_library::data_path()?).ok())
-        .await
-        .ok()
-        .flatten()
+pub(super) async fn file_job<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<T> {
+    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let permit = SLOT
+        .try_acquire()
+        .map_err(|_| std::io::ErrorKind::WouldBlock)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+pub(super) async fn library() -> std::io::Result<ScenarioLibrary> {
+    file_job(|| {
+        let path = scenario_library::data_path()
+            .ok_or_else(|| std::io::Error::other("no app data directory"))?;
+        ScenarioLibrary::open(&path)
+    })
+    .await
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -73,27 +90,59 @@ pub(super) struct Import {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Captured {
     pub scenario_json: String,
+    #[serde(flatten)]
+    pub observation: Observation,
 }
 
-pub(super) struct Target(pub String, pub Option<u64>);
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Observation {
+    map_session: String,
+    revision: u64,
+    tick: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Destination {
+    Json,
+    Create,
+    Update,
+}
+
+pub(super) enum Operation {
+    Capture(Capture, Destination),
+    Load(Load, Scenario),
+    Import(String, Option<u64>, Scenario),
+}
 
 pub enum ScenarioEdit {
     Capture(String, String),
     Load(Scenario),
 }
 
-pub struct ScenarioReply(oneshot::Sender<Outcome>);
+pub struct ScenarioReply {
+    reply: oneshot::Sender<Outcome>,
+    map_session: String,
+    revision: u64,
+}
 
 impl ScenarioReply {
-    pub fn captured(self, result: Result<Scenario, ScenarioError>) {
-        let _ = self
-            .0
-            .send(result.map(Outcome::Captured).unwrap_or_else(invalid));
+    pub fn captured(self, result: Result<Scenario, ScenarioError>, tick: u64) {
+        let observation = Observation {
+            map_session: self.map_session,
+            revision: self.revision,
+            tick,
+        };
+        let _ = self.reply.send(
+            result
+                .map(|s| Outcome::Captured(s, observation))
+                .unwrap_or_else(invalid),
+        );
     }
 
     pub fn loaded(self, result: Result<(), ScenarioError>) {
         let _ = self
-            .0
+            .reply
             .send(result.map(|()| Outcome::Applied).unwrap_or_else(invalid));
     }
 }
@@ -112,12 +161,30 @@ impl Request {
         session: &MapSession<S>,
         busy: bool,
     ) -> Option<(ScenarioEdit, ScenarioReply)> {
-        let Command::Scenario(Target(id, revision), edit) = self.command else {
+        let Command::Scenario(operation) = self.command else {
             return None;
         };
-        let allowed = match edit {
-            ScenarioEdit::Capture(..) => self.client.map_read_granted(),
-            ScenarioEdit::Load(_) => self.client.execution_granted(),
+        let (id, revision, allowed, edit) = match operation {
+            Operation::Capture(input, destination) => (
+                input.map_session,
+                input.revision,
+                self.client.map_read_granted()
+                    && (matches!(destination, Destination::Json)
+                        || self.client.scenario_write_granted()),
+                ScenarioEdit::Capture(input.name, input.id),
+            ),
+            Operation::Load(input, scenario) => (
+                input.map_session,
+                input.revision,
+                self.client.execution_granted() && self.client.map_read_granted(),
+                ScenarioEdit::Load(scenario),
+            ),
+            Operation::Import(id, revision, scenario) => (
+                id,
+                revision,
+                self.client.execution_granted(),
+                ScenarioEdit::Load(scenario),
+            ),
         };
         let outcome = if !allowed {
             Outcome::Denied
@@ -130,7 +197,14 @@ impl Request {
         {
             invalid(error)
         } else {
-            return Some((edit, ScenarioReply(self.reply)));
+            return Some((
+                edit,
+                ScenarioReply {
+                    reply: self.reply,
+                    map_session: id,
+                    revision: session.snapshot_revision(),
+                },
+            ));
         };
         let _ = self.reply.send(outcome);
         None

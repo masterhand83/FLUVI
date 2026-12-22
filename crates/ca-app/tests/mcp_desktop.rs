@@ -275,6 +275,9 @@ fn scenario_import_replaces_marks_only_after_validation() {
     );
     let mut data: serde_json::Value =
         serde_json::from_str(captured["scenarioJson"].as_str().unwrap()).unwrap();
+    assert_eq!(captured["mapSession"], map["mapSession"]);
+    assert_eq!(captured["revision"], map["revision"]);
+    assert_eq!(captured["tick"], 0);
     assert_eq!(data["celdasBloqueadas"][0]["indice"], 3);
     data["celdasBloqueadas"][0]["indice"] = json!(2);
     let import = |client: &mut Client, map, data: &serde_json::Value| {
@@ -296,6 +299,37 @@ fn scenario_import_replaces_marks_only_after_validation() {
     assert_eq!(import(&mut client, &after, &data)["code"], "invalid_input");
     assert_eq!(client.tool("map_snapshot")["structuredContent"], after);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn desktop_scenario_write_grant_can_be_revoked_before_capture() {
+    let listener = Listener::start(0);
+    let mut client = Client::connect(&listener.url(), "Research");
+    let grant = grant_client(&listener, "Research");
+    grant.set_map_read(true);
+    grant.set_execution(true);
+    let session = MapSession::<()>::new(MapDocument::empty());
+    let map = snapshot(&listener, &session, &mut client);
+    let save = |client: &mut Client| {
+        scenario(
+            client,
+            "scenario_save",
+            &map,
+            json!({"name":"Storm","id":"storm"}),
+        )
+    };
+    assert_eq!(save(&mut client)["code"], "access_denied");
+    grant.set_scenario_write(true);
+    assert_eq!(
+        client.tool("backend_capabilities")["structuredContent"]["scenarioWriteGranted"],
+        true
+    );
+    let result = client.with_owner(&listener, save, |request| {
+        grant.set_scenario_write(false);
+        request.scenario(&session, false);
+    });
+    assert_eq!(result["code"], "access_denied");
+    assert_eq!(snapshot(&listener, &session, &mut client), map);
 }
 
 #[test]
@@ -321,7 +355,18 @@ fn scenario_library_requires_explicit_permitted_writes_across_restarts() {
         json!({"type":"disrupt","street":0,"lane":1,"cell":3,"kind":"cone"}),
     );
     let captured = scenario(&mut client, "scenario_capture", &map, entry.clone());
+    let import = json!({"scenarioJson":captured["scenarioJson"]});
     assert_eq!(list(&mut client), json!([]));
+    assert_eq!(
+        scenario(&mut client, "scenario_import", &map, import.clone())["status"],
+        "applied"
+    );
+    assert_eq!(list(&mut client), json!([]));
+    let map = client.tool("map_snapshot")["structuredContent"].clone();
+    assert_eq!(
+        scenario(&mut client, "scenario_update", &map, entry.clone())["code"],
+        "not_found"
+    );
     assert_eq!(
         scenario(&mut client, "scenario_save", &map, entry.clone())["status"],
         "applied"
@@ -365,7 +410,7 @@ fn scenario_library_requires_explicit_permitted_writes_across_restarts() {
         "applied"
     );
     assert_eq!(
-        scenario(&mut client, "scenario_import", &map, captured)["status"],
+        scenario(&mut client, "scenario_import", &map, import)["status"],
         "applied"
     );
     let map = client.tool("map_snapshot")["structuredContent"].clone();

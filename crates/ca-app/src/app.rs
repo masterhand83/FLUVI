@@ -177,11 +177,11 @@ impl App {
             }
         }
         for result in self.commands.scenario_results() {
-            self.scenario_exchange.capturing = false;
+            self.scenario_exchange.scenario_pending = false;
             if let Some(reply) = self.scenario_reply.take() {
                 match result {
-                    ScenarioResult::Captured(result) => {
-                        reply.captured(result);
+                    ScenarioResult::Captured(result, tick) => {
+                        reply.captured(result, tick);
                         continue;
                     }
                     ScenarioResult::Loaded(ref result) => {
@@ -190,7 +190,7 @@ impl App {
                 }
             }
             match result {
-                ScenarioResult::Captured(Ok(scenario)) => {
+                ScenarioResult::Captured(Ok(scenario), _) => {
                     self.scenario_exchange.store(scenario, ctx)
                 }
                 ScenarioResult::Loaded(Ok(scenario)) => {
@@ -201,7 +201,7 @@ impl App {
                         .expect("session")
                         .set_rain_probability(scenario.probability());
                 }
-                ScenarioResult::Captured(Err(error)) | ScenarioResult::Loaded(Err(error)) => {
+                ScenarioResult::Captured(Err(error), _) | ScenarioResult::Loaded(Err(error)) => {
                     self.shell.notify(
                         ca_app::shell::Severity::Error,
                         self.shell.tr(error.translation_key(), &[]),
@@ -252,7 +252,7 @@ impl App {
             }
         };
         if accepted {
-            self.scenario_exchange.capturing = true;
+            self.scenario_exchange.scenario_pending = true;
         } else {
             self.shell.notify(
                 ca_app::shell::Severity::Warning,
@@ -264,7 +264,7 @@ impl App {
     fn scenario_command(&mut self, command: ca_app::scenarios::ScenarioCommand) -> bool {
         use ca_app::scenarios::ScenarioCommand;
         if command == ScenarioCommand::Library {
-            self.scenario_exchange.open = true;
+            self.scenario_exchange.open_library();
             return true;
         }
         if !matches!(
@@ -947,7 +947,7 @@ impl App {
                             .expect("session")
                             .presentation_changed();
                     }
-                    self.scenario_exchange.capturing = true;
+                    self.scenario_exchange.scenario_pending = true;
                     self.scenario_reply = Some(reply);
                 }
             }
@@ -1097,7 +1097,7 @@ impl App {
     }
 
     fn replace_map(&mut self, mut document: MapDocument) -> bool {
-        if self.scenario_exchange.capturing {
+        if self.scenario_exchange.scenario_pending {
             return false;
         }
         document.inherit_profile_switch(self.time.enabled);
@@ -1126,7 +1126,6 @@ impl App {
         self.metrics
             .configure(self.session.as_ref().expect("session").document(), None);
         self.scenarios.rain_probability = rain_probability;
-        self.scenario_exchange.capturing = false;
         self.scenario_exchange.open = false;
         for _ in self.commands.scenario_results() {}
         // Feature/info-bar reset must finish before restoring the saved clock.

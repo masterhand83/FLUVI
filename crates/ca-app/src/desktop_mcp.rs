@@ -144,7 +144,7 @@ impl Client {
 }
 
 enum Outcome {
-    Captured(ca_core::scenario_json::Scenario),
+    Captured(ca_core::scenario_json::Scenario, scenarios::Observation),
     Applied,
     Edited,
     Invalid(String),
@@ -168,7 +168,7 @@ pub struct Frame {
 }
 
 enum Command {
-    Scenario(scenarios::Target, ScenarioEdit),
+    Scenario(scenarios::Operation),
     Presentation(presentation::Edit),
     Live(live::Input),
     Snapshot(Option<ImageJob>),
@@ -498,9 +498,10 @@ pub fn run_headless(execute: bool, writes: bool) -> io::Result<()> {
         if request.is_scenario() {
             if let Some((edit, reply)) = request.scenario(&session, false) {
                 match edit {
-                    ScenarioEdit::Capture(name, id) => {
-                        reply.captured(session.document().capture_scenario(&name, &id))
-                    }
+                    ScenarioEdit::Capture(name, id) => reply.captured(
+                        session.document().capture_scenario(&name, &id),
+                        metrics.history().len() as u64,
+                    ),
                     ScenarioEdit::Load(scenario) => {
                         let result = session.load_scenario(&scenario);
                         if result.is_ok() {

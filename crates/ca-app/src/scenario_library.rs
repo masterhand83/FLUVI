@@ -55,6 +55,9 @@ impl ScenarioLibrary {
     pub fn entries(&self) -> &[Scenario] {
         &self.entries
     }
+    pub(crate) fn get(&self, id: &str) -> Option<&Scenario> {
+        self.entries.iter().find(|entry| entry.id() == id)
+    }
     fn replace(&mut self, entries: Vec<Scenario>) -> io::Result<()> {
         let bytes =
             serde_json::to_vec_pretty(&entries.iter().map(Scenario::to_value).collect::<Vec<_>>())?;
@@ -99,8 +102,8 @@ impl ScenarioLibrary {
             Change::Store(s) | Change::Create(s) | Change::Update(s) => s.id(),
             Change::Delete(id) => id,
         };
+        let exists = library.get(id).is_some();
         let mut entries = std::mem::take(&mut library.entries);
-        let exists = entries.iter().any(|entry| entry.id() == id);
         match change {
             Change::Create(_) if exists => return Err(io::ErrorKind::AlreadyExists.into()),
             Change::Update(_) | Change::Delete(_) if !exists => {
@@ -165,7 +168,7 @@ pub enum LibraryResult {
 #[derive(Default)]
 pub struct ScenarioExchange {
     pub open: bool,
-    pub capturing: bool,
+    pub scenario_pending: bool,
     library: Option<ScenarioLibrary>,
     started: bool,
     name: String,
@@ -174,7 +177,13 @@ pub struct ScenarioExchange {
 
 impl ScenarioExchange {
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.capturing
+        self.job.is_some() || self.scenario_pending
+    }
+
+    pub fn open_library(&mut self) {
+        // Another FLUVI process can change the library while the shelf is closed.
+        self.started = false;
+        self.open = true;
     }
 
     fn worker(
