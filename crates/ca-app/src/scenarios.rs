@@ -1,4 +1,5 @@
 //! Session-only scenario controls. Cell changes use the ordered render queue.
+mod rain;
 mod shelf;
 
 use crate::{icons::Icon, shell::Shell};
@@ -26,6 +27,7 @@ pub struct ScenarioControls {
     accident_duration: String,
     confirm_clear: bool,
     whole_map_open: bool,
+    rain: rain::Rain,
 }
 
 impl Default for ScenarioControls {
@@ -41,6 +43,7 @@ impl Default for ScenarioControls {
             accident_duration: "60".into(),
             confirm_clear: false,
             whole_map_open: false,
+            rain: Default::default(),
         }
     }
 }
@@ -293,24 +296,15 @@ impl ScenarioControls {
         .inner
     }
 
-    /// Screen-space particles do not modify scenario cells or advance the clock.
-    pub fn paint_rain(&self, painter: &egui::Painter, rect: egui::Rect) {
-        if !self.raining() {
-            return;
-        }
-        let painter = painter.with_clip_rect(rect);
-        let time = painter.ctx().input(|i| i.time) as f32;
-        for i in 0..160 {
-            let x = (i as f32 * 73.7 - time * 85.).rem_euclid(rect.width().max(1.));
-            let y = (i as f32 * 137.3 + time * 420.).rem_euclid(rect.height().max(1.));
-            let start = rect.min + egui::vec2(x, y);
-            painter.line_segment(
-                [start, start + egui::vec2(-3., 12.)],
-                egui::Stroke::new(
-                    1_f32,
-                    egui::Color32::from_rgba_unmultiplied(130, 190, 255, 110),
-                ),
-            );
+    pub fn paint_rain(
+        &mut self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        camera: &ca_core::camera::Camera,
+    ) {
+        if self.raining() {
+            self.rain
+                .paint(painter, rect, camera, self.rain_probability as f32);
         }
     }
 }

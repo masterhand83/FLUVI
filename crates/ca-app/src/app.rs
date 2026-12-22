@@ -1877,8 +1877,10 @@ impl eframe::App for App {
             );
             self.metrics
                 .paint(ui.painter(), map.view, map.rect, self.map_shift);
-            if !self.shell.preferences().reduce_motion {
-                self.scenarios.paint_rain(ui.painter(), map.rect);
+            if !self.shell.preferences().reduce_motion
+                && let Some(camera) = self.map.as_ref().and_then(|map| map.camera())
+            {
+                self.scenarios.paint_rain(ui.painter(), map.rect, camera);
             }
             let session = self.session.as_ref().expect("session");
             self.labels

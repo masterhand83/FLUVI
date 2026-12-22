@@ -69,7 +69,7 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
 | --- | --- | --- |
 | [Playback, fill, generation and lane changes](development.md#lane-changes-and-transport-controls) 117–136 | `toolbar.rs`, `transport.rs`, `timing.rs` | `traffic.rs`, `random.rs` |
 | [Clock, demand profiles and simulation data](development.md#virtual-clock-and-hourly-profiles) 526–563 | `time.rs`, `simulation_data.rs`, `app.rs` (`time_dialogs`) | `virtual_time.rs`, `map_json.rs` (`reset_scenario_time`) |
-| [Disruptions, rain and flood](development.md#disruptions-rain-and-instant-flood) 873–919 | `scenarios.rs`, `app.rs` (`scenario_command`) | `disruptions.rs`; GPU `disruption_art.rs` |
+| [Disruptions, rain and flood](development.md#disruptions-rain-and-instant-flood) 873–919 | `scenarios.rs`, `scenarios/rain.rs` (visuals), `app.rs` (`scenario_command`) | `disruptions.rs`; GPU `disruption_art.rs` |
 | [Random accidents](development.md#random-accidents) 920–956 | `scenarios.rs`, `render.rs` | `accidents.rs`, `traffic.rs` |
 | [Scenario library and JSON](development.md#scenario-library-and-json-exchange) 957–984 | `scenarios/shelf.rs`, `scenario_library.rs`, `app.rs` (`scenario_library`) | `scenario_json.rs` |
 
