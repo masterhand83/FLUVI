@@ -6,6 +6,124 @@ use ca_core::{
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 
 #[test]
+fn percentage_entries_keep_fractional_precision_and_reject_out_of_range_values() {
+    let document = MapDocument::parse(r#"{"calles":[{"nombre":"North","tipo":"generador",
+        "tamano":60,"carriles":2,"probabilidadGeneracion":0.35,"probabilidadSaltoDeCarril":0.125}]}"#).unwrap();
+    let ctx = egui::Context::default();
+    let mut inspector = StreetInspector::default();
+    frame(&mut inspector, &ctx, &document, vec![]);
+    let (output, edits) = frame_all(&mut inspector, &ctx, &document, vec![]);
+    assert!(edits.is_empty());
+    text_rect(&output, "12.5");
+    click_text(&mut inspector, &ctx, &document, "35");
+    let replace = |value: &str| {
+        vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Text(value.into()),
+        ]
+    };
+    let (output, edits) = frame_all(&mut inspector, &ctx, &document, replace("101"));
+    assert!(edits.is_empty());
+    text_rect(&output, "Introduzca un porcentaje de 0 a 100.");
+    assert_eq!(
+        frame_all(&mut inspector, &ctx, &document, replace("63.5")).1,
+        [StreetEdit::Update(0, StreetChange::Generation(0.635))]
+    );
+    click_text(&mut inspector, &ctx, &document, "12.5");
+    assert_eq!(
+        frame_all(&mut inspector, &ctx, &document, replace("80")).1,
+        [StreetEdit::Update(0, StreetChange::LaneChange(0.8))]
+    );
+}
+
+#[test]
+fn clicking_the_middle_of_each_slider_sets_a_half_probability() {
+    let document = MapDocument::parse(
+        r#"{"calles":[{"nombre":"North","tipo":"generador","tamano":60,"carriles":2}]}"#,
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut inspector = StreetInspector::default();
+    frame(&mut inspector, &ctx, &document, vec![]);
+    let (output, _) = frame_all(&mut inspector, &ctx, &document, vec![]);
+    let rails: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r)
+                if r.rect.width() > 250.0 && (3.0..=10.0).contains(&r.rect.height()) =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rails.len(), 2);
+    for (pos, change) in rails
+        .into_iter()
+        .zip([StreetChange::Generation(0.5), StreetChange::LaneChange(0.5)])
+    {
+        let edits = click_at(&mut inspector, &ctx, &document, pos);
+        assert!(edits.contains(&StreetEdit::Update(0, change)), "{edits:?}");
+    }
+}
+
+#[test]
+fn lane_shortcuts_change_only_the_affected_physical_lanes() {
+    use ca_core::traffic::LaneDirection::{Forward, Reverse};
+    let document = MapDocument::parse(
+        r#"{"calles":[{"nombre":"North","tipo":"generador",
+        "tamano":60,"carriles":3,"laneDirections":[1,-1,1]}]}"#,
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut inspector = StreetInspector::default();
+    frame(&mut inspector, &ctx, &document, vec![]);
+    frame(&mut inspector, &ctx, &document, vec![]);
+    let direction =
+        |lane, direction| StreetEdit::Update(0, StreetChange::Direction { lane, direction });
+    let (output, _) = frame_all(&mut inspector, &ctx, &document, vec![]);
+    let arrow = egui::pos2(
+        text_rect(&output, "Sentido").center().x,
+        text_rect(&output, "2").center().y,
+    );
+    assert_eq!(
+        click_at(&mut inspector, &ctx, &document, arrow),
+        [direction(1, Forward)]
+    );
+    let mut click = |text| click_text(&mut inspector, &ctx, &document, text);
+    assert_eq!(click("Adelante"), [direction(1, Forward)]);
+    assert_eq!(
+        click("Dos sentidos"),
+        [direction(0, Reverse), direction(1, Forward)]
+    );
+    assert_eq!(
+        click("Invertir todos"),
+        [
+            direction(0, Reverse),
+            direction(1, Forward),
+            direction(2, Reverse)
+        ]
+    );
+    assert_eq!(
+        click("+"),
+        [StreetEdit::Update(
+            0,
+            StreetChange::Dimensions {
+                lanes: 4,
+                length: 60
+            }
+        )]
+    );
+}
+
+#[test]
 fn edit_session_has_enter_save_and_cancel_controls() {
     let ctx = egui::Context::default();
     let mut inspector = StreetInspector::default();
@@ -111,7 +229,7 @@ fn roundabout_cell_count_and_radius_are_read_only() {
         r#"{"calles":[{
         "nombre":"Ring","tipo":"conexion","geometryType":"roundabout",
         "x":100,"y":200,"innerRadius":5,"startAngle":30,"angulo":30,
-        "tamano":9,"carriles":2
+        "tamano":9,"carriles":2,"probabilidadSaltoDeCarril":0.12
     }]}"#,
     )
     .unwrap();
@@ -176,6 +294,15 @@ fn click_text(
 ) -> Vec<StreetEdit> {
     let (output, _) = frame_all(inspector, ctx, document, vec![]);
     let pos = text_rect(&output, text).center();
+    click_at(inspector, ctx, document, pos)
+}
+
+fn click_at(
+    inspector: &mut StreetInspector,
+    ctx: &egui::Context,
+    document: &MapDocument,
+    pos: egui::Pos2,
+) -> Vec<StreetEdit> {
     let mut edits = Vec::new();
     for pressed in [true, false] {
         edits.extend(
@@ -201,7 +328,7 @@ fn click_text(
 
 #[test]
 fn changing_focus_commits_the_pending_dimension_without_losing_a_switch_click() {
-    for target in ["6", "Generar vehículos"] {
+    for target in ["6", "Generar"] {
         let mut document = MapDocument::parse(
             r#"{"calles":[{
             "nombre":"North","tipo":"generador","tamano":6,"carriles":2
@@ -228,7 +355,16 @@ fn changing_focus_commits_the_pending_dimension_without_losing_a_switch_click() 
                 Event::Text("10".into()),
             ],
         );
-        let edits = click_text(&mut inspector, &ctx, &document, target);
+        let edits = if target == "Generar" {
+            let (output, _) = frame_all(&mut inspector, &ctx, &document, vec![]);
+            let switch = egui::pos2(
+                text_rect(&output, "Generar").center().x,
+                text_rect(&output, "1").center().y,
+            );
+            click_at(&mut inspector, &ctx, &document, switch)
+        } else {
+            click_text(&mut inspector, &ctx, &document, target)
+        };
         assert!(
             edits.contains(&StreetEdit::Update(
                 0,
@@ -237,9 +373,9 @@ fn changing_focus_commits_the_pending_dimension_without_losing_a_switch_click() 
                     length: 6
                 }
             )),
-            "{edits:?}"
+            "{target}: {edits:?}"
         );
-        if target == "Generar vehículos" {
+        if target == "Generar" {
             assert!(
                 edits.contains(&StreetEdit::Update(
                     0,
@@ -502,7 +638,7 @@ fn selecting_a_street_opens_exact_fields_and_name_edits_apply_immediately() {
     frame(&mut inspector, &ctx, &document, vec![]);
     let (output, _) = frame(&mut inspector, &ctx, &document, vec![]);
     text_rect(&output, "Inspector de calle");
-    text_rect(&output, "Generar vehículos");
+    text_rect(&output, "Generar");
     let pos = text_rect(&output, "North").center();
     for pressed in [true, false] {
         frame(

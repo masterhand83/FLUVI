@@ -272,8 +272,8 @@ Select a street on the map or in Street Settings to open its floating inspector.
 Fields apply immediately. X/Y use the saved map's units (five units per cell).
 Length and lane count commit on Enter, focus loss, or Resume so a partial typed
 number cannot remove traffic or lane settings.
-Probabilities are fractions from 0 to 1. Invalid input shows a translated reason
-and does not change the model. Each lane has a direction and generation switch.
+Sliders and numeric fields show percentages (0–100); the model stores fractions
+(0–1). Invalid entries show a translated error. Click a lane arrow to reverse it.
 
 `StreetEdit::Update` uses the same ordered queue as drawing and deletion.
 `MapDocument::reconcile_dimensions` is the shared dimension boundary. It retains

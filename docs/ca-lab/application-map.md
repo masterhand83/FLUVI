@@ -50,7 +50,7 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
 | Feature and guide | App | Core unless marked GPU |
 | --- | --- | --- |
 | [Draw, select, delete](development.md#map-first-street-drawing-and-deletion) 239–268 | `map.rs`, `streets.rs` (sort order) | `streets.rs` (`StreetDraft`), `map_json.rs` (`delete_street`) |
-| [Inspector, lanes and length](development.md#street-inspector-and-dimension-reconciliation) 269–302 | `inspector.rs` | `streets.rs`, `map_json.rs` (`reconcile_dimensions`) |
+| [Inspector, lanes and length](development.md#street-inspector-and-dimension-reconciliation) 269–302 | `inspector.rs` (fields and sliders), `inspector/lanes.rs` (diagram and hints) | `streets.rs`, `map_json.rs` (`reconcile_dimensions`) |
 | [Bulk edit, creation form and edit sessions](development.md#bulk-streets-creation-form-and-edit-sessions) 303–329 | `bulk_editor.rs`, `street_dialog.rs`, `inspector.rs`, `handles.rs` | `streets.rs` (`StreetEdit`), `map_json.rs` |
 | [Roundabouts](development.md#roundabout-streets) 330–351 | `map.rs`, `handles.rs`, `inspector.rs` | `streets.rs` (`RoundaboutDraft`), `map_json.rs`, `traffic/evolution.rs` |
 | [Bézier curves](development.md#bézier-streets) 352–385 | `bezier.rs`, `inspector.rs`, `preview.rs` | `bezier.rs` (`BezierCurve`), `map_json.rs` |
