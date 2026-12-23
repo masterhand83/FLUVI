@@ -254,8 +254,8 @@ impl StreetPlacement {
         if let Some(road) = self.straight_road() {
             for lane in 0..lanes {
                 axes[lane].fill(road.axis.map(|v| v as f32));
-                for index in 0..length {
-                    centers[lane][index] = road.center(lane, index);
+                for (index, center) in centers[lane].iter_mut().enumerate() {
+                    *center = road.center(lane, index);
                 }
             }
             return;

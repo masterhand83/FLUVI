@@ -225,16 +225,16 @@ cargo test --locked -p ca-app --lib minimap::geometry -- --nocapture
 
 Same machine, compiler, test profile, fixtures and 200 × 130 minimap at scale
 1 as the cached baseline. The benchmark now prints `sync_endpoints`,
-`retained_endpoints`, and `temp_endpoints`. Representative run, 20 samples per phase,
+`retained_endpoints`, and `temp_endpoints`. Revision `3be0a5d`, 20 samples per phase,
 microseconds median/p95:
 
 | Cells | 03 cold sync | 04 cold sync | 03 first UI | 04 first UI | 03 points | 04 retained | 04 temp |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1k | 17.37/18.92 | 0.31/0.42 | 74.59/96.87 | 16.77/18.42 | 1,000 | 8 | 0 |
-| 10k | 171.71/177.17 | 2.53/4.02 | 556.06/597.42 | 29.67/32.92 | 10,000 | 80 | 0 |
-| 100k | 1869/1943 | 21.79/28.13 | 5438/6324 | 179.23/191.40 | 100,000 | 800 | 0 |
-| 1M | 19964/21768 | 221.21/277.92 | 54276/56689 | 1689.95/1766.06 | 1,000,000 | 8,000 | 0 |
-| 79 mixed | 4.72/5.94 | 3.70/3.92 | 60.45/72.30 | 63.33/71.50 | 81 | 53 | 23 |
+| 1k | 17.37/18.92 | 0.49/1.17 | 74.59/96.87 | 29.12/52.39 | 1,000 | 8 | 0 |
+| 10k | 171.71/177.17 | 3.08/4.08 | 556.06/597.42 | 29.41/31.97 | 10,000 | 80 | 0 |
+| 100k | 1869/1943 | 28.56/35.37 | 5438/6324 | 179.84/188.15 | 100,000 | 800 | 0 |
+| 1M | 19964/21768 | 317.02/359.81 | 54276/56689 | 1712.26/1741.77 | 1,000,000 | 8,000 | 0 |
+| 79 mixed | 4.72/5.94 | 3.81/3.99 | 60.45/72.30 | 63.68/74.53 | 81 | 53 | 23 |
 
 Repeat measurements for 1M cells (µs, median/p95):
 
@@ -243,16 +243,16 @@ Repeat measurements for 1M cells (µs, median/p95):
 | 03 `2a0a4c1` | 20466/25185 | 54408/62744 | 20279/21434 | 54074/62834 |
 | 04 `7d4336f` run 1 | 216.59/236.55 | 1682/1836 | 278.27/297.63 | 1688/1789 |
 | 04 `7d4336f` run 2 | 220.05/254.04 | 1683/1754 | 281.40/380.24 | 1688/1748 |
+| 04 `3be0a5d` with rounding checks | 317.02/359.81 | 1712/1742 | 364.39/412.26 | 1702/1732 |
 
 For mixed, `sync_endpoints` is 1 after sync
 because the one straight dot is fixed; resolution-dependent curve and ring
 paths resolve on the first paint, producing 53 retained endpoints with a
 23-point temporary lane buffer (the curve's 23 cell samples; RDP also uses a
-one-byte `bool` per sample and an index stack). Deleted-map rebuilds had a similar
-reduction: for 1M cells, sync was 277.48/329.02 and first UI 1701.28/1807.74 µs;
-for the mixed map without its dot, sync was 3.87/4.01 and first UI 62.83/66.66
-µs. Unchanged and pan frames still submit one quad with four vertices, six
-indices, 104 mesh bytes, and 5.5–6.4 µs median UI time.
+one-byte `bool` per sample and an index stack). For the mixed map without
+its dot, sync was 3.88/4.02 and first UI 63.00/67.95 µs. Unchanged and pan
+frames still submit one quad with four vertices, six indices and 104 mesh
+bytes. Their median UI times on 1M cells were 6.65 and 5.81 µs.
 
 Each point or axis is two `f32` values (8 bytes). For 1M straight cells,
 03 retained 8,000,000 bytes of points and allocated 4,000 temporary bytes
