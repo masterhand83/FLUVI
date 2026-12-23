@@ -39,6 +39,13 @@ struct Work {
     updates: usize,
 }
 
+const FIRST_QUAD: Work = Work {
+    points: 0,
+    vertices: 4,
+    indices: 6,
+    updates: 1,
+};
+
 struct Sample {
     sync: Duration,
     ui: Duration,
@@ -153,14 +160,14 @@ fn small_control_excludes_overlays_and_counts_road_output() {
 
     overview.sync(&straight(4), 1, [0.; 2]);
     let first = ui.paint(&mut overview);
-    let quad = Work {
-        points: 0,
-        vertices: 4,
-        indices: 6,
-        updates: 1,
-    };
-    assert_eq!(first.work, quad);
-    assert_eq!(ui.paint(&mut overview).work, Work { updates: 0, ..quad });
+    assert_eq!(first.work, FIRST_QUAD);
+    assert_eq!(
+        ui.paint(&mut overview).work,
+        Work {
+            updates: 0,
+            ..FIRST_QUAD
+        }
+    );
 }
 
 #[test]
@@ -170,15 +177,7 @@ fn mixed_control_uses_one_road_quad() {
     assert!(doc.layout()[1].roundabout.is_some());
     let mut overview = Minimap::default();
     overview.sync(&doc, 1, [0.; 2]);
-    assert_eq!(
-        Harness::new().paint(&mut overview).work,
-        Work {
-            points: 0,
-            vertices: 4,
-            indices: 6,
-            updates: 1
-        }
-    );
+    assert_eq!(Harness::new().paint(&mut overview).work, FIRST_QUAD);
 }
 
 fn distribution(mut values: Vec<Duration>) -> String {

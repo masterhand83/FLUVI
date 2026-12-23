@@ -56,6 +56,11 @@ fn quad(frame: &FullOutput) -> &egui::Mesh {
         .unwrap()
 }
 
+fn assert_reused(frame: &FullOutput, id: TextureId) {
+    assert_eq!(quad(frame).texture_id, id);
+    assert!(frame.textures_delta.set.iter().all(|(i, _)| *i != id));
+}
+
 fn upload(frame: &FullOutput) -> &egui::ColorImage {
     let id = quad(frame).texture_id;
     let (_, delta) = frame
@@ -107,8 +112,9 @@ fn ring_covers_the_closing_segment_and_leaves_the_center_empty() {
         scene.ctx.set_pixels_per_point(scale as f32);
         let frame = scene.frame(scale as f64);
         let image = upload(&frame);
-        // Radius 2.5, padded diameter ~6.4. The seam is on the right at x=146.
-        for (x, y) in [(146, 60), (54, 60), (100, 14), (100, 106)] {
+        // The seam runs from (146, 51) to (146, 69). At x=153 its
+        // midpoint is inside the stroke but outside both round caps.
+        for (x, y) in [(153, 60), (54, 60), (100, 14), (100, 106)] {
             assert_eq!(image[(x * scale, y * scale)].a(), 255);
         }
         assert_eq!(image[(100 * scale, 60 * scale)].a(), 0);
@@ -128,13 +134,33 @@ fn resizing_reuses_the_image_at_the_current_world_fit_until_stable() {
     for i in 1..=5 {
         scene.rect.set_width(200. - i as f32 * 20.);
         let frame = scene.frame(1. + f64::from(i) * 0.04);
-        assert_eq!(quad(&frame).texture_id, id);
-        assert!(frame.textures_delta.set.iter().all(|(i, _)| *i != id));
+        assert_reused(&frame, id);
         let bounds = quad(&frame).calc_bounds();
         assert!(bounds.center().distance(scene.rect.center()) < 0.01);
         assert!((bounds.height() - scene.rect.width().min(120.)).abs() < 0.01);
     }
     assert_eq!(upload(&scene.frame(2.)).size, [100, 120]);
+}
+
+#[test]
+fn shrinking_a_thin_lane_keeps_it_visible_without_uploading_every_frame() {
+    let mut scene = Scene::new();
+    let doc = MapDocument::parse(
+        r#"{"calles":[{"nombre":"A","tipo":"conexion",
+        "tamano":400,"carriles":1,"x":0,"y":0}]}"#,
+    )
+    .unwrap();
+    scene.overview.sync(&doc, 1, [0.; 2]);
+    let id = quad(&scene.frame(1.)).texture_id;
+    scene.rect.set_width(50.);
+    let shrinking = scene.frame(1.01);
+    let preview = upload(&shrinking);
+    assert!(preview[(25, 60)].a() >= 128);
+    for width in [48., 46., 44., 42.] {
+        scene.rect.set_width(width);
+        assert_reused(&scene.frame(1.1 - f64::from(width) * 0.001), id);
+    }
+    assert_eq!(upload(&scene.frame(2.)).size, [42, 120]);
 }
 
 #[test]
@@ -173,8 +199,7 @@ fn ticks_pan_zoom_and_drag_keep_the_texture_but_edits_replace_pixels() {
             _ => vec![],
         };
         let frame = scene.input(time as f64, events);
-        assert_eq!(quad(&frame).texture_id, id);
-        assert!(frame.textures_delta.set.iter().all(|(i, _)| *i != id));
+        assert_reused(&frame, id);
     }
     assert!((scene.map.camera().unwrap().screen_to_world([400., 400.])[0] - 70.).abs() < 0.1);
     assert!(doc.delete_street(1));

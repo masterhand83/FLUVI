@@ -108,7 +108,9 @@ Only a miss projects lane points or writes pixels. A change at the same
 resolution writes the existing texture with `set_partial`. A size change
 uses `set` on the same handle. Empty maps and New/Open drop the handle.
 During resize, the quad maps the previous world rectangle through the
-current fit. The image updates after 100 ms without a size change. A change
+current fit. If shrinking would reduce a road below one point, a preview
+uses a 1.5-point minimum. It can shrink by a further third before another
+update. Native width returns after 100 ms without a size change. A change
 to geometry, style or display scale bypasses the delay.
 
 ### Resolution and memory

@@ -3,6 +3,7 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, TextureOptions, Vec2};
 
 // RGBA8: at most 1024² × 4 bytes per image.
 const MAX_SIDE: usize = 1024;
+const RESIZE_DELAY: f64 = 0.1;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
@@ -18,32 +19,40 @@ pub(super) struct Layer {
     key: Key,
     texture: egui::TextureHandle,
     view: ca_core::camera::WorldView,
-    resize: Option<(Vec2, f64)>,
+    resize: Option<Resize>,
+}
+
+struct Resize {
+    size: Vec2,
+    deadline: f64,
 }
 
 impl Layer {
     fn defer_resize(&mut self, key: Key, ctx: &egui::Context) -> bool {
-        if self.key.logical == key.logical
+        if self.key == key
             || self.key.geometry != key.geometry
             || self.key.scale != key.scale
             || self.key.color != key.color
-            || self.key.min_width != key.min_width
+            || (self.key.logical == key.logical && self.resize.is_none())
         {
             self.resize = None;
             return false;
         }
         let now = ctx.input(|i| i.time);
-        let (size, deadline) = self.resize.get_or_insert((key.logical, now + 0.1));
-        if *size != key.logical {
-            *size = key.logical;
-            *deadline = now + 0.1;
-        }
-        let remaining = *deadline - now;
+        let resize = self
+            .resize
+            .take()
+            .filter(|r| r.size == key.logical)
+            .unwrap_or(Resize {
+                size: key.logical,
+                deadline: now + RESIZE_DELAY,
+            });
+        let remaining = resize.deadline - now;
         if remaining > 0. {
+            self.resize = Some(resize);
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
             return true;
         }
-        self.resize = None;
         false
     }
 }
@@ -60,7 +69,7 @@ impl Minimap {
             return;
         }
         let density = scale.min(limit as f32 / logical.max_elem());
-        let key = Key {
+        let mut key = Key {
             geometry,
             size: [logical.x, logical.y].map(|n| ((n * density).ceil() as usize).clamp(1, limit)),
             logical,
@@ -74,8 +83,18 @@ impl Minimap {
                 if layer.defer_resize(key, painter.ctx()) {
                     // The old image includes its own letterboxing. Map its world
                     // extent through the current fit instead of stretching it.
-                    destination = fit.viewport(layer.view);
-                } else if layer.key != key {
+                    let old = fit.viewport(layer.view);
+                    let projected_width = (fit.rect.width() / fit.view.span[0])
+                        .max(layer.key.min_width * old.width() / layer.key.logical.x);
+                    if projected_width >= key.min_width {
+                        destination = old;
+                        key = layer.key;
+                    } else {
+                        // Leave room for further shrinking without a write on each frame.
+                        key.min_width *= 1.5;
+                    }
+                }
+                if layer.key != key {
                     let image = rasterize(&self.paths, fit, key);
                     if layer.key.size == key.size {
                         layer
