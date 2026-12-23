@@ -17,7 +17,7 @@ fn straight(lanes: usize) -> MapDocument {
     MapDocument::parse(&serde_json::json!({"calles": streets}).to_string()).unwrap()
 }
 
-fn mixed() -> MapDocument {
+pub(super) fn mixed() -> MapDocument {
     MapDocument::parse(
         r#"{"calles":[
         {"nombre":"Curve","tipo":"conexion","tamano":23,"carriles":2,
@@ -153,18 +153,32 @@ fn small_control_excludes_overlays_and_counts_road_output() {
 
     overview.sync(&straight(4), 1, [0.; 2]);
     let first = ui.paint(&mut overview);
-    assert_eq!(first.work.points, 1_000);
-    assert!(first.work.vertices > 0 && first.work.indices > 0);
+    let quad = Work {
+        points: 0,
+        vertices: 4,
+        indices: 6,
+        updates: 1,
+    };
+    assert_eq!(first.work, quad);
+    assert_eq!(ui.paint(&mut overview).work, Work { updates: 0, ..quad });
 }
 
 #[test]
-fn mixed_control_includes_the_dot_and_two_ring_closures() {
+fn mixed_control_uses_one_road_quad() {
     let doc = mixed();
     assert!(doc.layout()[0].bezier.is_some());
     assert!(doc.layout()[1].roundabout.is_some());
     let mut overview = Minimap::default();
     overview.sync(&doc, 1, [0.; 2]);
-    assert_eq!(Harness::new().paint(&mut overview).work.points, 81);
+    assert_eq!(
+        Harness::new().paint(&mut overview).work,
+        Work {
+            points: 0,
+            vertices: 4,
+            indices: 6,
+            updates: 1
+        }
+    );
 }
 
 fn distribution(mut values: Vec<Duration>) -> String {

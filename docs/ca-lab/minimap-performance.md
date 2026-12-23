@@ -37,8 +37,8 @@ Only the minimap draws paths, circles or images in this scene. The panel,
 background, viewport and border draw rectangles. Each dot counts as one
 point. Image meshes use a non-atlas texture; updates count texture writes
 for those meshes only. Keep these boundaries when comparing a cached image
-with the vector renderer. Update the vector-specific control expectations
-when the road representation changes.
+with the vector renderer. The point count measures vector submissions.
+It excludes the CPU projection of retained points on a cache miss.
 
 Mesh bytes estimate the vertex and index payload from element counts and
 sizes. They exclude texture data. No GPU submission, transfer timing or
@@ -94,3 +94,92 @@ Both runs produced identical counts. On the largest map, the first paint,
 unchanged frame and pan each submitted one million points. Deleting one
 lane reduced this to 999,750. On unchanged frames the median sync took
 at most 1 µs, while median road tessellation took 153–160 ms.
+
+## Cached road image
+
+`minimap/roads.rs` draws into transparent RGBA8 pixels. Each segment has
+round ends. A zero-length segment makes a dot. The distance to the nearest
+segment controls coverage across a one-pixel edge. The minimum width is
+one logical point, with a floor of one texel when the image size is limited.
+
+The key includes the session revision, shift, logical size, pixel dimensions,
+pixels per point, road color and minimum width. Each hit uses one quad.
+Only a miss projects lane points or writes pixels. A change at the same
+resolution writes the existing texture with `set_partial`. A size change
+uses `set` on the same handle. Empty maps and New/Open drop the handle.
+During resize, the quad maps the previous world rectangle through the
+current fit. The image updates after 100 ms without a size change. A change
+to geometry, style or display scale bypasses the delay.
+
+### Resolution and memory
+
+Each side is rounded up to a whole pixel. Before allocation, the renderer
+limits the density so the longer side fits within 1,024 pixels or the
+egui device limit, whichever is smaller. The maximum is **4 MiB per image**
+(1,024 × 1,024 × 4 bytes). This is a payload limit. CPU upload data and GPU
+storage can coexist. It excludes retained geometry and driver overhead.
+
+| Display scale at 200 × 130 points | Native bytes | 2× supersampled bytes before filtering |
+|---|---:|---:|
+| 1× | 104,000 | 416,000 |
+| 2× | 416,000 | 1,664,000 |
+
+The renderer uses native resolution. On the mixed control at 1×, the native
+image and a 2× image averaged over 2 × 2 blocks covered 2,040 pixels in
+total (union). The mean absolute alpha difference was 3.84 out of 255.
+The maximum was 108.5, so individual edge pixels can differ visibly.
+Native sampling keeps the dot, lane ends and ring closure visible and
+uses one quarter of the raster memory. To repeat the comparison:
+
+```sh
+cargo test --locked -p ca-app --test minimap raster::compare_sampling -- --exact --ignored --nocapture
+```
+
+### Cached CPU results
+
+Same machine, compiler, test profile, fixtures and scale as the baseline.
+Both runs had 20 samples per phase. Every road mesh had **four vertices,
+six indices and 104 bytes**, with zero vector points. First paint and
+deletion each queued one 104,000-byte texture write. Unchanged frames and
+pan queued none. UI time includes rasterization and queuing the upload on
+a miss. GPU transfer time is outside this headless benchmark.
+
+Run 1, microseconds, median/p95:
+
+| Cells | Phase | Sync | UI | Road tessellation |
+|---:|---|---:|---:|---:|
+| 1k | First | 17.37/18.92 | 74.59/96.87 | 0.41/0.61 |
+| 1k | Unchanged | 0.05/0.07 | 5.73/10.85 | 0.37/0.47 |
+| 1k | Pan | 0.04/0.05 | 5.62/6.17 | 0.36/0.42 |
+| 1k | Delete | 13.11/13.93 | 61.53/63.30 | 0.38/0.46 |
+| 10k | First | 171.71/177.17 | 556.06/597.42 | 0.42/1.31 |
+| 10k | Unchanged | 0.06/0.15 | 5.88/8.15 | 0.37/0.42 |
+| 10k | Pan | 0.04/0.04 | 5.65/5.83 | 0.36/0.38 |
+| 10k | Delete | 167.22/172.17 | 541.79/546.57 | 0.40/0.44 |
+| 100k | First | 1869/1943 | 5438/6324 | 2.43/5.60 |
+| 100k | Unchanged | 0.17/0.40 | 9.19/35.59 | 0.38/0.62 |
+| 100k | Pan | 0.04/0.05 | 5.69/6.11 | 0.36/0.39 |
+| 100k | Delete | 1713/1772 | 5373/5415 | 1.77/4.47 |
+| 1M | First | 19964/21768 | 54276/56689 | 4.62/8.24 |
+| 1M | Unchanged | 0.30/0.66 | 26.88/47.89 | 0.43/0.47 |
+| 1M | Pan | 0.04/0.05 | 5.80/6.09 | 0.37/0.40 |
+| 1M | Delete | 19483/20739 | 54236/56940 | 4.58/8.56 |
+| 79 mixed | First | 4.72/5.94 | 60.45/72.30 | 0.40/0.63 |
+| 79 mixed | Unchanged | 0.05/0.09 | 5.77/6.17 | 0.35/0.42 |
+| 79 mixed | Pan | 0.03/0.05 | 5.61/5.78 | 0.35/0.37 |
+| 79 mixed | Delete | 4.53/5.27 | 59.82/67.02 | 0.38/0.43 |
+
+Run 2, one million cells, microseconds, median/p95:
+
+| Phase | Sync | UI | Road tessellation |
+|---|---:|---:|---:|
+| First | 19729/22751 | 53599/54907 | 4.76/6.57 |
+| Unchanged | 0.27/0.35 | 26.05/32.35 | 0.41/0.44 |
+| Pan | 0.04/0.05 | 5.90/6.28 | 0.38/0.40 |
+| Delete | 19228/19348 | 53562/53744 | 4.74/9.94 |
+
+The first paint and deletion still process all cells. On the million-cell
+map each takes about 54 ms in the UI plus 19–20 ms for geometry. For the
+79-cell mixed map, first paint costs more than the vector version. Its
+median UI time increased from 6.6 to 60–61 µs, while road tessellation
+decreased from 5.7 to 0.4 µs.

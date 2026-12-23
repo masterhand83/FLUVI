@@ -37,7 +37,7 @@ tests for the render queue are in `render.rs`.
 | [Theme and sky](development.md#theme-and-map-background) 24–45; [theme files](app-shell.md#ui-themes) | `themes/mod.rs`, `shell/themes.rs`, `control_panel.rs` | Core `map_background.rs`, `map_json.rs` |
 | [Road paint and resolution](development.md#road-appearance) 46–85 | `graphics.rs`, `control_panel.rs`, `render.rs` (`RoadControls`) | Core `geometry.rs` (`RoadPath`), `traffic.rs` (`lane_divider_dashed`); GPU `roads.rs`, `roads.wgsl` |
 | [Pan, zoom, hover and cell edits](development.md#camera-and-cell-interaction) 86–116 | `map.rs` (`MapInteraction`), `map/ink.rs` | Core `camera.rs`, `cell_index.rs` |
-| [Labels and minimap](development.md#map-labels-and-minimap) 985–1008 | `labels.rs`, `minimap.rs` | |
+| [Labels and minimap](development.md#map-labels-and-minimap) 985–1008 | `labels.rs`, `minimap.rs` (fit and input), `minimap/roads.rs` (texture and rasterizer) | |
 | [New, Open, Save and reset](development.md#map-files-and-session-replacement) 1009–1049 | `control_panel/constructor.rs`, `map_files.rs`, `app.rs` (`replace_map`), `map_session.rs` | Core `map_json.rs` (`MapDocument`) |
 | [Campus, legacy vertices and zones](development.md#campus-and-legacy-vertex-curves) 1050–1082 | `vertices.rs`, `background.rs`, `render.rs` (`BackgroundCallback`) | Core `campus.json`, `map_json.rs` (`StreetPlacement::cells`); GPU `background.rs`, `background.wgsl` |
 

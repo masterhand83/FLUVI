@@ -4,6 +4,8 @@ use eframe::egui;
 
 #[path = "minimap/benchmark.rs"]
 mod benchmark;
+#[path = "minimap/raster.rs"]
+mod raster;
 
 #[test]
 fn collapsed_overview_has_a_finite_location_and_cannot_pan() {
@@ -42,8 +44,8 @@ fn tiny_overview_paints_finite_roads_and_viewport() {
     let mut rectangles = 0;
     for shape in frame.shapes.iter().filter(|s| s.clip_rect == rect) {
         match &shape.shape {
-            egui::Shape::Path(path) => {
-                assert!(path.points.iter().all(|p| p.is_finite()));
+            egui::Shape::Mesh(mesh) => {
+                assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
                 roads += 1;
             }
             egui::Shape::Rect(r) => {

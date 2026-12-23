@@ -3,11 +3,14 @@ use crate::map::MapInteraction;
 use ca_core::{camera::WorldView, map_json::MapDocument};
 use eframe::egui;
 
+mod roads;
+
 pub struct Minimap {
     minimum: [f32; 2],
     maximum: [f32; 2],
     revision: Option<(u64, [f32; 2])>,
     paths: Vec<Vec<[f32; 2]>>,
+    roads: Option<roads::Layer>,
     grab: Option<[f32; 2]>,
 }
 
@@ -28,12 +31,15 @@ impl Minimap {
             maximum,
             revision: None,
             paths: vec![],
+            roads: None,
             grab: None,
         }
     }
 
     pub fn invalidate_geometry(&mut self) {
         self.revision = None;
+        self.paths.clear();
+        self.roads = None;
         self.grab = None;
     }
 
@@ -63,6 +69,7 @@ impl Minimap {
             }
         }
         if self.paths.is_empty() {
+            self.roads = None;
             self.minimum = [0.; 2];
             self.maximum = [1.; 2];
         }
@@ -140,19 +147,6 @@ impl Minimap {
                 self.grab = None;
             }
         });
-    }
-
-    fn paint_roads(&self, painter: &egui::Painter, fit: &Fit) {
-        let width = (fit.rect.width() / fit.view.span[0]).max(1.);
-        let stroke = egui::Stroke::new(width, egui::Color32::LIGHT_GRAY);
-        for path in &self.paths {
-            if let [point] = path.as_slice() {
-                painter.circle_filled(fit.screen_at(*point), width / 2., stroke.color);
-            } else {
-                let points = path.iter().map(|&p| fit.screen_at(p)).collect();
-                painter.add(egui::Shape::line(points, stroke));
-            }
-        }
     }
 
     /// A separate layer owns input, so minimap drags cannot reach map tools.

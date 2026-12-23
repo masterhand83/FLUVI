@@ -997,11 +997,11 @@ Street text follows an upright tangent. Building text uses the stored center.
 Text layout uses output pixels, independent of camera zoom, with a 12% dark
 rounded backdrop and a two-pixel dark halo.
 
-`ca-app::minimap::Minimap` retains street overview paths and fits them without
-changing their aspect ratio. Its foreground input layer blocks map tools.
+`ca-app::minimap::Minimap` fits street paths into a [cached road texture](minimap-performance.md)
+with a fixed aspect ratio. Its foreground input layer blocks map tools.
 Drag the viewport rectangle to pan with the original pointer offset, or press
 outside it to center the camera at that overview point. Camera zoom stays fixed;
-normal pan limits still apply. New/Open clears overview geometry and gestures.
+normal pan limits still apply. New/Open clears geometry, texture and gestures.
 
 Focused checks: `cargo test -p ca-app --test map_labels --test minimap
 --test control_panel` and `cargo test -p ca-core --test camera --test bezier`.
