@@ -2,6 +2,9 @@ use ca_app::{map::MapInteraction, minimap::Minimap};
 use ca_core::map_json::MapDocument;
 use eframe::egui;
 
+#[path = "minimap/benchmark.rs"]
+mod benchmark;
+
 #[test]
 fn overview_coordinates_and_drag_target_match_the_main_camera() {
     let overview = Minimap::new([0., 0.], [100., 50.]);

@@ -131,7 +131,7 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
 - Desktop builds, packaging and releases: `scripts/desktop_build.py`,
   `scripts/package_native.py`, `scripts/desktop_release.py` and corresponding
   `scripts/test_*.py` files. Packaged MCP: `scripts/check_packaged_mcp.py`.
-- Rendering measurements: [campus](campus-performance.md). CPU tick benchmarks
+- Rendering measurements: [campus](campus-performance.md), [minimap](minimap-performance.md). CPU tick benchmarks
   and GPU trial: [street updates](street-update-performance.md).
 
 ## Verification
