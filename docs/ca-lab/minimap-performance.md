@@ -196,7 +196,9 @@ Bézier lanes simplify their sampled cell centerline with Ramer–Douglas–Peuc
 Legacy curved streets use the full `StreetPlacement::cells` data as a bounded
 fallback. Display tolerance is **0.5 physical display pixels**, converted to
 world units from the fitted scale and `pixels_per_point`; paths resolve when
-that density changes. Lane separation is unchanged.
+that density changes. If enlarging a resize preview would exceed the error
+limit, the renderer refines the paths for another 50% growth. Straight roads
+need no refinement. Each lane retains its own path.
 
 World bounds always come from the full-resolution cell geometry with the
 existing 0.75 padding. They do not depend on simplification or retained points.

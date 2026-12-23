@@ -79,54 +79,51 @@ impl Minimap {
             min_width: 1.,
         };
         let mut destination = fit.rect;
-        let mut raster_key = None;
-        if let Some(layer) = &mut self.roads {
-            if layer.defer_resize(key, painter.ctx()) {
-                // The old image includes its own letterboxing. Map its world
-                // extent through the current fit instead of stretching it.
-                let old = fit.viewport(layer.view);
-                let projected_width = (fit.rect.width() / fit.view.span[0])
-                    .max(layer.key.min_width * old.width() / layer.key.logical.x);
-                if projected_width >= key.min_width {
-                    destination = old;
-                    key = layer.key;
-                } else {
-                    // Leave room for further shrinking without a write on each frame.
-                    key.min_width *= 1.5;
-                }
-            }
-            if layer.key != key {
-                raster_key = Some(key);
+        let mut tolerance = world_tolerance(fit, scale);
+        if let Some(layer) = &mut self.roads
+            && layer.defer_resize(key, painter.ctx())
+        {
+            // The old image includes its own letterboxing. Map its world
+            // extent through the current fit instead of stretching it.
+            let old = fit.viewport(layer.view);
+            let projected_width = (fit.rect.width() / fit.view.span[0])
+                .max(layer.key.min_width * old.width() / layer.key.logical.x);
+            if self.geometry.needs_refinement(tolerance) {
+                // Allow another 50% growth before the next preview upload.
+                tolerance /= 1.5;
+            } else if projected_width >= key.min_width {
+                destination = old;
+                key = layer.key;
+            } else {
+                // Leave room for further shrinking without a write on each frame.
+                key.min_width *= 1.5;
             }
         }
-        if let Some(next) = raster_key {
-            let tolerance = world_tolerance(fit, next.scale);
-            self.geometry.ensure(tolerance);
-            let image = rasterize(&self.geometry, fit, next);
-            let layer = self.roads.as_mut().expect("road layer");
-            if layer.key.size == next.size {
-                layer
-                    .texture
-                    .set_partial([0, 0], image, TextureOptions::LINEAR);
-            } else {
-                layer.texture.set(image, TextureOptions::LINEAR);
-            }
-            layer.key = next;
-            layer.view = fit.view;
-        } else if self.roads.is_none() {
-            let tolerance = world_tolerance(fit, key.scale);
+        if self.roads.as_ref().is_none_or(|layer| layer.key != key) {
             self.geometry.ensure(tolerance);
             let image = rasterize(&self.geometry, fit, key);
-            let texture =
-                painter
-                    .ctx()
-                    .load_texture("minimap roads", image, TextureOptions::LINEAR);
-            self.roads = Some(Layer {
-                key,
-                view: fit.view,
-                resize: None,
-                texture,
-            });
+            if let Some(layer) = &mut self.roads {
+                if layer.key.size == key.size {
+                    layer
+                        .texture
+                        .set_partial([0, 0], image, TextureOptions::LINEAR);
+                } else {
+                    layer.texture.set(image, TextureOptions::LINEAR);
+                }
+                layer.key = key;
+                layer.view = fit.view;
+            } else {
+                self.roads = Some(Layer {
+                    key,
+                    view: fit.view,
+                    resize: None,
+                    texture: painter.ctx().load_texture(
+                        "minimap roads",
+                        image,
+                        TextureOptions::LINEAR,
+                    ),
+                });
+            }
         }
         let layer = self.roads.as_ref().expect("road layer");
         painter.image(

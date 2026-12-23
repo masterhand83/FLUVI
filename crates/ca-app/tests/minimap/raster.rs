@@ -253,6 +253,28 @@ fn collapsed_minimap_skips_upload_and_large_image_stays_within_four_mib() {
 }
 
 #[test]
+fn growing_ring_refines_once_then_reuses_the_finer_preview() {
+    let mut scene = Scene::new();
+    let doc = MapDocument::parse(
+        r#"{"calles":[{"nombre":"Ring","tipo":"conexion","tamano":129,
+        "carriles":2,"geometryType":"roundabout","innerRadius":100,
+        "startAngle":37,"x":200,"y":100}]}"#,
+    )
+    .unwrap();
+    scene.rect.set_height(40.);
+    scene.overview.sync(&doc, 1, [0.; 2]);
+    let id = quad(&scene.frame(1.)).texture_id;
+    let low = scene.overview.geometry_stats().retained_endpoints;
+    scene.rect.set_height(150.);
+    let preview = scene.frame(1.01);
+    assert_eq!(upload(&preview).size, [200, 150]);
+    assert!(scene.overview.geometry_stats().retained_endpoints > low);
+    scene.rect.set_height(160.);
+    assert_reused(&scene.frame(1.02), id);
+    assert_eq!(upload(&scene.frame(2.)).size, [200, 160]);
+}
+
+#[test]
 fn display_scale_change_recomputes_simplified_geometry() {
     let mut scene = Scene::new();
     let doc = MapDocument::parse(

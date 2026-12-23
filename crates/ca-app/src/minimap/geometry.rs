@@ -95,20 +95,14 @@ impl Geometry {
             if lanes == 0 || length == 0 {
                 continue;
             }
-            if let Some(curve) = &road.bezier {
+            let kind = if let Some(curve) = &road.bezier {
                 for lane in 0..lanes {
                     for index in 0..length {
                         let point = curve.cell(lane, lanes, index).0;
                         bounds.include(shifted(point, shift));
                     }
                 }
-                geometry.sources.push(Source {
-                    kind: Kind::Bezier(curve.clone()),
-                    lanes,
-                    length,
-                    shift,
-                    paths: Vec::new(),
-                });
+                Kind::Bezier(curve.clone())
             } else if let Some(ring) = road.roundabout {
                 include_ring(
                     road,
@@ -119,13 +113,7 @@ impl Geometry {
                     &mut bounds,
                     &mut geometry.temporary_endpoints,
                 );
-                geometry.sources.push(Source {
-                    kind: Kind::Ring(road.clone()),
-                    lanes,
-                    length,
-                    shift,
-                    paths: Vec::new(),
-                });
+                Kind::Ring(road.clone())
             } else if road.legacy_vertices().is_some() {
                 let cells = road.cells(lanes, length);
                 geometry.temporary_endpoints = geometry.temporary_endpoints.max(2 * lanes * length);
@@ -134,13 +122,7 @@ impl Geometry {
                         bounds.include(shifted(point, shift));
                     }
                 }
-                geometry.sources.push(Source {
-                    kind: Kind::Legacy(road.clone()),
-                    lanes,
-                    length,
-                    shift,
-                    paths: Vec::new(),
-                });
+                Kind::Legacy(road.clone())
             } else {
                 for lane in 0..lanes {
                     let first = shift_point(road, lane, lanes, length, 0, shift);
@@ -155,7 +137,15 @@ impl Geometry {
                     };
                     geometry.fixed.push(path);
                 }
-            }
+                continue;
+            };
+            geometry.sources.push(Source {
+                kind,
+                lanes,
+                length,
+                shift,
+                paths: Vec::new(),
+            });
         }
         if geometry.is_empty() {
             geometry.minimum = [0.; 2];
@@ -169,6 +159,10 @@ impl Geometry {
 
     pub(super) fn is_empty(&self) -> bool {
         self.fixed.is_empty() && self.sources.is_empty()
+    }
+
+    pub(super) fn needs_refinement(&self, tolerance: f64) -> bool {
+        !self.sources.is_empty() && self.tolerance.is_none_or(|current| current > tolerance)
     }
 
     pub(super) fn ensure(&mut self, tolerance: f64) -> bool {
@@ -544,8 +538,8 @@ mod tests {
                     .collect();
                 for point in &path {
                     for (i, value) in point.iter().enumerate() {
-                        minimum[i] = minimum[i].min(value - PADDING);
-                        maximum[i] = maximum[i].max(value + PADDING);
+                        minimum[i] = minimum[i].min(value - 0.75);
+                        maximum[i] = maximum[i].max(value + 0.75);
                     }
                 }
                 if road.roundabout.is_some() {
@@ -561,8 +555,21 @@ mod tests {
         if path.len() == 1 {
             return f64::from(point[0] - path[0][0]).hypot(f64::from(point[1] - path[0][1]));
         }
+        // Independent oracle: use the triangle altitude for an interior foot.
+        let [x, y] = point.map(f64::from);
         path.windows(2)
-            .map(|pair| distance_sq(point, pair[0], pair[1]).sqrt())
+            .map(|pair| {
+                let [ax, ay] = pair[0].map(f64::from);
+                let [bx, by] = pair[1].map(f64::from);
+                let (dx, dy) = (bx - ax, by - ay);
+                if (x - ax) * dx + (y - ay) * dy <= 0. {
+                    (x - ax).hypot(y - ay)
+                } else if (x - bx) * dx + (y - by) * dy >= 0. {
+                    (x - bx).hypot(y - by)
+                } else {
+                    ((x - ax) * dy - (y - ay) * dx).abs() / dx.hypot(dy)
+                }
+            })
             .fold(f64::INFINITY, f64::min)
     }
 
@@ -631,8 +638,7 @@ mod tests {
             let mut counts = Vec::new();
             for ppp in [0.5, 1., 1.5, 2., 3.] {
                 let density = logical * ppp;
-                let tolerance = DISPLAY_ERROR_PIXELS / density;
-                geometry.ensure(tolerance);
+                geometry.ensure(tolerance_for_density(density));
                 let actual: Vec<&Vec<[f32; 2]>> = geometry.paths().collect();
                 assert_eq!(actual.len(), reference.len(), "{name} lanes");
                 let mut largest = 0_f64;
@@ -654,10 +660,7 @@ mod tests {
                     worst = largest;
                     worst_case = name;
                 }
-                assert!(
-                    largest <= DISPLAY_ERROR_PIXELS + 1e-3,
-                    "{name} ppp {ppp}: {largest} px"
-                );
+                assert!(largest <= 0.5, "{name} ppp {ppp}: {largest} px");
                 if name.contains("roundabout") {
                     assert!(
                         counts.windows(2).all(|pair| pair[1] >= pair[0]),

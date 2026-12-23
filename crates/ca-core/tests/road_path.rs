@@ -60,7 +60,14 @@ fn single_cell_lookup_matches_full_cell_geometry() {
     ]}"#,
     )
     .unwrap();
-    for (placement, street) in document.layout().iter().zip(document.model().streets()) {
+    let streets = document.layout();
+    assert_eq!(streets[0].cell_center(1, 2, 10, 9), Some([9.5, 1.5]));
+    assert_eq!(streets[1].cell_center(0, 2, 21, 0), Some([0.5, -0.5]));
+    // Outer lane radius 3.5, half a 22.5-degree cell past the start.
+    let [x, y] = streets[3].cell_center(1, 2, 16, 0).unwrap();
+    assert!((x - 43.43275).abs() < 0.00001);
+    assert!((y - 20.682816).abs() < 0.00001);
+    for (placement, street) in streets.iter().zip(document.model().streets()) {
         let lanes = street.config().carriles;
         let length = street.config().tamano;
         let geometry = placement.cells(lanes, length);
