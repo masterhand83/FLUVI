@@ -216,7 +216,7 @@ cargo test --locked -p ca-app --lib minimap::geometry -- --nocapture
 
 Same machine, compiler, test profile, fixtures and 200 × 130 minimap at scale
 1 as the cached baseline. The benchmark now prints `sync_endpoints`,
-`retained_endpoints`, and `temp_endpoints`. Final run, 20 samples per phase,
+`retained_endpoints`, and `temp_endpoints`. Representative run, 20 samples per phase,
 microseconds median/p95:
 
 | Cells | 03 cold sync | 04 cold sync | 03 first UI | 04 first UI | 03 points | 04 retained | 04 temp |
@@ -227,22 +227,37 @@ microseconds median/p95:
 | 1M | 19964/21768 | 221.21/277.92 | 54276/56689 | 1689.95/1766.06 | 1,000,000 | 8,000 | 0 |
 | 79 mixed | 4.72/5.94 | 3.70/3.92 | 60.45/72.30 | 63.33/71.50 | 81 | 53 | 23 |
 
-Earlier runs varied around these values (1M cold sync 221–249 µs, first UI
-1.68–1.72 ms, retained 8,000). For mixed, `sync_endpoints` is 1 after sync
+Repeat measurements for 1M cells (µs, median/p95):
+
+| Revision | Cold sync | First UI | Delete sync | Delete UI |
+|---|---:|---:|---:|---:|
+| 03 `2a0a4c1` | 20466/25185 | 54408/62744 | 20279/21434 | 54074/62834 |
+| 04 `7d4336f` run 1 | 216.59/236.55 | 1682/1836 | 278.27/297.63 | 1688/1789 |
+| 04 `7d4336f` run 2 | 220.05/254.04 | 1683/1754 | 281.40/380.24 | 1688/1748 |
+
+For mixed, `sync_endpoints` is 1 after sync
 because the one straight dot is fixed; resolution-dependent curve and ring
 paths resolve on the first paint, producing 53 retained endpoints with a
 23-point temporary lane buffer (the curve's 23 cell samples; RDP also uses a
-bit-packed `bool` mask per sample). Deleted-map rebuilds had a similar
+one-byte `bool` per sample and an index stack). Deleted-map rebuilds had a similar
 reduction: for 1M cells, sync was 277.48/329.02 and first UI 1701.28/1807.74 µs;
 for the mixed map without its dot, sync was 3.87/4.01 and first UI 62.83/66.66
 µs. Unchanged and pan frames still submit one quad with four vertices, six
 indices, 104 mesh bytes, and 5.5–6.4 µs median UI time.
 
+Each point or axis is two `f32` values (8 bytes). For 1M straight cells,
+03 retained 8,000,000 bytes of points and allocated 4,000 temporary bytes
+per street (250 centers and 250 axes). 04 retains 64,000 bytes and needs
+no temporary cell arrays. For the mixed map, retained point bytes fell
+from 648 to 424 and peak temporary point and axis bytes from 736 to 184.
+These counts exclude vector headers, spare capacity, curve definitions,
+simplification bookkeeping and the texture.
+
 Remaining cell-linear fallback: Bézier bounds and path simplification still
 visit every cell of each lane, but only retain one lane's temporary samples
 (length ≤ 2,500) at a time. Legacy curved streets still call the full
 `StreetPlacement::cells` fallback, holding at most `2 × lanes × length`
-temporary points (bounded by the map cell limit). Degenerate rings with fewer
+temporary points (at most 10 lanes × 2,500 cells × 2). Degenerate rings with fewer
 than three cells use the direct cell loop. Straight lanes and normal rings do
 not expand into cells; the million-cell straight fixture stays at 8,000 retained
 endpoints.
