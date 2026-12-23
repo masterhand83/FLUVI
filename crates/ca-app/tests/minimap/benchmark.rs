@@ -2,6 +2,9 @@ use super::*;
 use egui::{Rect, Shape, TextureId, epaint::Primitive, pos2, vec2};
 use std::time::{Duration, Instant};
 
+const SCREEN: egui::Vec2 = vec2(800., 600.);
+const OVERVIEW: egui::Vec2 = vec2(200., 130.);
+
 fn straight(lanes: usize) -> MapDocument {
     let streets: Vec<_> = (0..lanes)
         .map(|i| {
@@ -51,7 +54,7 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let mut map = MapInteraction::new([2510., 1600.], &[], vec![]);
-        map.prepare_view([800., 600.]);
+        map.prepare_view([SCREEN.x, SCREEN.y]);
         assert!(map.set_view([10., 10.], 100.));
         let mut harness = Self {
             ctx: egui::Context::default(),
@@ -67,18 +70,21 @@ impl Harness {
 
     fn paint(&mut self, overview: &mut Minimap) -> Sample {
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 600.))),
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
             ..Default::default()
         };
-        let rect = Rect::from_min_size(pos2(500., 400.), vec2(200., 130.));
+        let rect = Rect::from_min_size(pos2(500., 400.), OVERVIEW);
         let start = Instant::now();
-        let mut output = self.ctx.run(input, |ctx| {
+        let output = self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 overview.show(ui, rect, &mut self.map);
             });
         });
         let ui = start.elapsed();
+        self.measure_roads(output, ui)
+    }
 
+    fn measure_roads(&self, mut output: egui::FullOutput, ui: Duration) -> Sample {
         // This scene contains only the minimap. Panel, background, border and
         // camera use rectangles. The road layer uses paths/dots or an image.
         let mut work = Work::default();
@@ -200,7 +206,9 @@ fn run(name: &str, doc: MapDocument) {
     assert!(edited.delete_street(doc.layout().len() - 1));
     let mut ui = Harness::new();
     println!(
-        "{name}: lanes={lanes} cells={cells} 200x130 scale={}",
+        "{name}: lanes={lanes} cells={cells} {}x{} scale={}",
+        OVERVIEW.x,
+        OVERVIEW.y,
         ui.ctx.pixels_per_point()
     );
     let mut first = Vec::new();
