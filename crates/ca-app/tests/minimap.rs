@@ -6,6 +6,41 @@ use eframe::egui;
 mod benchmark;
 
 #[test]
+fn collapsed_overview_has_a_finite_location_and_cannot_pan() {
+    let overview = Minimap::new([10., 20.], [110., 70.]);
+    let mut map = MapInteraction::new([100., 50.], &[], vec![]);
+    let view = map.prepare_view([800., 400.]);
+    for size in [egui::vec2(0., 100.), egui::vec2(200., 0.), egui::Vec2::ZERO] {
+        let rect = egui::Rect::from_min_size(egui::pos2(10., 20.), size);
+        assert_eq!(overview.world_at(rect, rect.center()), [60., 45.]);
+        assert!(overview.viewport(rect, view).is_finite());
+        overview.move_camera(&mut map, rect, rect.min, [0.; 2]);
+        assert_eq!(map.camera().unwrap().view().origin, view.origin);
+    }
+}
+
+#[test]
+fn overview_centers_wide_tall_empty_and_shifted_maps() {
+    let rect = egui::Rect::from_min_size(egui::pos2(10., 20.), egui::vec2(100., 100.));
+    let wide = Minimap::new([0., 0.], [100., 50.]);
+    assert_eq!(wide.world_at(rect, rect.min), [0., -25.]);
+    let tall = Minimap::new([0., 0.], [50., 100.]);
+    assert_eq!(tall.world_at(rect, rect.max), [75., 100.]);
+
+    let mut overview = Minimap::default();
+    let dot = MapDocument::parse(
+        r#"{"calles":[{"nombre":"A","tipo":"conexion","tamano":1,"carriles":1,"x":0,"y":0}]}"#,
+    )
+    .unwrap();
+    overview.sync(&dot, 1, [10., -5.]);
+    // One cell at (0.5, 0.5), padded by 0.75 on each side.
+    assert_eq!(overview.world_at(rect, rect.min), [9.75, -5.25]);
+    assert_eq!(overview.world_at(rect, rect.max), [11.25, -3.75]);
+    overview.sync(&MapDocument::empty(), 2, [10., -5.]);
+    assert_eq!(overview.world_at(rect, rect.center()), [0.5, 0.5]);
+}
+
+#[test]
 fn overview_coordinates_and_drag_target_match_the_main_camera() {
     let overview = Minimap::new([0., 0.], [100., 50.]);
     let rect = egui::Rect::from_min_size(egui::pos2(10., 20.), egui::vec2(200., 100.));
@@ -45,7 +80,7 @@ fn dragging_the_viewport_keeps_the_pointer_grab_offset_and_does_not_edit_the_map
         modifiers: egui::Modifiers::NONE,
     };
     let mut run = |events| {
-        let _ = ctx.run(
+        ctx.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -66,15 +101,94 @@ fn dragging_the_viewport_keeps_the_pointer_grab_offset_and_does_not_edit_the_map
                     assert!(!frame.bulk_started);
                 });
             },
-        );
+        )
     };
-    run(vec![]);
+    // Wait for the foreground area's fade-in before checking stroke colors.
+    for _ in 0..12 {
+        run(vec![]);
+    }
     run(vec![egui::Event::PointerMoved(start), button(start, true)]);
-    run(vec![egui::Event::PointerMoved(end)]);
+    let drag = run(vec![egui::Event::PointerMoved(end)]);
+    let viewport = drag
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if r.stroke.color == egui::Color32::YELLOW => {
+                assert_eq!(shape.clip_rect, rect);
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(viewport.center(), egui::pos2(720., 340.));
     run(vec![button(end, false)]);
     let camera = map.camera().unwrap();
     let center = camera.screen_to_world([400., 200.]);
     assert!((center[0] - 60.).abs() < 1e-4);
     assert!((center[1] - 30.).abs() < 1e-4);
     assert_eq!(map.selected(), None);
+}
+
+#[test]
+fn click_recenters_without_zoom_and_cancelled_drags_do_not_resume() {
+    let rect = egui::Rect::from_min_size(egui::pos2(50., 50.), egui::vec2(200., 100.));
+    let start = egui::pos2(210., 100.);
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for (focused, events, replace) in [
+        (true, vec![escape], false),
+        (false, vec![], false),
+        (true, vec![], true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut map = MapInteraction::new([100., 50.], &[], vec![]);
+        map.prepare_view([800., 400.]);
+        assert!(map.set_view([50., 25.], 40.));
+        let mut minimap = Minimap::new([0., 0.], [100., 50.]);
+        let mut frame = |overview: &mut Minimap, focused, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    focused,
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| overview.show(ui, rect, &mut map));
+                },
+            );
+            map.camera().unwrap().view()
+        };
+        frame(&mut minimap, true, vec![]);
+        let centered = frame(
+            &mut minimap,
+            true,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(centered.origin, [60., 15.]);
+        assert_eq!(centered.span, [40., 20.]);
+        if replace {
+            minimap.invalidate_geometry();
+            minimap.sync(&MapDocument::empty(), 0, [0.; 2]);
+        }
+        frame(&mut minimap, focused, events);
+        let moved = frame(
+            &mut minimap,
+            true,
+            vec![egui::Event::PointerMoved(rect.center())],
+        );
+        assert_eq!(moved, centered);
+    }
 }
