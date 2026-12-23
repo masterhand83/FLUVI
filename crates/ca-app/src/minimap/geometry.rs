@@ -1,5 +1,6 @@
 //! Resolution-dependent road centerlines for the minimap.
 use ca_core::bezier::BezierCurve;
+use ca_core::geometry::StraightRoad;
 use ca_core::map_json::{MapDocument, StreetPlacement};
 use ca_core::streets::RoundaboutDraft;
 
@@ -54,6 +55,7 @@ pub(super) struct Geometry {
 }
 
 enum Kind {
+    Diagonal(StraightRoad, f64),
     Ring(StreetPlacement),
     Bezier(BezierCurve),
     Legacy(StreetPlacement),
@@ -95,6 +97,7 @@ impl Geometry {
             if lanes == 0 || length == 0 {
                 continue;
             }
+            let mut paths = Vec::new();
             let kind = if let Some(curve) = &road.bezier {
                 for lane in 0..lanes {
                     for index in 0..length {
@@ -124,27 +127,35 @@ impl Geometry {
                 }
                 Kind::Legacy(road.clone())
             } else {
+                let line = road.straight_road().expect("constant heading");
+                let mut diagonal = false;
                 for lane in 0..lanes {
-                    let first = shift_point(road, lane, lanes, length, 0, shift);
-                    let path = if length == 1 {
-                        bounds.include(first);
-                        vec![first]
-                    } else {
-                        let last = shift_point(road, lane, lanes, length, length - 1, shift);
-                        bounds.include(first);
+                    let first = shifted(line.center(lane, 0), shift);
+                    bounds.include(first);
+                    if length > 1 {
+                        let last = shifted(line.center(lane, length - 1), shift);
                         bounds.include(last);
-                        vec![first, last]
-                    };
-                    geometry.fixed.push(path);
+                        diagonal |= length > 2 && first[0] != last[0] && first[1] != last[1];
+                        geometry.fixed.push(vec![first, last]);
+                    } else {
+                        geometry.fixed.push(vec![first]);
+                    }
                 }
-                continue;
+                if !diagonal {
+                    continue;
+                }
+                // Rounding the centers and then adding the shift can make a
+                // diagonal non-collinear. Keep its compact definition for zoom.
+                paths = geometry.fixed.split_off(geometry.fixed.len() - lanes);
+                let error = rounding_bound(road.origin, length + lanes, shift);
+                Kind::Diagonal(line, error)
             };
             geometry.sources.push(Source {
                 kind,
                 lanes,
                 length,
                 shift,
-                paths: Vec::new(),
+                paths,
             });
         }
         if geometry.is_empty() {
@@ -175,8 +186,30 @@ impl Geometry {
         }
         let mut temporary = self.temporary_endpoints;
         for source in &mut self.sources {
+            if let Kind::Diagonal(_, error) = source.kind
+                && error <= tolerance
+                && source.paths.iter().all(|path| path.len() == 2)
+            {
+                continue;
+            }
             source.paths.clear();
             let (paths, peak) = match &source.kind {
+                Kind::Diagonal(line, error) => {
+                    let length = source.length;
+                    let sample = *error > tolerance;
+                    let paths = (0..source.lanes)
+                        .map(|lane| {
+                            let point = |i| shifted(line.center(lane, i), source.shift);
+                            if sample {
+                                let raw: Vec<_> = (0..length).map(point).collect();
+                                simplify(&raw, tolerance)
+                            } else {
+                                vec![point(0), point(length - 1)]
+                            }
+                        })
+                        .collect();
+                    (paths, if sample { length } else { 0 })
+                }
                 Kind::Ring(placement) => (
                     ring_paths(
                         placement,
@@ -218,6 +251,14 @@ impl Geometry {
             temporary_endpoints: self.temporary_endpoints,
         }
     }
+}
+
+// Allow one rounding at the cell center and one after translation, for
+// both the sample and its chord, on both axes.
+fn rounding_bound(origin: [f64; 2], span: usize, shift: [f32; 2]) -> f64 {
+    let magnitude = origin[0].abs().max(origin[1].abs()) + span as f64;
+    let translation = f64::from(shift[0].abs().max(shift[1].abs()));
+    2. * f64::from(f32::EPSILON) * (2. * magnitude + translation)
 }
 
 fn shift_point(
@@ -289,7 +330,8 @@ fn ring_paths(
     let mut paths = Vec::with_capacity(lanes);
     for lane in 0..lanes {
         let radius = ring.inner_radius + lane as f64 + 0.5;
-        let step = ring_step(radius, length, tolerance);
+        let rounding = rounding_bound(ring.center, radius.ceil() as usize, shift);
+        let step = ring_step(radius, length, tolerance - rounding);
         if length == 0 {
             continue;
         }
@@ -492,6 +534,14 @@ mod tests {
                 [-8., 3.],
             ),
             (
+                "large-coordinate diagonal",
+                parse(
+                    r#"{"calles":[{"nombre":"Diagonal","tipo":"conexion","tamano":3,
+                    "carriles":1,"x":655360,"y":0,"angulo":-45}]}"#,
+                ),
+                [0., 0.],
+            ),
+            (
                 "short road",
                 parse(
                     r#"{"calles":[{"nombre":"Short","tipo":"conexion","tamano":2,
@@ -551,12 +601,12 @@ mod tests {
         (paths, minimum, maximum)
     }
 
-    fn distance_to_polyline(point: [f32; 2], path: &[[f32; 2]]) -> f64 {
+    fn distance_to_polyline(point: [f64; 2], path: &[[f32; 2]]) -> f64 {
+        let [x, y] = point;
         if path.len() == 1 {
-            return f64::from(point[0] - path[0][0]).hypot(f64::from(point[1] - path[0][1]));
+            return (x - f64::from(path[0][0])).hypot(y - f64::from(path[0][1]));
         }
         // Independent oracle: use the triangle altitude for an interior foot.
-        let [x, y] = point.map(f64::from);
         path.windows(2)
             .map(|pair| {
                 let [ax, ay] = pair[0].map(f64::from);
@@ -575,16 +625,15 @@ mod tests {
 
     fn polyline_distance(from: &[[f32; 2]], to: &[[f32; 2]]) -> f64 {
         if from.len() == 1 {
-            return distance_to_polyline(from[0], to);
+            return distance_to_polyline(from[0].map(f64::from), to);
         }
         let mut maximum: f64 = 0.;
         for pair in from.windows(2) {
             for step in 0..=32 {
-                let t = step as f32 / 32.;
-                let point = [
-                    pair[0][0] + (pair[1][0] - pair[0][0]) * t,
-                    pair[0][1] + (pair[1][1] - pair[0][1]) * t,
-                ];
+                let t = f64::from(step) / 32.;
+                let point = std::array::from_fn(|i| {
+                    f64::from(pair[0][i]) * (1. - t) + f64::from(pair[1][i]) * t
+                });
                 maximum = maximum.max(distance_to_polyline(point, to));
             }
         }

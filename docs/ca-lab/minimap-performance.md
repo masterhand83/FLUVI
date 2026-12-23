@@ -197,13 +197,20 @@ Legacy curved streets use the full `StreetPlacement::cells` data as a bounded
 fallback. Display tolerance is **0.5 physical display pixels**, converted to
 world units from the fitted scale and `pixels_per_point`; paths resolve when
 that density changes. If enlarging a resize preview would exceed the error
-limit, the renderer refines the paths for another 50% growth. Straight roads
+limit, the renderer refines the paths for another 50% growth. Axis-aligned roads
 need no refinement. Each lane retains its own path.
+
+At large coordinates, rounding to `f32` can move the middle cell of a
+diagonal away from its endpoint chord. If the estimated rounding error
+exceeds the tolerance, sample and simplify one lane at a time (at most
+2,500 temporary points). The three-cell −45° test at (131072, 0) needs
+its middle point at 3×, where the endpoint chord alone misses by 0.735 px.
+Rings subtract the rounding allowance before selecting the angular step.
 
 World bounds always come from the full-resolution cell geometry with the
 existing 0.75 padding. They do not depend on simplification or retained points.
 The synthetic comparison uses independent `StreetPlacement::cells` reference
-samples for tight curves, inflections, shifted lanes, small and large
+samples for tight curves, inflections, shifted lanes, a distant diagonal, small and large
 roundabouts, short roads, single cells, and legacy curves at 0.5×, 1×, 1.5×, 2×
 and 3× display scale. The maximum measured deviation was **0.4982 physical
 pixels** on the shifted three-lane curve; every case was within 0.5 pixels, with
@@ -260,6 +267,6 @@ visit every cell of each lane, but only retain one lane's temporary samples
 (length ≤ 2,500) at a time. Legacy curved streets still call the full
 `StreetPlacement::cells` fallback, holding at most `2 × lanes × length`
 temporary points (at most 10 lanes × 2,500 cells × 2). Degenerate rings with fewer
-than three cells use the direct cell loop. Straight lanes and normal rings do
-not expand into cells; the million-cell straight fixture stays at 8,000 retained
+than three cells use the direct cell loop. Axis-aligned lanes and normal rings
+avoid full cell grids; the million-cell straight fixture stays at 8,000 retained
 endpoints.

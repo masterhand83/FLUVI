@@ -1000,8 +1000,8 @@ rounded backdrop and a two-pixel dark halo.
 `ca-app::minimap::Minimap` fits street paths into a [cached road texture](minimap-performance.md)
 with a fixed aspect ratio. `minimap/geometry.rs` keeps compact road sources and
 resolves paths at the current physical density with a maximum deviation of 0.5
-display pixels. Straight lanes retain only their first and last cell centers, or
-one dot, rings select segments by projected radius and close the seam, Bézier
+display pixels. Straight lanes use endpoints or a dot unless coordinate rounding
+requires more samples. Rings use projected radius and close the seam. Bézier
 lanes simplify sampled cell paths, and legacy curves use a bounded cell fallback.
 World bounds use full-resolution cell extrema plus the existing 0.75 padding and
 stay independent of simplification. `Minimap::geometry_stats` reports retained

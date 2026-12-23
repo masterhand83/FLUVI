@@ -111,7 +111,36 @@ pub fn initialize_vertices(length: usize) -> Vec<Vertex> {
         .collect()
 }
 
+/// Constant-heading geometry without the editor's vertex list.
+#[derive(Clone, Copy)]
+pub struct StraightRoad {
+    origin: [f64; 2],
+    axis: [f64; 2],
+}
+
+impl StraightRoad {
+    pub fn center(self, lane: usize, index: usize) -> [f32; 2] {
+        lane_center(
+            self.origin,
+            self.axis,
+            lane as f64 + 0.5,
+            index as f64 + 0.5,
+        )
+    }
+}
+
 impl StreetPlacement {
+    pub fn straight_road(&self) -> Option<StraightRoad> {
+        if self.bezier.is_some() || self.roundabout.is_some() || self.legacy_vertices().is_some() {
+            return None;
+        }
+        let rad = -self.angle_degrees.to_radians();
+        Some(StraightRoad {
+            origin: self.origin,
+            axis: [rad.cos(), rad.sin()],
+        })
+    }
+
     pub fn set_vertex_offset(&mut self, vertex: usize, offset: f64) -> bool {
         if self.bezier.is_some()
             || self.roundabout.is_some()
@@ -180,21 +209,16 @@ impl StreetPlacement {
         if let Some(ring) = self.roundabout {
             return Some(ring_cell(ring, lane, length, index).0);
         }
-        let curved = self.legacy_vertices().is_some();
-        if !curved {
-            let rad = -self.angle_degrees.to_radians();
-            let axis = [rad.cos(), rad.sin()];
-            return Some(straight_center(
-                self.origin,
-                axis,
-                false,
-                lane,
-                lanes,
-                index,
-            ));
+        if let Some(road) = self.straight_road() {
+            return Some(road.center(lane, index));
         }
+        let (prefix, axis) = self.legacy_frames(length).nth(index)?;
+        Some(legacy_center(prefix, axis, lane, lanes))
+    }
+
+    fn legacy_frames(&self, length: usize) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
         let mut prefix = self.origin;
-        for i in 0..=index {
+        (0..length).map(move |i| {
             let rad = -self.angle_at(i).to_radians();
             let axis = [rad.cos(), rad.sin()];
             if i > 0 {
@@ -202,11 +226,8 @@ impl StreetPlacement {
                     prefix[coordinate] += axis[coordinate];
                 }
             }
-            if i == index {
-                return Some(straight_center(prefix, axis, true, lane, lanes, index));
-            }
-        }
-        None
+            (prefix, axis)
+        })
     }
 
     /// Update fixed-size street storage without allocating during a drag.
@@ -230,18 +251,18 @@ impl StreetPlacement {
             }
             return;
         }
-        let mut prefix = self.origin;
-        let curved = self.legacy_vertices().is_some();
-        for index in 0..length {
-            let rad = -self.angle_at(index).to_radians();
-            let axis = [rad.cos(), rad.sin()];
-            if curved && index > 0 {
-                for i in 0..2 {
-                    prefix[i] += axis[i];
+        if let Some(road) = self.straight_road() {
+            for lane in 0..lanes {
+                axes[lane].fill(road.axis.map(|v| v as f32));
+                for index in 0..length {
+                    centers[lane][index] = road.center(lane, index);
                 }
             }
+            return;
+        }
+        for (index, (prefix, axis)) in self.legacy_frames(length).enumerate() {
             for lane in 0..lanes {
-                centers[lane][index] = straight_center(prefix, axis, curved, lane, lanes, index);
+                centers[lane][index] = legacy_center(prefix, axis, lane, lanes);
                 axes[lane][index] = axis.map(|v| v as f32);
             }
         }
@@ -266,20 +287,11 @@ fn ring_cell(
     )
 }
 
-fn straight_center(
-    prefix: [f64; 2],
-    axis: [f64; 2],
-    curved: bool,
-    lane: usize,
-    lanes: usize,
-    index: usize,
-) -> [f32; 2] {
+fn legacy_center(prefix: [f64; 2], axis: [f64; 2], lane: usize, lanes: usize) -> [f32; 2] {
+    lane_center(prefix, axis, lane as f64 - (lanes as f64 - 1.0) / 2.0, 0.5)
+}
+
+fn lane_center(prefix: [f64; 2], axis: [f64; 2], lateral: f64, forward: f64) -> [f32; 2] {
     let normal = [-axis[1], axis[0]];
-    let lateral = if curved {
-        lane as f64 - (lanes as f64 - 1.0) / 2.0
-    } else {
-        lane as f64 + 0.5
-    };
-    let forward = if curved { 0.5 } else { index as f64 + 0.5 };
     std::array::from_fn(|i| (prefix[i] + axis[i] * forward + normal[i] * lateral) as f32)
 }
