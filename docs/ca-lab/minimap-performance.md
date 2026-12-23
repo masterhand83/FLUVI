@@ -185,3 +185,64 @@ map each takes about 54 ms in the UI plus 19–20 ms for geometry. For the
 79-cell mixed map, first paint costs more than the vector version. Its
 median UI time increased from 6.6 to 60–61 µs, while road tessellation
 decreased from 5.7 to 0.4 µs.
+
+## Simplified road geometry
+
+`minimap/geometry.rs` keeps compact lane sources in `Minimap::sync`. Straight
+lanes retain the first and last cell centers, or one point for a single cell.
+Rings calculate bounds from the full cell extrema, choose a segment step from
+the projected radius, and retain selected cell centers plus the closing seam.
+Bézier lanes simplify their sampled cell centerline with Ramer–Douglas–Peucker.
+Legacy curved streets use the full `StreetPlacement::cells` data as a bounded
+fallback. Display tolerance is **0.5 physical display pixels**, converted to
+world units from the fitted scale and `pixels_per_point`; paths resolve when
+that density changes. Lane separation is unchanged.
+
+World bounds always come from the full-resolution cell geometry with the
+existing 0.75 padding. They do not depend on simplification or retained points.
+The synthetic comparison uses independent `StreetPlacement::cells` reference
+samples for tight curves, inflections, shifted lanes, small and large
+roundabouts, short roads, single cells, and legacy curves at 0.5×, 1×, 1.5×, 2×
+and 3× display scale. The maximum measured deviation was **0.4982 physical
+pixels** on the shifted three-lane curve; every case was within 0.5 pixels, with
+no exceptions. Lane endpoints, ring closures, and bounds matched the reference
+exactly. Repeat with:
+
+```sh
+cargo test --locked -p ca-app --lib minimap::geometry -- --nocapture
+```
+
+### Rebuild comparison with 03
+
+Same machine, compiler, test profile, fixtures and 200 × 130 minimap at scale
+1 as the cached baseline. The benchmark now prints `sync_endpoints`,
+`retained_endpoints`, and `temp_endpoints`. Final run, 20 samples per phase,
+microseconds median/p95:
+
+| Cells | 03 cold sync | 04 cold sync | 03 first UI | 04 first UI | 03 points | 04 retained | 04 temp |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1k | 17.37/18.92 | 0.31/0.42 | 74.59/96.87 | 16.77/18.42 | 1,000 | 8 | 0 |
+| 10k | 171.71/177.17 | 2.53/4.02 | 556.06/597.42 | 29.67/32.92 | 10,000 | 80 | 0 |
+| 100k | 1869/1943 | 21.79/28.13 | 5438/6324 | 179.23/191.40 | 100,000 | 800 | 0 |
+| 1M | 19964/21768 | 221.21/277.92 | 54276/56689 | 1689.95/1766.06 | 1,000,000 | 8,000 | 0 |
+| 79 mixed | 4.72/5.94 | 3.70/3.92 | 60.45/72.30 | 63.33/71.50 | 81 | 53 | 23 |
+
+Earlier runs varied around these values (1M cold sync 221–249 µs, first UI
+1.68–1.72 ms, retained 8,000). For mixed, `sync_endpoints` is 1 after sync
+because the one straight dot is fixed; resolution-dependent curve and ring
+paths resolve on the first paint, producing 53 retained endpoints with a
+23-point temporary lane buffer (the curve's 23 cell samples; RDP also uses a
+bit-packed `bool` mask per sample). Deleted-map rebuilds had a similar
+reduction: for 1M cells, sync was 277.48/329.02 and first UI 1701.28/1807.74 µs;
+for the mixed map without its dot, sync was 3.87/4.01 and first UI 62.83/66.66
+µs. Unchanged and pan frames still submit one quad with four vertices, six
+indices, 104 mesh bytes, and 5.5–6.4 µs median UI time.
+
+Remaining cell-linear fallback: Bézier bounds and path simplification still
+visit every cell of each lane, but only retain one lane's temporary samples
+(length ≤ 2,500) at a time. Legacy curved streets still call the full
+`StreetPlacement::cells` fallback, holding at most `2 × lanes × length`
+temporary points (bounded by the map cell limit). Degenerate rings with fewer
+than three cells use the direct cell loop. Straight lanes and normal rings do
+not expand into cells; the million-cell straight fixture stays at 8,000 retained
+endpoints.

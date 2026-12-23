@@ -1,3 +1,4 @@
+use super::geometry::Geometry;
 use super::{Fit, Minimap};
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, TextureOptions, Vec2};
 
@@ -59,7 +60,7 @@ impl Layer {
 
 impl Minimap {
     pub(super) fn paint_roads(&mut self, painter: &egui::Painter, fit: &Fit) {
-        let Some(geometry) = self.revision.filter(|_| !self.paths.is_empty()) else {
+        let Some(geometry) = self.revision.filter(|_| !self.geometry.is_empty()) else {
             return;
         };
         let logical = fit.rect.size();
@@ -78,47 +79,56 @@ impl Minimap {
             min_width: 1.,
         };
         let mut destination = fit.rect;
-        let layer = match &mut self.roads {
-            Some(layer) => {
-                if layer.defer_resize(key, painter.ctx()) {
-                    // The old image includes its own letterboxing. Map its world
-                    // extent through the current fit instead of stretching it.
-                    let old = fit.viewport(layer.view);
-                    let projected_width = (fit.rect.width() / fit.view.span[0])
-                        .max(layer.key.min_width * old.width() / layer.key.logical.x);
-                    if projected_width >= key.min_width {
-                        destination = old;
-                        key = layer.key;
-                    } else {
-                        // Leave room for further shrinking without a write on each frame.
-                        key.min_width *= 1.5;
-                    }
+        let mut raster_key = None;
+        if let Some(layer) = &mut self.roads {
+            if layer.defer_resize(key, painter.ctx()) {
+                // The old image includes its own letterboxing. Map its world
+                // extent through the current fit instead of stretching it.
+                let old = fit.viewport(layer.view);
+                let projected_width = (fit.rect.width() / fit.view.span[0])
+                    .max(layer.key.min_width * old.width() / layer.key.logical.x);
+                if projected_width >= key.min_width {
+                    destination = old;
+                    key = layer.key;
+                } else {
+                    // Leave room for further shrinking without a write on each frame.
+                    key.min_width *= 1.5;
                 }
-                if layer.key != key {
-                    let image = rasterize(&self.paths, fit, key);
-                    if layer.key.size == key.size {
-                        layer
-                            .texture
-                            .set_partial([0, 0], image, TextureOptions::LINEAR);
-                    } else {
-                        layer.texture.set(image, TextureOptions::LINEAR);
-                    }
-                    layer.key = key;
-                    layer.view = fit.view;
-                }
-                layer
             }
-            None => self.roads.insert(Layer {
+            if layer.key != key {
+                raster_key = Some(key);
+            }
+        }
+        if let Some(next) = raster_key {
+            let tolerance = world_tolerance(fit, next.scale);
+            self.geometry.ensure(tolerance);
+            let image = rasterize(&self.geometry, fit, next);
+            let layer = self.roads.as_mut().expect("road layer");
+            if layer.key.size == next.size {
+                layer
+                    .texture
+                    .set_partial([0, 0], image, TextureOptions::LINEAR);
+            } else {
+                layer.texture.set(image, TextureOptions::LINEAR);
+            }
+            layer.key = next;
+            layer.view = fit.view;
+        } else if self.roads.is_none() {
+            let tolerance = world_tolerance(fit, key.scale);
+            self.geometry.ensure(tolerance);
+            let image = rasterize(&self.geometry, fit, key);
+            let texture =
+                painter
+                    .ctx()
+                    .load_texture("minimap roads", image, TextureOptions::LINEAR);
+            self.roads = Some(Layer {
                 key,
                 view: fit.view,
                 resize: None,
-                texture: painter.ctx().load_texture(
-                    "minimap roads",
-                    rasterize(&self.paths, fit, key),
-                    TextureOptions::LINEAR,
-                ),
-            }),
-        };
+                texture,
+            });
+        }
+        let layer = self.roads.as_ref().expect("road layer");
         painter.image(
             layer.texture.id(),
             destination,
@@ -128,7 +138,12 @@ impl Minimap {
     }
 }
 
-fn rasterize(paths: &[Vec<[f32; 2]>], fit: &Fit, key: Key) -> ColorImage {
+fn world_tolerance(fit: &Fit, scale: f32) -> f64 {
+    let physical = f64::from(fit.rect.width() / fit.view.span[0]) * f64::from(scale);
+    super::geometry::tolerance_for_density(physical)
+}
+
+fn rasterize(geometry: &Geometry, fit: &Fit, key: Key) -> ColorImage {
     let mut image = ColorImage::filled(key.size, Color32::TRANSPARENT);
     let pixels = Vec2::new(key.size[0] as f32, key.size[1] as f32);
     let local = Fit {
@@ -137,7 +152,7 @@ fn rasterize(paths: &[Vec<[f32; 2]>], fit: &Fit, key: Key) -> ColorImage {
     };
     let width = (key.logical.x / fit.view.span[0]).max(key.min_width);
     let radius = (width * (pixels / key.logical).min_elem()).max(1.) * 0.5;
-    for path in paths {
+    for path in geometry.paths() {
         let mut points = path.iter().map(|&p| local.screen_at(p));
         let Some(mut a) = points.next() else { continue };
         if path.len() == 1 {

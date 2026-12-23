@@ -3,13 +3,14 @@ use crate::map::MapInteraction;
 use ca_core::{camera::WorldView, map_json::MapDocument};
 use eframe::egui;
 
+mod geometry;
 mod roads;
+use geometry::Geometry;
+pub use geometry::GeometryStats;
 
 pub struct Minimap {
-    minimum: [f32; 2],
-    maximum: [f32; 2],
+    geometry: Geometry,
     revision: Option<(u64, [f32; 2])>,
-    paths: Vec<Vec<[f32; 2]>>,
     roads: Option<roads::Layer>,
     grab: Option<[f32; 2]>,
 }
@@ -21,16 +22,25 @@ impl Default for Minimap {
 }
 
 impl Minimap {
+    /// Visit shifted world-space lanes resolved for a physical display density.
+    pub fn visit_lanes(&mut self, pixels_per_world: f32, mut visit: impl FnMut(&[[f32; 2]])) {
+        let tolerance = geometry::tolerance_for_density(f64::from(pixels_per_world));
+        if self.geometry.ensure(tolerance) {
+            self.roads = None;
+        }
+        for path in self.geometry.paths() {
+            visit(path);
+        }
+    }
+
     pub fn captures(&self, ctx: &egui::Context, rect: egui::Rect) -> bool {
         self.grab.is_some()
             || ctx.input(|i| i.pointer.interact_pos().is_some_and(|p| rect.contains(p)))
     }
     pub fn new(minimum: [f32; 2], maximum: [f32; 2]) -> Self {
         Self {
-            minimum,
-            maximum,
+            geometry: Geometry::new(minimum, maximum),
             revision: None,
-            paths: vec![],
             roads: None,
             grab: None,
         }
@@ -38,7 +48,7 @@ impl Minimap {
 
     pub fn invalidate_geometry(&mut self) {
         self.revision = None;
-        self.paths.clear();
+        self.geometry.invalidate();
         self.roads = None;
         self.grab = None;
     }
@@ -47,33 +57,15 @@ impl Minimap {
         if self.revision == Some((revision, shift)) {
             return;
         }
-        self.paths.clear();
-        self.minimum = [f32::INFINITY; 2];
-        self.maximum = [f32::NEG_INFINITY; 2];
-        for (road, model) in document.layout().iter().zip(document.model().streets()) {
-            let geometry = road.cells(model.config().carriles, model.config().tamano);
-            for lane in geometry.centers {
-                let mut path = Vec::with_capacity(lane.len() + 1);
-                for point in lane {
-                    let point = std::array::from_fn(|i| point[i] + shift[i]);
-                    for (i, value) in point.into_iter().enumerate() {
-                        self.minimum[i] = self.minimum[i].min(value - 0.75);
-                        self.maximum[i] = self.maximum[i].max(value + 0.75);
-                    }
-                    path.push(point);
-                }
-                if road.roundabout.is_some() {
-                    path.push(path[0]);
-                }
-                self.paths.push(path);
-            }
-        }
-        if self.paths.is_empty() {
+        self.geometry = Geometry::build(document, shift);
+        if self.geometry.is_empty() {
             self.roads = None;
-            self.minimum = [0.; 2];
-            self.maximum = [1.; 2];
         }
         self.revision = Some((revision, shift));
+    }
+
+    pub fn geometry_stats(&self) -> GeometryStats {
+        self.geometry.stats()
     }
 
     /// Fit the overview without distorting world distances.
@@ -81,14 +73,15 @@ impl Minimap {
         if !rect.is_positive() || !rect.is_finite() {
             return None;
         }
-        let extent: [f32; 2] = std::array::from_fn(|i| self.maximum[i] - self.minimum[i]);
+        let extent: [f32; 2] =
+            std::array::from_fn(|i| self.geometry.maximum[i] - self.geometry.minimum[i]);
         let scale = (rect.width() / extent[0]).min(rect.height() / extent[1]);
         let span = [rect.width() / scale, rect.height() / scale];
         if !span.iter().all(|s| s.is_finite() && *s > 0.) {
             return None;
         }
         let view = WorldView {
-            origin: std::array::from_fn(|i| self.minimum[i] + (extent[i] - span[i]) / 2.),
+            origin: std::array::from_fn(|i| self.geometry.minimum[i] + (extent[i] - span[i]) / 2.),
             span,
         };
         Some(Fit { rect, view })
@@ -97,7 +90,7 @@ impl Minimap {
     /// A collapsed overview has no pointer scale. Return the world center.
     pub fn world_at(&self, rect: egui::Rect, point: egui::Pos2) -> [f32; 2] {
         self.fit(rect).map_or_else(
-            || std::array::from_fn(|i| self.minimum[i].midpoint(self.maximum[i])),
+            || std::array::from_fn(|i| self.geometry.minimum[i].midpoint(self.geometry.maximum[i])),
             |fit| fit.world_at(point),
         )
     }

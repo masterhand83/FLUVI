@@ -1,5 +1,6 @@
 //! Legacy vertex integration. f64 preserves v1's cumulative coordinate order.
 use crate::map_json::StreetPlacement;
+use crate::streets::RoundaboutDraft;
 
 #[derive(Clone, Debug)]
 pub struct Vertex {
@@ -162,6 +163,52 @@ impl StreetPlacement {
         geometry
     }
 
+    /// One cell center in the same coordinates as `cells`, without allocating the grid.
+    pub fn cell_center(
+        &self,
+        lane: usize,
+        lanes: usize,
+        length: usize,
+        index: usize,
+    ) -> Option<[f32; 2]> {
+        if lane >= lanes || index >= length {
+            return None;
+        }
+        if let Some(curve) = &self.bezier {
+            return Some(curve.cell(lane, lanes, index).0);
+        }
+        if let Some(ring) = self.roundabout {
+            return Some(ring_cell(ring, lane, length, index).0);
+        }
+        let curved = self.legacy_vertices().is_some();
+        if !curved {
+            let rad = -self.angle_degrees.to_radians();
+            let axis = [rad.cos(), rad.sin()];
+            return Some(straight_center(
+                self.origin,
+                axis,
+                false,
+                lane,
+                lanes,
+                index,
+            ));
+        }
+        let mut prefix = self.origin;
+        for i in 0..=index {
+            let rad = -self.angle_at(i).to_radians();
+            let axis = [rad.cos(), rad.sin()];
+            if i > 0 {
+                for coordinate in 0..2 {
+                    prefix[coordinate] += axis[coordinate];
+                }
+            }
+            if i == index {
+                return Some(straight_center(prefix, axis, true, lane, lanes, index));
+            }
+        }
+        None
+    }
+
     /// Update fixed-size street storage without allocating during a drag.
     pub fn write_cells(&self, centers: &mut [Vec<[f32; 2]>], axes: &mut [Vec<[f32; 2]>]) {
         let lanes = centers.len();
@@ -176,15 +223,9 @@ impl StreetPlacement {
         }
         if let Some(ring) = self.roundabout {
             for lane in 0..lanes {
-                let radius = ring.inner_radius + lane as f64 + 0.5;
                 for index in 0..length {
-                    let angle = ring.start_angle.to_radians()
-                        + std::f64::consts::TAU * (index as f64 + 0.5) / length as f64;
-                    centers[lane][index] = [
-                        (ring.center[0] + radius * angle.cos()) as f32,
-                        (ring.center[1] + radius * angle.sin()) as f32,
-                    ];
-                    axes[lane][index] = [-angle.sin() as f32, angle.cos() as f32];
+                    (centers[lane][index], axes[lane][index]) =
+                        ring_cell(ring, lane, length, index);
                 }
             }
             return;
@@ -194,24 +235,51 @@ impl StreetPlacement {
         for index in 0..length {
             let rad = -self.angle_at(index).to_radians();
             let axis = [rad.cos(), rad.sin()];
-            let normal = [-axis[1], axis[0]];
             if curved && index > 0 {
                 for i in 0..2 {
                     prefix[i] += axis[i];
                 }
             }
             for lane in 0..lanes {
-                let lateral = if curved {
-                    lane as f64 - (lanes - 1) as f64 / 2.0
-                } else {
-                    lane as f64 + 0.5
-                };
-                let forward = if curved { 0.5 } else { index as f64 + 0.5 };
-                centers[lane][index] = std::array::from_fn(|i| {
-                    (prefix[i] + axis[i] * forward + normal[i] * lateral) as f32
-                });
+                centers[lane][index] = straight_center(prefix, axis, curved, lane, lanes, index);
                 axes[lane][index] = axis.map(|v| v as f32);
             }
         }
     }
+}
+
+fn ring_cell(
+    ring: RoundaboutDraft,
+    lane: usize,
+    length: usize,
+    index: usize,
+) -> ([f32; 2], [f32; 2]) {
+    let radius = ring.inner_radius + lane as f64 + 0.5;
+    let angle = ring.start_angle.to_radians()
+        + std::f64::consts::TAU * (index as f64 + 0.5) / length as f64;
+    (
+        [
+            (ring.center[0] + radius * angle.cos()) as f32,
+            (ring.center[1] + radius * angle.sin()) as f32,
+        ],
+        [-angle.sin() as f32, angle.cos() as f32],
+    )
+}
+
+fn straight_center(
+    prefix: [f64; 2],
+    axis: [f64; 2],
+    curved: bool,
+    lane: usize,
+    lanes: usize,
+    index: usize,
+) -> [f32; 2] {
+    let normal = [-axis[1], axis[0]];
+    let lateral = if curved {
+        lane as f64 - (lanes as f64 - 1.0) / 2.0
+    } else {
+        lane as f64 + 0.5
+    };
+    let forward = if curved { 0.5 } else { index as f64 + 0.5 };
+    std::array::from_fn(|i| (prefix[i] + axis[i] * forward + normal[i] * lateral) as f32)
 }

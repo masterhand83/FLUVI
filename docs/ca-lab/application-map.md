@@ -37,9 +37,9 @@ tests for the render queue are in `render.rs`.
 | [Theme and sky](development.md#theme-and-map-background) 24–45; [theme files](app-shell.md#ui-themes) | `themes/mod.rs`, `shell/themes.rs`, `control_panel.rs` | Core `map_background.rs`, `map_json.rs` |
 | [Road paint and resolution](development.md#road-appearance) 46–85 | `graphics.rs`, `control_panel.rs`, `render.rs` (`RoadControls`) | Core `geometry.rs` (`RoadPath`), `traffic.rs` (`lane_divider_dashed`); GPU `roads.rs`, `roads.wgsl` |
 | [Pan, zoom, hover and cell edits](development.md#camera-and-cell-interaction) 86–116 | `map.rs` (`MapInteraction`), `map/ink.rs` | Core `camera.rs`, `cell_index.rs` |
-| [Labels and minimap](development.md#map-labels-and-minimap) 985–1008 | `labels.rs`, `minimap.rs` (fit and input), `minimap/roads.rs` (texture and rasterizer) | |
-| [New, Open, Save and reset](development.md#map-files-and-session-replacement) 1009–1049 | `control_panel/constructor.rs`, `map_files.rs`, `app.rs` (`replace_map`), `map_session.rs` | Core `map_json.rs` (`MapDocument`) |
-| [Campus, legacy vertices and zones](development.md#campus-and-legacy-vertex-curves) 1050–1082 | `vertices.rs`, `background.rs`, `render.rs` (`BackgroundCallback`) | Core `campus.json`, `map_json.rs` (`StreetPlacement::cells`); GPU `background.rs`, `background.wgsl` |
+| [Labels and minimap](development.md#map-labels-and-minimap) 985–1015 | `labels.rs`, `minimap.rs` (fit and input), `minimap/geometry.rs` (resolved paths), `minimap/roads.rs` (texture and rasterizer) | |
+| [New, Open, Save and reset](development.md#map-files-and-session-replacement) 1016–1056 | `control_panel/constructor.rs`, `map_files.rs`, `app.rs` (`replace_map`), `map_session.rs` | Core `map_json.rs` (`MapDocument`) |
+| [Campus, legacy vertices and zones](development.md#campus-and-legacy-vertex-curves) 1057–1089 | `vertices.rs`, `background.rs`, `render.rs` (`BackgroundCallback`) | Core `campus.json`, `map_json.rs` (`StreetPlacement::cells`); GPU `background.rs`, `background.wgsl` |
 
 ## Street and building editors
 
@@ -136,12 +136,12 @@ follow `app.rs` (`edit_streets`, `refresh_after_street_edit`) through
 
 ## Verification
 
-- Before building or testing, read **development.md 1083–1147**. Start at
+- Before building or testing, read **development.md 1090–1154**. Start at
   “During edits” for package checks and cache policy, then read
   [Verification stages](development.md#verification-stages) and
   [Background work and truthful status](development.md#background-work-and-truthful-status)
   for execution, reporting and delivery. Run the affected feature checks during edits.
 - For [logs, profiling and GPU inspection](development.md#logs-profiler-and-gpu-inspection)
-  read 1148–1166. For [tooling changes](development.md#tooling-changes) read
-  1167–end. Cargo aliases: `.cargo/config.toml`; driver: `tools/ca-dev/`;
+  read 1155–1173. For [tooling changes](development.md#tooling-changes) read
+  1174–end. Cargo aliases: `.cargo/config.toml`; driver: `tools/ca-dev/`;
   stages: `scripts/verify.py`; CI entry: `scripts/cargo-ci.sh`.

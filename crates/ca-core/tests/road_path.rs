@@ -43,3 +43,38 @@ fn road_boundaries_follow_straight_and_circular_geometry() {
     assert!((outer[0] - 10.).abs() < 0.0001);
     assert!((outer[1] - 14.).abs() < 0.0001);
 }
+
+#[test]
+fn single_cell_lookup_matches_full_cell_geometry() {
+    let document = MapDocument::parse(
+        r#"{"calles":[
+        {"nombre":"Straight","tipo":"conexion","tamano":10,"carriles":2,"x":0,"y":0},
+        {"nombre":"Legacy","tipo":"conexion","tamano":21,"carriles":2,"esCurva":true,
+         "vertices":[{"indiceCelda":0,"anguloOffset":0},{"indiceCelda":10,"anguloOffset":90},
+         {"indiceCelda":20,"anguloOffset":0}]},
+        {"nombre":"Curve","tipo":"conexion","tamano":23,"carriles":2,
+         "esCurva":true,"bezierGeometry":true,"vertices":[],"angulo":0,
+         "x":10,"y":20,"endX":110,"endY":20,"bezierControls":[{"x":60,"y":70}]},
+        {"nombre":"Ring","tipo":"conexion","tamano":16,"carriles":2,
+         "geometryType":"roundabout","innerRadius":10,"startAngle":0,"x":200,"y":100}
+    ]}"#,
+    )
+    .unwrap();
+    for (placement, street) in document.layout().iter().zip(document.model().streets()) {
+        let lanes = street.config().carriles;
+        let length = street.config().tamano;
+        let geometry = placement.cells(lanes, length);
+        for lane in 0..lanes {
+            for index in 0..length {
+                assert_eq!(
+                    placement.cell_center(lane, lanes, length, index),
+                    Some(geometry.centers[lane][index]),
+                    "{} lane {lane} cell {index}",
+                    placement.name
+                );
+            }
+        }
+        assert_eq!(placement.cell_center(lanes, lanes, length, 0), None);
+        assert_eq!(placement.cell_center(0, lanes, length, length), None);
+    }
+}

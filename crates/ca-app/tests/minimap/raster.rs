@@ -253,6 +253,26 @@ fn collapsed_minimap_skips_upload_and_large_image_stays_within_four_mib() {
 }
 
 #[test]
+fn display_scale_change_recomputes_simplified_geometry() {
+    let mut scene = Scene::new();
+    let doc = MapDocument::parse(
+        r#"{"calles":[{"nombre":"Big","tipo":"conexion","tamano":129,
+        "carriles":2,"geometryType":"roundabout","innerRadius":100,
+        "startAngle":0,"x":200,"y":100}]}"#,
+    )
+    .unwrap();
+    scene.overview.sync(&doc, 1, [0.; 2]);
+    let first = scene.frame(1.);
+    let id = quad(&first).texture_id;
+    let low = scene.overview.geometry_stats().retained_endpoints;
+    scene.ctx.set_pixels_per_point(2.);
+    let second = scene.frame(2.);
+    assert!(second.textures_delta.set.iter().any(|(i, _)| *i == id));
+    let high = scene.overview.geometry_stats().retained_endpoints;
+    assert!(high > low, "{low} -> {high}");
+}
+
+#[test]
 #[ignore = "compare native coverage with a box-filtered 2x image"]
 fn compare_sampling() {
     let mut scene = Scene::new();

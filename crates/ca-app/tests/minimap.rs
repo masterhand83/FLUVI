@@ -80,6 +80,56 @@ fn overview_centers_wide_tall_empty_and_shifted_maps() {
 }
 
 #[test]
+fn mixed_fixture_keeps_reference_bounds_and_lane_count() {
+    let doc = benchmark::mixed();
+    let shift = [3.5, -2.25];
+    let mut minimum = [f32::INFINITY; 2];
+    let mut maximum = [f32::NEG_INFINITY; 2];
+    let mut reference_lanes = 0;
+    for (road, street) in doc.layout().iter().zip(doc.model().streets()) {
+        let config = street.config();
+        let cells = road.cells(config.carriles, config.tamano);
+        for lane in cells.centers {
+            reference_lanes += 1;
+            for center in lane {
+                let point = [center[0] + shift[0], center[1] + shift[1]];
+                for (i, value) in point.into_iter().enumerate() {
+                    minimum[i] = minimum[i].min(value - 0.75);
+                    maximum[i] = maximum[i].max(value + 0.75);
+                }
+            }
+        }
+    }
+    let mut overview = Minimap::default();
+    overview.sync(&doc, 1, shift);
+    let rect = egui::Rect::from_min_size(egui::pos2(10., 20.), egui::vec2(200., 130.));
+    let center = [
+        minimum[0].midpoint(maximum[0]),
+        minimum[1].midpoint(maximum[1]),
+    ];
+    let mapped = overview.world_at(rect, rect.center());
+    assert!((mapped[0] - center[0]).abs() < 0.001);
+    assert!((mapped[1] - center[1]).abs() < 0.001);
+    let mut paths = 0;
+    let mut closed = 0;
+    let mut dots = 0;
+    overview.visit_lanes(2., |path| {
+        paths += 1;
+        assert!(!path.is_empty());
+        if path.len() == 1 {
+            dots += 1;
+        }
+        if path.len() > 2 && path[0] == path[path.len() - 1] {
+            closed += 1;
+        }
+    });
+    assert_eq!(paths, reference_lanes);
+    assert_eq!(dots, 1);
+    assert_eq!(closed, 2);
+    assert!(overview.geometry_stats().retained_endpoints < 79);
+}
+
+#[test]
 fn overview_coordinates_and_drag_target_match_the_main_camera() {
     let overview = Minimap::new([0., 0.], [100., 50.]);
     let rect = egui::Rect::from_min_size(egui::pos2(10., 20.), egui::vec2(200., 100.));

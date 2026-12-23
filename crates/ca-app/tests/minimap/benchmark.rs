@@ -5,6 +5,22 @@ use std::time::{Duration, Instant};
 const SCREEN: egui::Vec2 = vec2(800., 600.);
 const OVERVIEW: egui::Vec2 = vec2(200., 130.);
 
+#[test]
+fn million_cells_need_only_two_endpoints_per_lane() {
+    let mut overview = Minimap::default();
+    overview.sync(&straight(4000), 1, [0.; 2]);
+    let stats = overview.geometry_stats();
+    assert_eq!(stats.retained_endpoints, 8_000);
+    assert_eq!(stats.temporary_endpoints, 0);
+    let mut lanes = 0;
+    overview.visit_lanes(0.08, |path| {
+        assert_eq!(path.len(), 2);
+        assert_eq!(path[1][0] - path[0][0], 249.);
+        lanes += 1;
+    });
+    assert_eq!(lanes, 4000);
+}
+
 fn straight(lanes: usize) -> MapDocument {
     let streets: Vec<_> = (0..lanes)
         .map(|i| {
@@ -51,6 +67,9 @@ struct Sample {
     ui: Duration,
     tessellation: Duration,
     work: Work,
+    sync_endpoints: usize,
+    retained_endpoints: usize,
+    temporary_endpoints: usize,
 }
 
 struct Harness {
@@ -132,6 +151,9 @@ impl Harness {
             ui,
             tessellation,
             work,
+            sync_endpoints: 0,
+            retained_endpoints: 0,
+            temporary_endpoints: 0,
         }
     }
 
@@ -139,10 +161,14 @@ impl Harness {
         let start = Instant::now();
         overview.sync(doc, revision, [0.; 2]);
         let sync = start.elapsed();
-        Sample {
-            sync,
-            ..self.paint(overview)
-        }
+        let sync_endpoints = overview.geometry_stats().retained_endpoints;
+        let mut sample = self.paint(overview);
+        let stats = overview.geometry_stats();
+        sample.sync = sync;
+        sample.sync_endpoints = sync_endpoints;
+        sample.retained_endpoints = stats.retained_endpoints;
+        sample.temporary_endpoints = stats.temporary_endpoints;
+        sample
     }
 }
 
@@ -198,13 +224,31 @@ fn report(phase: &str, samples: &[Sample]) {
         samples.iter().all(|s| s.work == *work),
         "{phase}: unstable counts"
     );
+    let stats = (
+        samples[0].sync_endpoints,
+        samples[0].retained_endpoints,
+        samples[0].temporary_endpoints,
+    );
+    assert!(
+        samples.iter().all(|s| {
+            (
+                s.sync_endpoints,
+                s.retained_endpoints,
+                s.temporary_endpoints,
+            ) == stats
+        }),
+        "{phase}: unstable geometry sizes"
+    );
     let bytes = work.vertices * size_of::<egui::epaint::Vertex>() + work.indices * size_of::<u32>();
     println!(
-        "{phase} n={} sync={} ui={} tess={} {work:?} mesh_bytes={bytes}",
+        "{phase} n={} sync={} ui={} tess={} {work:?} mesh_bytes={bytes} sync_endpoints={} retained_endpoints={} temp_endpoints={}",
         samples.len(),
         distribution(samples.iter().map(|s| s.sync).collect()),
         distribution(samples.iter().map(|s| s.ui).collect()),
-        distribution(samples.iter().map(|s| s.tessellation).collect())
+        distribution(samples.iter().map(|s| s.tessellation).collect()),
+        stats.0,
+        stats.1,
+        stats.2
     );
 }
 
