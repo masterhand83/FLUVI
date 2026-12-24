@@ -87,6 +87,52 @@ fn definitions(
             failed.push(name.clone());
         }
     }
+    // Reuse the discovery worker. Prefer a single face for both extended Latin
+    // and Arabic, and load at most one additional East Asian collection.
+    for (sample, candidates) in [
+        (
+            "Đườễị",
+            &["DejaVu Sans", "Noto Sans", "Arial", "Helvetica"][..],
+        ),
+        (
+            "شﺎ",
+            &["DejaVu Sans", "Noto Sans Arabic", "Geeza Pro", "Arial"][..],
+        ),
+        (
+            "環状号線",
+            &[
+                "IPAexGothic",
+                "Noto Sans CJK JP",
+                "Yu Gothic",
+                "Hiragino Sans",
+                "Droid Sans Fallback",
+            ][..],
+        ),
+    ] {
+        use ab_glyph::Font;
+        let family = definitions
+            .families
+            .get_mut(&egui::FontFamily::Proportional)
+            .unwrap();
+        for &name in candidates {
+            let id = format!("fluvi-fallback-{name}");
+            let data = definitions
+                .font_data
+                .get(&id)
+                .cloned()
+                .or_else(|| system.read(name, 400).map(Arc::new));
+            let Some(data) = data else { continue };
+            if ab_glyph::FontRef::try_from_slice_and_index(&data.font, data.index)
+                .is_ok_and(|font| sample.chars().all(|c| font.glyph_id(c).0 != 0))
+            {
+                definitions.font_data.insert(id.clone(), data);
+                if !family.contains(&id) {
+                    family.push(id);
+                }
+                break;
+            }
+        }
+    }
     (definitions, failed)
 }
 

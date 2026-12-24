@@ -12,6 +12,9 @@ fn generates(street: &Calle, lane: usize) -> bool {
 pub(super) fn hint(shell: &Shell, street: &Calle, field: Field) -> (String, bool) {
     let c = street.config();
     if field == Field::LaneChange {
+        if c.tamano < 3 {
+            return (shell.tr("streetInspector.tooShort", &[]), true);
+        }
         let adjacent =
             (1..c.carriles).any(|i| street.lane_direction(i - 1) == street.lane_direction(i));
         let key = if adjacent {
@@ -27,6 +30,9 @@ pub(super) fn hint(shell: &Shell, street: &Calle, field: Field) -> (String, bool
     let count = (0..c.carriles).filter(|&i| generates(street, i)).count();
     if count == 0 {
         return (shell.tr("streetInspector.noLanes", &[]), true);
+    }
+    if c.carriles == 1 {
+        return (shell.tr("streetInspector.single", &[]), false);
     }
     (
         shell.tr(
@@ -58,11 +64,15 @@ pub(super) fn diagram(
                 ("streetInspector.split", &mut split),
                 ("streetInspector.flip", &mut flip),
             ]) {
+                if count == 1 && key == "streetInspector.split" {
+                    ui.disable();
+                }
                 *pressed = ui
                     .add_sized(
                         [ui.available_width(), 26.0],
                         egui::Button::new(RichText::new(shell.tr(key, &[])).size(12.0)),
                     )
+                    .on_disabled_hover_text(shell.tr("streetInspector.twoRequired", &[]))
                     .clicked();
             }
         });
@@ -143,6 +153,10 @@ pub(super) fn diagram(
                             changes.push(StreetChange::Direction { lane, direction });
                         }
                         if !ring {
+                            let generator = street.config().tipo == CalleType::Generador;
+                            if !generator {
+                                ui.disable();
+                            }
                             let enabled = generates(street, lane);
                             let (rect, response) =
                                 ui.allocate_exact_size(vec2(widths[2], 29.0), egui::Sense::click());
@@ -150,7 +164,7 @@ pub(super) fn diagram(
                             response.widget_info(|| {
                                 egui::WidgetInfo::selected(
                                     egui::WidgetType::Checkbox,
-                                    true,
+                                    generator,
                                     enabled,
                                     &label,
                                 )
@@ -175,7 +189,13 @@ pub(super) fn diagram(
                                 },
                                 Color32::WHITE,
                             );
-                            if response.on_hover_text(label).clicked() {
+                            if response
+                                .on_hover_text(label)
+                                .on_disabled_hover_text(
+                                    shell.tr("streetInspector.noGenerator", &[]),
+                                )
+                                .clicked()
+                            {
                                 changes.push(StreetChange::LaneGeneration {
                                     lane,
                                     enabled: !enabled,

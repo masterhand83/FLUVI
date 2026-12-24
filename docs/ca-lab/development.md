@@ -269,11 +269,11 @@ and `cargo test -p ca-gpu --test traffic`.
 ### Street inspector and dimension reconciliation
 
 Select a street on the map or in Street Settings to open its floating inspector.
-Fields apply immediately. X/Y use the saved map's units (five units per cell).
-Length and lane count commit on Enter, focus loss, or Resume so a partial typed
-number cannot remove traffic or lane settings.
-Sliders and numeric fields show percentages (0–100); the model stores fractions
-(0–1). Invalid entries show a translated error. Click a lane arrow to reverse it.
+X/Y use the saved map's units (five units per cell). Length, lane count and typed
+percentages commit on Enter, focus loss or Resume. Sliders apply immediately.
+Percentages accept a dot or comma and show up to two decimals when idle. The
+model retains fractions (0–1) when a control is inactive. To test extreme values,
+run `cargo run -p ca-app --example street_inspector` and select Worst case or Curve.
 
 `StreetEdit::Update` uses the same ordered queue as drawing and deletion.
 `MapDocument::reconcile_dimensions` is the shared dimension boundary. It retains

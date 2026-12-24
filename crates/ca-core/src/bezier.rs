@@ -4,6 +4,8 @@ use crate::streets::StreetError;
 use std::sync::Arc;
 
 pub type Point = [f64; 2];
+pub const MAX_SECTIONS: usize = 128;
+pub const MAX_CONTROLS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurvePoint {
@@ -36,7 +38,7 @@ pub(crate) fn from_json(road: &serde_json::Value) -> Result<Option<BezierCurve>,
     };
     let controls = |v: &serde_json::Value| -> Result<Vec<Point>, StreetError> {
         let values = v.as_array().ok_or(invalid)?;
-        if values.len() > 32 {
+        if values.len() > MAX_CONTROLS {
             return Err(invalid);
         }
         values.iter().map(point).collect()
@@ -56,7 +58,7 @@ pub(crate) fn from_json(road: &serde_json::Value) -> Result<Option<BezierCurve>,
     };
     let sections = if let Some(v) = road.get("bezierSegments") {
         let values = v.as_array().ok_or(invalid)?;
-        if values.is_empty() || values.len() > 128 {
+        if values.is_empty() || values.len() > MAX_SECTIONS {
             return Err(invalid);
         }
         let sections = values
@@ -338,8 +340,8 @@ impl BezierCurve {
     pub fn new(start: Point, sections: Vec<Section>) -> Result<Self, crate::streets::StreetError> {
         use crate::streets::StreetError;
         if sections.is_empty()
-            || sections.len() > 128
-            || sections.iter().any(|s| s.controls.len() > 32)
+            || sections.len() > MAX_SECTIONS
+            || sections.iter().any(|s| s.controls.len() > MAX_CONTROLS)
             || start
                 .iter()
                 .chain(

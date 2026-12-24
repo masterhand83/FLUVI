@@ -28,18 +28,132 @@ fn percentage_entries_keep_fractional_precision_and_reject_out_of_range_values()
             Event::Text(value.into()),
         ]
     };
-    let (output, edits) = frame_all(&mut inspector, &ctx, &document, replace("101"));
+    for events in [replace("1"), vec![Event::Text("4".into())]] {
+        assert!(
+            frame_all(&mut inspector, &ctx, &document, events)
+                .1
+                .is_empty()
+        );
+    }
+    let (output, edits) = frame_all(
+        &mut inspector,
+        &ctx,
+        &document,
+        vec![Event::Text("2".into())],
+    );
     assert!(edits.is_empty());
     text_rect(&output, "Introduzca un porcentaje de 0 a 100.");
+    assert!(click_at(&mut inspector, &ctx, &document, egui::pos2(300., 200.)).is_empty());
+    click_text(&mut inspector, &ctx, &document, "35");
+    assert!(
+        frame_all(&mut inspector, &ctx, &document, replace("63,5"))
+            .1
+            .is_empty()
+    );
     assert_eq!(
-        frame_all(&mut inspector, &ctx, &document, replace("63.5")).1,
+        click_text(&mut inspector, &ctx, &document, "12.5"),
         [StreetEdit::Update(0, StreetChange::Generation(0.635))]
     );
-    click_text(&mut inspector, &ctx, &document, "12.5");
-    assert_eq!(
-        frame_all(&mut inspector, &ctx, &document, replace("80")).1,
-        [StreetEdit::Update(0, StreetChange::LaneChange(0.8))]
+    assert!(
+        frame_all(&mut inspector, &ctx, &document, replace("80"))
+            .1
+            .is_empty()
     );
+    assert_eq!(
+        inspector.finish(&ctx, &document).unwrap(),
+        Some(StreetEdit::Update(0, StreetChange::LaneChange(0.8)))
+    );
+}
+
+#[test]
+fn focusing_a_rounded_percentage_reveals_digits_without_saving_rounding() {
+    let document = MapDocument::parse(
+        r#"{"calles":[{"nombre":"A","tipo":"generador","tamano":64,
+        "probabilidadGeneracion":0.12345625}]}"#,
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut inspector = StreetInspector::default();
+    frame(&mut inspector, &ctx, &document, vec![]);
+    assert!(click_text(&mut inspector, &ctx, &document, "12.35").is_empty());
+    let (output, edits) = frame_all(&mut inspector, &ctx, &document, vec![]);
+    text_rect(&output, "12.345625");
+    assert!(edits.is_empty());
+    assert!(inspector.finish(&ctx, &document).unwrap().is_none());
+}
+
+#[test]
+fn long_coordinates_and_angles_fit_inside_the_inspector() {
+    let document = MapDocument::parse(
+        r#"{"calles":[{"nombre":"North","tipo":"generador","tamano":60,
+        "x":-999999.875,"y":1000000,"angulo":-179.9999999}]}"#,
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut inspector = StreetInspector::default();
+    frame(&mut inspector, &ctx, &document, vec![]);
+    let (output, _) = frame(&mut inspector, &ctx, &document, vec![]);
+    let x = text_rect(&output, "-999999.875");
+    let y = text_rect(&output, "1000000");
+    let angle = text_rect(&output, "-179.9999999");
+    assert!(x.bottom() < y.top() && y.bottom() < angle.top());
+    for rect in [x, y, angle] {
+        assert!(rect.right() < 1080.0);
+    }
+}
+
+#[test]
+fn stepper_uses_pending_dimensions() {
+    let document = MapDocument::parse(
+        r#"{"calles":[{"nombre":"A","tipo":"generador","tamano":64,"carriles":4}]}"#,
+    )
+    .unwrap();
+    for (field, value, lanes, length) in [("4", "8", 9, 64), ("64", "128", 5, 128)] {
+        let ctx = egui::Context::default();
+        let mut inspector = StreetInspector::default();
+        frame(&mut inspector, &ctx, &document, vec![]);
+        click_text(&mut inspector, &ctx, &document, field);
+        let events = vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Text(value.into()),
+        ];
+        assert!(
+            frame_all(&mut inspector, &ctx, &document, events)
+                .1
+                .is_empty()
+        );
+        assert_eq!(
+            click_text(&mut inspector, &ctx, &document, "+"),
+            [StreetEdit::Update(
+                0,
+                StreetChange::Dimensions { lanes, length }
+            )]
+        );
+    }
+}
+
+#[test]
+fn inactive_controls_leave_a_reversed_lane_and_saved_probabilities_alone() {
+    let document = MapDocument::parse(
+        r#"{"calles":[{"nombre":"A","tipo":"conexion","tamano":2,"carriles":1,
+        "laneDirections":[-1],"probabilidadSaltoDeCarril":0.375}]}"#,
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut inspector = StreetInspector::default();
+    frame(&mut inspector, &ctx, &document, vec![]);
+    let (out, _) = frame(&mut inspector, &ctx, &document, vec![]);
+    text_rect(&out, "El cambio de carril requiere al menos tres celdas.");
+    for text in ["Dos sentidos", "37.5"] {
+        assert!(click_text(&mut inspector, &ctx, &document, text).is_empty());
+        assert!(!ctx.wants_keyboard_input());
+    }
 }
 
 #[test]

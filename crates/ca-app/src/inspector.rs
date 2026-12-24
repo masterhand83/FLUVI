@@ -1,7 +1,7 @@
 //! Immediate street fields. Validation belongs to the document, not the widgets.
 use crate::shell::Shell;
 use ca_core::{
-    bezier::{BezierChange, CurvePoint},
+    bezier::{BezierChange, CurvePoint, MAX_CONTROLS, MAX_SECTIONS},
     map_json::MapDocument,
     streets::{StreetChange, StreetEdit, StreetError},
     traffic::CalleType,
@@ -14,8 +14,10 @@ pub struct StreetInspector {
     selected: Option<usize>,
     values: [String; 8],
     error: Option<StreetError>,
-    dimension_field: Option<Field>,
+    field_error: Option<(Field, StreetError)>,
+    pending: Option<Field>,
     curve_point: Option<CurvePoint>,
+    open_section: Option<usize>,
 }
 
 #[derive(Default)]
@@ -42,23 +44,60 @@ impl Field {
         egui::Id::new(("street-field", self))
     }
 
-    fn input(self, ui: &mut egui::Ui, value: &mut String, width: f32) -> egui::Response {
-        let probability = matches!(self, Self::Generation | Self::LaneChange);
+    fn probability(self) -> bool {
+        matches!(self, Self::Generation | Self::LaneChange)
+    }
+
+    fn input(
+        self,
+        ui: &mut egui::Ui,
+        value: &mut String,
+        width: f32,
+        shell: &Shell,
+    ) -> egui::Response {
+        let probability = self.probability();
         let mut margin = egui::Margin::same(5);
         if probability {
             margin.right = 24;
         }
-        let response = ui.add(
-            egui::TextEdit::singleline(value)
-                .id(self.id())
-                .margin(margin)
-                .horizontal_align(if probability {
-                    egui::Align::RIGHT
-                } else {
-                    egui::Align::LEFT
-                })
-                .desired_width(width - margin.sum().x),
-        );
+        // Only format the idle view. The edit buffer retains the original digits
+        // and logical Unicode order, including when copied or saved.
+        let display = match self {
+            Self::Name => display_name(value),
+            Self::Generation | Self::LaneChange => compact(value),
+            _ => value.clone(),
+        };
+        let idle = !ui.memory(|m| m.has_focus(self.id())) && display != *value;
+        let mut layouter = |ui: &egui::Ui, _: &dyn egui::TextBuffer, _: f32| {
+            ui.painter().layout_no_wrap(
+                display.clone(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+        };
+        let mut edit = egui::TextEdit::singleline(value)
+            .id(self.id())
+            .margin(margin)
+            .horizontal_align(if probability {
+                egui::Align::RIGHT
+            } else {
+                egui::Align::LEFT
+            })
+            .desired_width(width - margin.sum().x);
+        if self == Self::Name {
+            edit = edit.hint_text(shell.tr("streetInspector.unnamed", &[]));
+        }
+        if idle {
+            edit = edit.layouter(&mut layouter);
+        }
+        let mut response = ui.add(edit);
+        if self == Self::Name {
+            response = response.on_hover_text(display);
+        } else if self.dimension() {
+            response = response.on_hover_text(shell.tr("streetInspector.dimensionHint", &[]));
+        } else {
+            response = response.on_hover_text(value.as_str());
+        }
         if probability {
             ui.painter().text(
                 response.rect.right_center() - egui::vec2(7.0, 0.0),
@@ -116,10 +155,27 @@ impl Field {
 }
 
 fn percent(value: f64) -> String {
-    format!("{:.10}", value * 100.0)
+    (value * 100.0).to_string()
+}
+
+fn compact(value: &str) -> String {
+    let Ok(number) = value.parse::<f64>() else {
+        return value.to_owned();
+    };
+    format!("{number:.2}")
         .trim_end_matches('0')
         .trim_end_matches('.')
         .to_owned()
+}
+
+fn display_name(value: &str) -> String {
+    let line = value.replace(['\r', '\n'], " ");
+    if !line.chars().any(|c| matches!(c, '\u{590}'..='\u{8ff}')) {
+        return line;
+    }
+    let shaped = ar_reshaper::reshape_line(&line);
+    let bidi = unicode_bidi::ParagraphBidiInfo::new(&shaped, None);
+    bidi.reorder_line(0..shaped.len()).into_owned()
 }
 
 fn probability_slider(ui: &mut egui::Ui, probability: f64) -> Option<f64> {
@@ -191,7 +247,7 @@ impl StreetInspector {
         ctx: &egui::Context,
         document: &MapDocument,
     ) -> Result<Option<StreetEdit>, StreetError> {
-        let edit = if let (Some(field), Some(street)) = (self.dimension_field, self.selected) {
+        let edit = if let (Some(field), Some(street)) = (self.pending, self.selected) {
             let p = &document.layout()[street];
             let c = document.model().streets()[street].config();
             let change = parse_field(
@@ -213,7 +269,8 @@ impl StreetInspector {
             }
         });
         self.error = None;
-        self.dimension_field = None;
+        self.pending = None;
+        self.field_error = None;
         Ok(edit)
     }
 
@@ -251,8 +308,10 @@ impl StreetInspector {
             self.selected = selected;
             self.error = None;
             self.values = Default::default();
-            self.dimension_field = None;
+            self.pending = None;
+            self.field_error = None;
             self.curve_point = None;
+            self.open_section = None;
         }
         let Some(street) = selected.filter(|&id| id < document.layout().len()) else {
             return result;
@@ -262,8 +321,16 @@ impl StreetInspector {
         let c = model_street.config();
         let mut changes = Vec::new();
         let mut begin_session = false;
-        // Keep the previous field's buffer until every widget has processed blur.
-        let pending_dimension = self.dimension_field;
+        let lane_count = if self.pending == Some(Field::Lanes) {
+            self.values[Field::Lanes as usize]
+                .trim()
+                .parse()
+                .unwrap_or(c.carriles)
+        } else {
+            c.carriles
+        };
+        let mut lane_step = 0_isize;
+        let mut edited = None;
         let mut bounds = ctx.content_rect();
         bounds.min.y += 82.0;
         egui::Window::new(shell.tr("streetInspector.title", &[]))
@@ -326,18 +393,23 @@ impl StreetInspector {
                 heading.size = 12.5;
                 ui.separator();
                 egui::ScrollArea::vertical()
-                    .max_height((bounds.height() - 70.0).clamp(160.0, 680.0))
+                    .min_scrolled_height(32.0)
+                    .max_height((bounds.height() - 70.0).clamp(32.0, 680.0))
                     .show(ui, |ui| {
                         let mut input =
-                            |ui: &mut egui::Ui,
+                            |state: &mut Self,
+                             ui: &mut egui::Ui,
                              field: Field,
                              width: f32,
                              changes: &mut Vec<StreetChange>| {
                                 let index = field as usize;
                                 if !ctx.memory(|m| m.has_focus(field.id()))
-                                    && pending_dimension != Some(field)
+                                    && state.pending != Some(field)
                                 {
-                                    self.values[index] = field.current(document, street);
+                                    state.values[index] = field.current(document, street);
+                                    if state.field_error.is_some_and(|(f, _)| f == field) {
+                                        state.field_error = None;
+                                    }
                                 }
                                 if (p.roundabout.is_some() || p.bezier.is_some())
                                     && field == Field::Length
@@ -345,35 +417,36 @@ impl StreetInspector {
                                     ui.label(c.tamano.to_string());
                                     return;
                                 }
-                                let response = field.input(ui, &mut self.values[index], width);
-                                if field.dimension() {
-                                    response.clone().on_hover_text(
-                                        shell.tr("streetInspector.dimensionHint", &[]),
-                                    );
-                                }
+                                let response =
+                                    field.input(ui, &mut state.values[index], width, shell);
                                 if response.changed() {
-                                    let value = &self.values[index];
+                                    let value = &state.values[index];
+                                    if field.dimension() || field.probability() {
+                                        edited = Some(field);
+                                    }
                                     let parsed =
                                         parse_field(field, value, p.origin, c.carriles, c.tamano);
-                                    self.error = match parsed {
-                                        Ok(candidate) if field.dimension() => document
-                                            .validate_street_edit(&StreetEdit::Update(
-                                                street, candidate,
-                                            ))
-                                            .err(),
-                                        Ok(candidate) => {
-                                            changes.push(candidate);
+                                    state.field_error = match parsed.and_then(|change| {
+                                        document.validate_street_edit(&StreetEdit::Update(
+                                            street,
+                                            change.clone(),
+                                        ))?;
+                                        Ok(change)
+                                    }) {
+                                        Ok(change) => {
+                                            if !field.dimension() && !field.probability() {
+                                                changes.push(change);
+                                            }
                                             None
                                         }
-                                        Err(error) => Some(error),
+                                        Err(reason) => Some((field, reason)),
                                     };
                                 }
                             };
-                        ui.columns(2, |cols| {
-                            let ui = &mut cols[0];
-                            ui.label(shell.tr(Field::Name.key(), &[]));
-                            input(ui, Field::Name, ui.available_width(), &mut changes);
-                            let ui = &mut cols[1];
+                        ui.label(shell.tr(Field::Name.key(), &[]));
+                        input(self, ui, Field::Name, ui.available_width(), &mut changes);
+                        self.feedback(ui, shell, &[Field::Name]);
+                        ui.horizontal(|ui| {
                             ui.label(shell.tr("streetInspector.type", &[]));
                             let mut tipo = c.tipo;
                             ui.add_enabled_ui(p.roundabout.is_none(), |ui| {
@@ -411,28 +484,24 @@ impl StreetInspector {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let less = ui
                                     .add_enabled(
-                                        c.carriles > 1,
+                                        lane_count > 1,
                                         egui::Button::new("−").min_size(egui::vec2(21.0, 26.0)),
                                     )
                                     .clicked();
-                                input(ui, Field::Lanes, 88.0, &mut changes);
+                                input(self, ui, Field::Lanes, 88.0, &mut changes);
                                 let more = ui
                                     .add_enabled(
-                                        c.carriles < 10,
+                                        lane_count < 10,
                                         egui::Button::new("+").min_size(egui::vec2(21.0, 26.0)),
                                     )
                                     .clicked();
-                                if less || more {
-                                    changes.push(StreetChange::Dimensions {
-                                        lanes: if less { c.carriles - 1 } else { c.carriles + 1 },
-                                        length: c.tamano,
-                                    });
-                                }
+                                lane_step = isize::from(more) - isize::from(less);
                             });
                             let ui = &mut cols[1];
                             ui.label(shell.tr(Field::Length.key(), &[]));
-                            input(ui, Field::Length, ui.available_width(), &mut changes);
+                            input(self, ui, Field::Length, ui.available_width(), &mut changes);
                         });
+                        self.feedback(ui, shell, &[Field::Lanes, Field::Length]);
                         lanes::diagram(
                             ui,
                             shell,
@@ -455,9 +524,11 @@ impl StreetInspector {
                             }
                             ui.add_space(5.0);
                             let (hint, warning) = lanes::hint(shell, model_street, field);
+                            let expanded = ui.memory(|m| m.has_focus(field.id()))
+                                && self.values[field as usize].len() > 6;
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.set_width(198.0);
+                                    ui.set_width(if expanded { 106.0 } else { 198.0 });
                                     ui.label(
                                         egui::RichText::new(shell.tr(field.key(), &[]))
                                             .font(heading.clone()),
@@ -467,11 +538,29 @@ impl StreetInspector {
                                     } else {
                                         ui.visuals().weak_text_color()
                                     };
-                                    ui.colored_label(color, egui::RichText::new(hint).size(12.0));
+                                    if !expanded {
+                                        ui.colored_label(
+                                            color,
+                                            egui::RichText::new(hint).size(12.0),
+                                        );
+                                    }
                                 });
-                                input(ui, field, 78.0, &mut changes);
+                                ui.add_enabled_ui(!warning, |ui| {
+                                    input(
+                                        self,
+                                        ui,
+                                        field,
+                                        if expanded { 170.0 } else { 78.0 },
+                                        &mut changes,
+                                    );
+                                });
                             });
-                            if let Some(value) = probability_slider(ui, probability) {
+                            self.feedback(ui, shell, &[field]);
+                            if let Some(value) = ui
+                                .add_enabled_ui(!warning, |ui| probability_slider(ui, probability))
+                                .inner
+                            {
+                                self.field_error = None;
                                 changes.push(if field == Field::Generation {
                                     StreetChange::Generation(value)
                                 } else {
@@ -480,14 +569,31 @@ impl StreetInspector {
                             }
                         }
                         ui.separator();
-                        ui.columns(3, |cols| {
-                            for (ui, field) in
-                                cols.iter_mut().zip([Field::X, Field::Y, Field::Angle])
-                            {
-                                ui.label(shell.tr(field.key(), &[]));
-                                input(ui, field, ui.available_width(), &mut changes);
-                            }
+                        let geometry = [Field::X, Field::Y, Field::Angle];
+                        let long_geometry = geometry.into_iter().any(|field| {
+                            field.current(document, street).len() > 9
+                                || (ui.memory(|m| m.has_focus(field.id()))
+                                    && self.values[field as usize].len() > 9)
                         });
+                        if long_geometry {
+                            for field in geometry {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized(
+                                        [76., 26.],
+                                        egui::Label::new(shell.tr(field.key(), &[])),
+                                    );
+                                    input(self, ui, field, ui.available_width(), &mut changes);
+                                });
+                            }
+                        } else {
+                            ui.columns(3, |cols| {
+                                for (ui, field) in cols.iter_mut().zip(geometry) {
+                                    ui.label(shell.tr(field.key(), &[]));
+                                    input(self, ui, field, ui.available_width(), &mut changes);
+                                }
+                            });
+                        }
+                        self.feedback(ui, shell, &[Field::X, Field::Y, Field::Angle]);
                         if let Some(ring) = p.roundabout {
                             ui.horizontal(|ui| {
                                 ui.label(shell.tr("roundaboutDrawing.radius", &[]));
@@ -526,22 +632,37 @@ impl StreetInspector {
                     });
             });
         // A later widget can take focus after the dimension widget has run.
-        self.dimension_field = [Field::Length, Field::Lanes]
-            .into_iter()
-            .find(|field| ctx.memory(|m| m.has_focus(field.id())));
-        result.editing = self.dimension_field.is_some();
-        if let Some(field) = pending_dimension.filter(|field| Some(*field) != self.dimension_field)
-        {
-            match parse_field(
-                field,
-                &self.values[field as usize],
-                p.origin,
-                c.carriles,
-                c.tamano,
-            ) {
+        let focus = ctx.memory(|m| m.focused());
+        result.editing = [Field::Length, Field::Lanes]
+            .iter()
+            .any(|field| focus == Some(field.id()));
+        let pending = edited.or(self.pending);
+        self.pending = pending.filter(|field| focus == Some(field.id()));
+        let mut dimensions = (c.carriles, c.tamano);
+        let mut resize = lane_step != 0;
+        if let Some(field) = pending.filter(|_| self.pending.is_none()) {
+            let value = &self.values[field as usize];
+            match parse_field(field, value, p.origin, c.carriles, c.tamano) {
+                Ok(StreetChange::Dimensions { lanes, length }) => {
+                    dimensions = (lanes, length);
+                    resize = true;
+                }
                 Ok(change) => changes.insert(0, change),
-                Err(error) => self.error = Some(error),
+                Err(_) => {
+                    resize = false;
+                    self.field_error = None;
+                }
             }
+        }
+        if resize {
+            let (lanes, length) = dimensions;
+            changes.insert(
+                0,
+                StreetChange::Dimensions {
+                    lanes: lanes.saturating_add_signed(lane_step).clamp(1, 10),
+                    length,
+                },
+            );
         }
         for change in changes {
             let edit = StreetEdit::Update(street, change);
@@ -557,6 +678,17 @@ impl StreetInspector {
             result.edits.push(StreetEdit::BeginSession(street));
         }
         result
+    }
+
+    fn feedback(&self, ui: &mut egui::Ui, shell: &Shell, fields: &[Field]) {
+        if let Some((field, reason)) = self.field_error
+            && fields.contains(&field)
+        {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                geometry_error_message(shell, reason),
+            );
+        }
     }
 
     fn curve_controls(
@@ -589,7 +721,22 @@ impl StreetInspector {
             _ => 0,
         }
         .min(curve.sections().len() - 1);
+        let previous = self.open_section.replace(selected_section);
         for (i, s) in curve.sections().iter().enumerate() {
+            if curve.sections().len() > 1 {
+                let title = shell.tr("bezier.section", &[("number", &(i + 1).to_string())]);
+                let header = ui.selectable_label(i == selected_section, title);
+                if header.clicked() && i != selected_section {
+                    self.curve_point = Some(CurvePoint::Anchor(i));
+                }
+                if i != selected_section {
+                    continue;
+                }
+                // Scroll after the old section collapses, when the header has its new position.
+                if previous.is_some_and(|old| old != i) {
+                    header.scroll_to_me(Some(egui::Align::TOP));
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 for (point, key, number) in (i == 0)
                     .then_some((CurvePoint::Start, "bezier.start", String::new()))
@@ -622,16 +769,44 @@ impl StreetInspector {
                     }
                 }
             });
+            self.curve_actions(ui, shell, curve, i, changes);
         }
+    }
+
+    fn curve_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        shell: &Shell,
+        curve: &ca_core::bezier::BezierCurve,
+        selected_section: usize,
+        changes: &mut Vec<StreetChange>,
+    ) {
+        let section_limit = curve.sections().len() >= MAX_SECTIONS;
+        let control_limit = curve.sections()[selected_section].controls.len() >= MAX_CONTROLS;
+        let merge_limit = matches!(self.curve_point, Some(CurvePoint::Anchor(i))
+            if i + 1 < curve.sections().len()
+                && curve.sections()[i].controls.len() + curve.sections()[i+1].controls.len() > MAX_CONTROLS);
         ui.horizontal_wrapped(|ui| {
-            if ui.button(shell.tr("bezier.split", &[])).clicked() {
+            if ui
+                .add_enabled(
+                    !section_limit,
+                    egui::Button::new(shell.tr("bezier.split", &[])),
+                )
+                .clicked()
+            {
                 changes.push(StreetChange::Bezier(BezierChange::Split(
                     selected_section,
                     0.5,
                 )));
                 self.curve_point = Some(CurvePoint::Anchor(selected_section));
             }
-            if ui.button(shell.tr("bezier.addControl", &[])).clicked() {
+            if ui
+                .add_enabled(
+                    !control_limit,
+                    egui::Button::new(shell.tr("bezier.addControl", &[])),
+                )
+                .clicked()
+            {
                 changes.push(StreetChange::Bezier(BezierChange::AddControl(
                     selected_section,
                 )));
@@ -650,7 +825,7 @@ impl StreetInspector {
             });
             if ui
                 .add_enabled(
-                    removable.is_some(),
+                    removable.is_some() && !merge_limit,
                     egui::Button::new(shell.tr("bezier.remove", &[])),
                 )
                 .clicked()
@@ -661,6 +836,18 @@ impl StreetInspector {
                 self.curve_point = None;
             }
         });
+        if section_limit {
+            ui.small(shell.tr(
+                "bezier.sectionLimit",
+                &[("limit", &MAX_SECTIONS.to_string())],
+            ));
+        }
+        if control_limit || merge_limit {
+            ui.small(shell.tr(
+                "bezier.controlLimit",
+                &[("limit", &MAX_CONTROLS.to_string())],
+            ));
+        }
     }
 }
 
@@ -691,13 +878,14 @@ fn parse_field(
         Field::Generation | Field::LaneChange => "streetInspector.percent",
         _ => "streetInspector.errors.geometry",
     });
-    let n: f64 = text.trim().parse().map_err(|_| error)?;
+    let n: f64 = text.trim().replace(',', ".").parse().map_err(|_| error)?;
     if !n.is_finite()
         || (matches!(field, Field::Generation | Field::LaneChange) && !(0.0..=100.0).contains(&n))
     {
         return Err(error);
     }
-    if field.dimension() && (n.fract() != 0.0 || n < 1.0 || n > 2500.0) {
+    let max = if field == Field::Lanes { 10.0 } else { 2500.0 };
+    if field.dimension() && (n.fract() != 0.0 || n < 1.0 || n > max) {
         return Err(error);
     }
     Ok(match field {
